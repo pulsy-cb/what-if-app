@@ -9,8 +9,12 @@ type Ink = { line: string; accent: string; skin: string };
 
 const stroke = (line: string) => ({ stroke: line, strokeWidth: 3.6, strokeLinejoin: 'round' as const });
 
-const FRONT = (bottom: number) => `M -46 -112 Q 0 -124 46 -112 L ${40 + Math.max(0, bottom - 2) * 0.1} ${bottom} Q 0 ${bottom + 10} ${-(40 + Math.max(0, bottom - 2) * 0.1)} ${bottom} Z`;
-const SIDE = (bottom: number) => `M -28 -112 Q 4 -124 30 -110 Q 34 -60 28 -18 L 28 ${bottom - 4} Q 0 ${bottom + 10} -26 ${bottom} Q -32 -54 -28 -112 Z`;
+const FRONT = (bottom: number) => {
+  const hemW = 39 + Math.max(0, bottom - 2) * 0.1;
+  return `M -38 -115 C -48 -112 -51 -94 -46 -58 C -44 -30 -42 -10 ${-hemW} ${bottom} Q 0 ${bottom + 11} ${hemW} ${bottom} C 42 -10 44 -30 46 -58 C 51 -94 48 -112 38 -115 Q 0 -124 -38 -115 Z`;
+};
+const SIDE = (bottom: number) =>
+  `M -24 -114 Q 4 -124 27 -112 C 36 -96 36 -60 30 -18 L 28 ${bottom - 4} Q 0 ${bottom + 11} -26 ${bottom} C -33 -34 -33 -74 -24 -114 Z`;
 
 const Collar: React.FC<{ kind: string; ink: Ink; color: string; shade: string }> = ({ kind, ink, color, shade }) => {
   if (kind === 'shirt')
