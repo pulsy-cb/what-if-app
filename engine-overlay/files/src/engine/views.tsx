@@ -34,7 +34,7 @@ export const foldYaw = (yaw: number): number => {
 };
 
 type Ctx = { L: Look; s: 1 | -1; pose: Pose; headShape?: HeadShapeKind };
-const stroke = (L: Look) => ({ stroke: L.line, strokeWidth: 4, strokeLinejoin: 'round' as const });
+const stroke = (L: Look) => ({ stroke: L.line, strokeWidth: 3.6, strokeLinejoin: 'round' as const });
 
 const headScaleTransform = (shape?: HeadShapeKind): string | undefined => {
   if (shape === 'oval') return `translate(0 ${Y}) scale(0.95 1.05) translate(0 ${-Y})`;
@@ -156,11 +156,16 @@ const eyeShape = (L: Look, pose: Pose, x: number, y: number): React.ReactNode =>
   if (e === 'dizzy') return <path d={`M ${x - 7} ${y - 7} L ${x + 7} ${y + 7} M ${x + 7} ${y - 7} L ${x - 7} ${y + 7}`} stroke={L.face} strokeWidth={5} strokeLinecap="round" />;
   if (e === 'oops') return <path d={`M ${x - 8} ${y - 6} L ${x + 4} ${y} L ${x - 8} ${y + 6}`} stroke={L.face} strokeWidth={6} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
   const big = e === 'shock';
+  const rx = big ? 11 : Math.max(7.5, (L.cast?.eyeR?.[0] ?? 7) + 1.5);
+  const ry = (big ? 13 : Math.max(10, (L.cast?.eyeR?.[1] ?? 10) + 1)) * open;
+  const px = x + 1.5 + look * 0.85;
+  const pr = Math.min(rx, ry) * (big ? 0.56 : 0.62);
   return (
     <g>
-      <ellipse cx={x + look} cy={y} rx={big ? 10 : L.cast?.eyeR?.[0] ?? 7} ry={(big ? 12 : L.cast?.eyeR?.[1] ?? 10) * open} fill={L.face} />
-      {big ? <circle cx={x + look + 3} cy={y - 4} r={3.2} fill="#fff" /> : null}
-      {e === 'smug' || e === 'cool' ? <path d={`M ${x - 12} ${y - 4} L ${x + 11} ${y - 2}`} stroke={L.face} strokeWidth={4} strokeLinecap="round" /> : null}
+      <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="#FAF8F4" stroke={L.face} strokeWidth={2.5} />
+      <circle cx={px} cy={y + 0.5} r={Math.max(2.6, pr)} fill={L.face} />
+      {open > 0.35 ? <circle cx={px + pr * 0.36} cy={y - pr * 0.34} r={big ? 2.8 : 2.1} fill="#FFFFFF" /> : null}
+      {e === 'smug' || e === 'cool' ? <path d={`M ${x - 12} ${y - 4} L ${x + 11} ${y - 2}`} stroke={L.face} strokeWidth={3.6} strokeLinecap="round" /> : null}
     </g>
   );
 };
@@ -258,7 +263,10 @@ const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
       {hairBehind ? <HairProfile L={L} pose={pose} /> : null}
       {shape === 'square' ? <path d={SQUARE_PROFILE_SKULL} fill={L.skin} {...st} /> : <circle cx={0} cy={Y} r={HEAD.r} fill={L.skin} {...st} />}
       <path d={`M -4 ${Y + 60} A ${HEAD.r} ${HEAD.r} 0 0 0 -58 ${Y + 20} A 70 70 0 0 1 -4 ${Y + 60} Z`} fill={L.skinShade} />
-      <path d={CEL_HEAD_PROFILE} fill="rgba(18, 12, 34, 0.13)" />
+      <path d={CEL_HEAD_PROFILE} fill="rgba(26, 14, 38, 0.14)" />
+      {/* subtle sunlit rim highlight along the brow/forehead and warm editorial cheek blush */}
+      <path d={`M 12 ${Y - 56} A 57 57 0 0 1 56 ${Y - 12}`} stroke="#FFF6E2" strokeWidth={4.5} strokeLinecap="round" fill="none" opacity={0.34} />
+      <ellipse cx={30} cy={Y + 14} rx={12} ry={6.5} fill="#E87B74" opacity={0.22} />
       {/* the nose, in front of the skull */}
       <g transform={`translate(57 ${Y + 6}) scale(${L.cast?.noseK ?? 1}) translate(-57 ${-(Y + 6)})`}>
         <path d={`M 54 ${Y - 8} Q 92 ${Y + 6} 54 ${Y + 20} Z`} fill={L.skin} />

@@ -119,7 +119,7 @@ export type Character = {
   cast: CastData;
 };
 
-const INK = '#1D2033';
+const INK = '#2C2028';
 const normalizeHex = (hex: string): { rgb: string; alpha: string } | null => {
   const raw = hex.trim().replace(/^#/, '');
   if (/^[0-9a-f]{3}$/i.test(raw)) return { rgb: `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`, alpha: '' };

@@ -322,18 +322,19 @@ const Face: React.FC<{
         </g>
       );
     const big = expr === 'shock';
-    const rx = big ? 11 : eyeR?.[0] ?? 7;
-    const ry = (big ? 13 : eyeR?.[1] ?? 10) * open;
+    const rx = big ? 11.5 : Math.max(8, (eyeR?.[0] ?? 7) + 1.5);
+    const ry = (big ? 13.5 : Math.max(10.5, (eyeR?.[1] ?? 10) + 1)) * open;
+    const cy = eyeY + (lid ? 2.5 : 0);
+    const px = cx + ex * 0.85;
+    const pr = Math.max(2.6, Math.min(rx, ry) * (big ? 0.54 : 0.62));
     return (
       <g>
-        <ellipse cx={cx + ex} cy={eyeY + (lid ? 3 : 0)} rx={rx} ry={ry} fill={ink} />
-        {/* a coloured iris inside the dark eye: it reads at close-up size, and two colours make heterochromia */}
-        {iris && open > 0.35 ? <ellipse cx={cx + ex} cy={eyeY + (lid ? 3 : 0) + 0.5} rx={rx * 0.62} ry={ry * 0.62} fill={iris[cx < 0 ? 0 : 1]} /> : null}
-        {iris && open > 0.35 ? <circle cx={cx + ex} cy={eyeY + (lid ? 3 : 0) + 0.5} r={Math.min(rx, ry) * 0.3} fill={ink} /> : null}
-        {iris && open > 0.35 && !big ? <circle cx={cx + ex + rx * 0.35} cy={eyeY - ry * 0.35} r={1.8} fill="#fff" /> : null}
-        {big && open > 0.5 ? <circle cx={cx + ex + 3.5} cy={eyeY - 4} r={3.4} fill="#fff" /> : null}
-        {lid ? <path d={expr === 'tired' ? `M ${cx - 13} ${eyeY - 1} Q ${cx} ${eyeY - 5} ${cx + 13} ${eyeY - 1}` : slant ? `M ${cx - 13 * inner} ${eyeY - 4 - slant} L ${cx + 13 * inner} ${eyeY - 3 + slant}` : `M ${cx - 12} ${eyeY - 4} L ${cx + 12} ${eyeY - 2}`} stroke={ink} strokeWidth={4} strokeLinecap="round" fill="none" /> : null}
-        {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 14} Q ${cx} ${eyeY + 21} ${cx + 12} ${eyeY + 14}`} stroke="#8C7AA6" strokeWidth={4.5} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
+        <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill="#FAF8F4" stroke={ink} strokeWidth={2.5} />
+        <circle cx={px} cy={cy + 0.5} r={pr} fill={iris ? iris[cx < 0 ? 0 : 1] : ink} />
+        {iris && open > 0.35 ? <circle cx={px} cy={cy + 0.5} r={pr * 0.52} fill={ink} /> : null}
+        {open > 0.35 ? <circle cx={px + pr * 0.36} cy={cy - pr * 0.34} r={big ? 2.8 : 2.1} fill="#FFFFFF" /> : null}
+        {lid ? <path d={expr === 'tired' ? `M ${cx - 13} ${eyeY - 1} Q ${cx} ${eyeY - 5} ${cx + 13} ${eyeY - 1}` : slant ? `M ${cx - 13 * inner} ${eyeY - 4 - slant} L ${cx + 13 * inner} ${eyeY - 3 + slant}` : `M ${cx - 12} ${eyeY - 4} L ${cx + 12} ${eyeY - 2}`} stroke={ink} strokeWidth={3.6} strokeLinecap="round" fill="none" /> : null}
+        {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 14} Q ${cx} ${eyeY + 21} ${cx + 12} ${eyeY + 14}`} stroke="#8C7AA6" strokeWidth={4} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
       </g>
     );
   };
@@ -466,7 +467,13 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
         <circle cx={HEAD.x} cy={HEAD.y} r={HEAD.r} fill={L.skin} stroke={L.line} strokeWidth={4} />
       )}
       <path d={`M ${HEAD.x + 14} ${HEAD.y + 58} A ${HEAD.r} ${HEAD.r} 0 0 0 ${HEAD.x + 60} ${HEAD.y + 14} A 70 70 0 0 1 ${HEAD.x + 14} ${HEAD.y + 58} Z`} fill={L.skinShade} />
-      <path d={shape === 'square' ? CEL_HEAD_SQUARE : CEL_HEAD_FRONT} fill="rgba(18, 12, 34, 0.13)" />
+      <path d={shape === 'square' ? CEL_HEAD_SQUARE : CEL_HEAD_FRONT} fill="rgba(26, 14, 38, 0.14)" />
+      {/* subtle sunlit rim highlight along the lit left cheek/forehead and soft warm editorial cheek blush */}
+      <path d={`M -55 ${HEAD.y + 10} A 57 57 0 0 1 -10 ${HEAD.y - 56}`} stroke="#FFF6E2" strokeWidth={4.5} strokeLinecap="round" fill="none" opacity={0.34} />
+      <g transform={`translate(${pose.yaw * 26} 0) scale(${1 - 0.28 * Math.min(1, Math.abs(pose.yaw))} 1)`} fill="#E87B74" opacity={0.2}>
+        <ellipse cx={-30} cy={HEAD.y + 16} rx={11.5} ry={6} />
+        <ellipse cx={30} cy={HEAD.y + 16} rx={11.5} ry={6} />
+      </g>
       {noTuft ? null : (
         <path transform={`translate(${-pose.yaw * 16} 0)`} d={`M -6 ${HEAD.y - 60} q 10 -26 30 -18 q -16 2 -14 16 q -8 -10 -16 2 Z`} fill={L.hair} />
       )}
@@ -648,8 +655,9 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   const headShapeKind: HeadShape = headShape ?? c?.headShape ?? 'round';
   const autoBlink = autoBlinkOf(f ?? t, pose.expr, `${L.hair}|${L.jacket}|${L.skin}|${c?.hairStyle ?? L.extra ?? ''}`);
   const headPose = autoBlink > pose.blink ? { ...pose, blink: autoBlink } : pose;
-  // limbs are light with a dark outline, with a smooth quadratic elbow/knee curve and short sleeve cap when bare-armed
-  const limb = (o: { root: P; mid: P; end: P }, w: number, sleeve = false, paint?: { limb: string; cap?: string; capTo?: number; stripe?: string }) => {
+  // limbs are light with a dark outline, with a smooth quadratic elbow/knee curve, cuffed wrist/ankle hems,
+  // and subtle rear-limb darkening for 2.5D depth separation
+  const limb = (o: { root: P; mid: P; end: P }, w: number, sleeve = false, paint?: { limb: string; cap?: string; capTo?: number; stripe?: string }, far = false) => {
     const limbC = paint?.limb ?? L.limb;
     const capC = paint ? paint.cap : sleeve && L.limb !== L.jacket ? L.jacket : undefined;
     const mx = o.mid.x;
@@ -659,14 +667,21 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     const d = `M ${o.root.x} ${o.root.y} L ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y} L ${o.end.x} ${o.end.y}`;
     const slEnd = { x: lerp(o.root.x, mx, paint?.capTo ?? 0.46), y: lerp(o.root.y, my, paint?.capTo ?? 0.46) };
     const slD = `M ${o.root.x} ${o.root.y} L ${slEnd.x} ${slEnd.y}`;
+    // cuffed wrist/ankle hem when clothed (not bare skin)
+    const clothed = limbC !== L.skin && !capC;
+    const cuffA = { x: lerp(mx, o.end.x, 0.82), y: lerp(my, o.end.y, 0.82) };
+    const cuffB = { x: lerp(mx, o.end.x, 0.94), y: lerp(my, o.end.y, 0.94) };
     return (
-      <g>
-        <path d={d} stroke={L.line} strokeWidth={w + 7} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <g filter={far ? 'brightness(0.86)' : undefined}>
+        <path d={d} stroke={L.line} strokeWidth={w + 6.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         <path d={d} stroke={limbC} strokeWidth={w} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         {paint?.stripe ? <path d={d} stroke={paint.stripe} strokeWidth={Math.max(3, w * 0.2)} fill="none" strokeLinecap="round" strokeLinejoin="round" /> : null}
+        {clothed ? (
+          <path d={`M ${cuffA.x} ${cuffA.y} L ${cuffB.x} ${cuffB.y}`} stroke={L.line} strokeWidth={w + 2} fill="none" strokeLinecap="butt" opacity={0.18} />
+        ) : null}
         {capC ? (
           <>
-            <path d={slD} stroke={L.line} strokeWidth={w + 9} fill="none" strokeLinecap="round" />
+            <path d={slD} stroke={L.line} strokeWidth={w + 8.5} fill="none" strokeLinecap="round" />
             <path d={slD} stroke={capC} strokeWidth={w + 2} fill="none" strokeLinecap="round" />
           </>
         ) : null}
@@ -682,10 +697,15 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     const shin = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
     const back = Math.max(0, Math.min(1, (-f * shin) / 90));
     const turn = (-shin + f * 90 * back) * turned + side * 9 * (1 - turned);
+    const sx = f * 9 * turned + side * 5 * (1 - turned);
+    const srx = 22 - 3 * (1 - turned);
     return (
       <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${turn})`}>
-        {c?.feet.id === 'boots' ? <rect x={-12} y={-26} width={24} height={30} rx={6} fill={L.shoe} stroke={L.line} strokeWidth={4} /> : null}
-        <ellipse cx={f * 9 * turned + side * 5 * (1 - turned)} cy={4} rx={22 - 3 * (1 - turned)} ry={11} fill={L.shoe} stroke={L.line} strokeWidth={4} />
+        {c?.feet.id === 'boots' ? <rect x={-12} y={-26} width={24} height={30} rx={6} fill={L.shoe} stroke={L.line} strokeWidth={3.6} /> : null}
+        <ellipse cx={sx} cy={4} rx={srx} ry={11} fill={L.shoe} stroke={L.line} strokeWidth={3.6} />
+        {/* editorial sneaker sole stripe & subtle toe highlight */}
+        <path d={`M ${sx - srx + 3} 9 Q ${sx} 14 ${sx + srx - 3} 9`} stroke="#FAF8F4" strokeWidth={3.2} fill="none" strokeLinecap="round" opacity={0.85} />
+        <ellipse cx={sx + f * 4 * turned} cy={0} rx={srx * 0.45} ry={3} fill="#FFFFFF" opacity={0.18} />
       </g>
     );
   };
@@ -803,12 +823,12 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       {shadow > 0 ? <ellipse cx={pose.x} cy={pose.y + legLen * pose.scale + 10} rx={70 * pose.scale} ry={12 * pose.scale} fill="#000" opacity={0.25 * shadow} /> : null}
       <g transform={`translate(${pose.x} ${pose.y}) scale(${pose.scale}) rotate(${pose.spin} 0 -90)`} filter={rimId ? `url(#${rimId})` : undefined}>
         <g transform={`translate(0 ${legLen}) scale(${1 + 0.6 * pose.squash} ${1 - pose.squash}) translate(0 ${-legLen})`}>
-          {/* the far side is drawn first, so a turned body overlaps itself the right way */}
-          {pose.yaw < 0 ? <>{limb(j.legR, b.leg, false, legPaint)}{shoe(j.legR, 1)}{limb(j.legL, b.leg, false, legPaint)}{shoe(j.legL, -1)}</> : <>{limb(j.legL, b.leg, false, legPaint)}{shoe(j.legL, -1)}{limb(j.legR, b.leg, false, legPaint)}{shoe(j.legR, 1)}</>}
+          {/* the far side is drawn first and subtly darkened for 2.5D front-to-back depth */}
+          {pose.yaw < 0 ? <>{limb(j.legR, b.leg, false, legPaint, true)}{shoe(j.legR, 1)}{limb(j.legL, b.leg, false, legPaint)}{shoe(j.legL, -1)}</> : <>{limb(j.legL, b.leg, false, legPaint, true)}{shoe(j.legL, -1)}{limb(j.legR, b.leg, false, legPaint)}{shoe(j.legR, 1)}</>}
           {c?.legs.id === 'skirt' ? <Skirt knees={[j.legL.mid, j.legR.mid]} color={c.legs.color} shade={c.legs.shade} line={L.line} hip={b.hip} /> : null}
           {/* a long dress falls to just above the ankles, and still follows the legs when the person sits */}
           {c?.legs.id === 'dress' ? <Skirt knees={[{ x: lerp(j.legL.mid.x, j.legL.end.x, 0.82) - 8, y: lerp(j.legL.mid.y, j.legL.end.y, 0.82) }, { x: lerp(j.legR.mid.x, j.legR.end.x, 0.82) + 8, y: lerp(j.legR.mid.y, j.legR.end.y, 0.82) }]} color={c.legs.color} shade={c.legs.shade} line={L.line} hip={b.hip} /> : null}
-          {pose.armsFront ? null : pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint)}{farHandHidden(j.armR, handRProp) ? null : hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint)}{farHandHidden(j.armL, handLProp) ? null : hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>}
+          {pose.armsFront ? null : pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, true)}{farHandHidden(j.armR, handRProp) ? null : hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, true)}{farHandHidden(j.armL, handLProp) ? null : hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>}
           {torso}
           {(() => {
             // thighs pointing at the camera are seen end-on: a short lap from knee to knee, over the top of the shins
@@ -873,6 +893,11 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           {/* crossed arms, hands on hips: the far arm too is in front of the body (it was hidden: the gesture read as idle) */}
           {pose.armsFront && !pose.armsOver ? farArmFront : null}
           {pose.armsOver ? null : nearArm}
+          {/* visible anatomical neck with chin cast shadow connecting head and torso */}
+          <g transform={`rotate(${pose.tilt})`}>
+            <rect x={-12 * b.head} y={headY + 46 * b.head} width={24 * b.head} height={28} rx={9} fill={L.skin} stroke={L.line} strokeWidth={3.4} />
+            <ellipse cx={0} cy={headY + 55 * b.head} rx={12 * b.head} ry={7} fill="rgba(34, 16, 28, 0.28)" />
+          </g>
           <g transform={`${headShift}${headSize}${headShapeT}`}>
           {L.extra === 'hood' ? (
             <g transform={`rotate(${pose.tilt}) rotate(${pose.headTilt * 0.5} 0 ${HEAD.y + 40})`}>

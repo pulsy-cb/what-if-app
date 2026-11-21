@@ -7,7 +7,7 @@ import type { CastData } from './cast';
 type View = 'front' | 'profile' | 'back';
 type Ink = { line: string; accent: string; skin: string };
 
-const stroke = (line: string) => ({ stroke: line, strokeWidth: 4, strokeLinejoin: 'round' as const });
+const stroke = (line: string) => ({ stroke: line, strokeWidth: 3.6, strokeLinejoin: 'round' as const });
 
 const FRONT = (bottom: number) => `M -46 -112 Q 0 -124 46 -112 L ${40 + Math.max(0, bottom - 2) * 0.1} ${bottom} Q 0 ${bottom + 10} ${-(40 + Math.max(0, bottom - 2) * 0.1)} ${bottom} Z`;
 const SIDE = (bottom: number) => `M -28 -112 Q 4 -124 30 -110 Q 34 -60 28 -18 L 28 ${bottom - 4} Q 0 ${bottom + 10} -26 ${bottom} Q -32 -54 -28 -112 Z`;
@@ -16,28 +16,35 @@ const Collar: React.FC<{ kind: string; ink: Ink; color: string; shade: string }>
   if (kind === 'shirt')
     return (
       <g>
-        <path d="M -22 -118 L 0 -96 L 22 -118 L 12 -122 L 0 -108 L -12 -122 Z" fill="#fff" fillOpacity={0.9} stroke={ink.line} strokeWidth={3} strokeLinejoin="round" />
-        <path d="M 0 -104 L 0 2" stroke={shade} strokeWidth={3} />
-        {[-82, -56, -30].map((y) => <circle key={y} cx={0} cy={y} r={2.6} fill={ink.line} />)}
+        <path d="M -22 -118 L 0 -94 L 22 -118 L 12 -122 L 0 -106 L -12 -122 Z" fill="#FAF8F4" stroke={ink.line} strokeWidth={2.6} strokeLinejoin="round" />
+        <path d="M 0 -102 L 0 2" stroke={shade} strokeWidth={2.6} />
+        {[-82, -56, -30].map((y) => <circle key={y} cx={0} cy={y} r={2.5} fill={ink.line} opacity={0.85} />)}
       </g>
     );
   if (kind === 'hoodie')
     return (
       <g>
-        <path d="M -30 -118 Q 0 -96 30 -118 L 24 -108 Q 0 -90 -24 -108 Z" fill={shade} stroke={ink.line} strokeWidth={3} strokeLinejoin="round" />
-        <path d="M -9 -102 L -11 -72 M 9 -102 L 11 -72" stroke={ink.accent} strokeWidth={4} strokeLinecap="round" />
-        <path d="M -28 -30 L 28 -30 L 34 -4 L -34 -4 Z" fill={shade} opacity={0.6} />
+        <path d="M -30 -118 Q 0 -94 30 -118 L 24 -106 Q 0 -86 -24 -106 Z" fill={shade} stroke={ink.line} strokeWidth={2.6} strokeLinejoin="round" />
+        <path d="M -9 -100 L -11 -70 M 9 -100 L 11 -70" stroke="#FAF8F4" strokeWidth={3.4} strokeLinecap="round" />
+        <circle cx={-11} cy={-69} r={2.2} fill={ink.line} />
+        <circle cx={11} cy={-69} r={2.2} fill={ink.line} />
+        {/* kangaroo pocket with soft outline and ribbed waist hem */}
+        <path d="M -27 -34 Q 0 -38 27 -34 L 33 -8 L -33 -8 Z" fill={shade} fillOpacity={0.48} stroke={ink.line} strokeWidth={2.2} strokeLinejoin="round" />
+        <path d="M -39 -5 Q 0 2 39 -5" stroke={shade} strokeWidth={6} fill="none" strokeLinecap="round" />
       </g>
     );
   if (kind === 'sweater')
     return (
       <g>
-        <path d="M -24 -118 Q 0 -102 24 -118" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
-        <path d="M -40 -10 L 40 -10" stroke={shade} strokeWidth={5} />
-        <path d="M 0 -60 m -14 -8 l 14 -10 l 14 10 l -14 10 Z" fill={shade} opacity={0.7} />
+        <path d="M -24 -118 Q 0 -100 24 -118" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
+        <path d="M -24 -118 Q 0 -100 24 -118" stroke={ink.line} strokeWidth={2} fill="none" strokeLinecap="round" opacity={0.45} />
+        {/* ribbed waist band */}
+        <path d="M -40 -7 Q 0 1 40 -7" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
+        <path d="M -38 -11 Q 0 -3 38 -11" stroke={ink.line} strokeWidth={1.8} fill="none" opacity={0.45} />
+        {[-26, -13, 0, 13, 26].map((x) => <path key={x} d={`M ${x} -9 L ${x} -2`} stroke={ink.line} strokeWidth={1.6} opacity={0.35} />)}
       </g>
     );
-  return <path d="M -22 -118 Q 0 -100 22 -118" stroke={color === ink.accent ? shade : ink.accent} strokeWidth={6} fill="none" strokeLinecap="round" />;
+  return <path d="M -22 -118 Q 0 -100 22 -118" stroke={color === ink.accent ? shade : ink.accent} strokeWidth={5.5} fill="none" strokeLinecap="round" />;
 };
 
 const Over: React.FC<{ id: string; view: View; color: string; shade: string; ink: Ink }> = ({ id, view, color, shade, ink }) => {
@@ -120,12 +127,14 @@ export const OutfitTorso: React.FC<{ view: View; c: CastData; line: string; acce
       <g>
         <path d={SIDE(2)} fill={top.color} {...st} />
         <path d="M -28 -112 Q -32 -54 -26 2 Q -18 8 -8 9 Q -14 -50 -10 -117 Z" fill={top.shade} opacity={0.55} />
+        <path d="M 22 -108 Q 30 -60 25 -16" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.26} />
         {top.id === 'hoodie' ? <path d="M -30 -116 Q -56 -130 -38 -96 Q -32 -92 -24 -100 Z" fill={top.shade} {...st} /> : <path d="M 6 -117 Q 18 -110 26 -112" stroke={accent} strokeWidth={6} fill="none" strokeLinecap="round" />}
       </g>
     ) : view === 'back' ? (
       <g>
         <path d={FRONT(2)} fill={top.color} {...st} />
         <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={top.shade} opacity={0.55} />
+        <path d="M -41 -108 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
         {top.id === 'hoodie' ? <path d="M -30 -118 Q 0 -146 30 -118 Q 26 -84 0 -80 Q -26 -84 -30 -118 Z" fill={top.shade} {...st} /> : null}
       </g>
     ) : (
@@ -133,6 +142,7 @@ export const OutfitTorso: React.FC<{ view: View; c: CastData; line: string; acce
         {top.id === 'hoodie' ? <path d="M -38 -116 Q 0 -160 38 -116 Z" fill={top.shade} {...st} /> : null}
         <path d={FRONT(2)} fill={top.color} {...st} />
         <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={top.shade} opacity={0.55} />
+        <path d="M -41 -108 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
         <Collar kind={top.id} ink={ink} color={top.color} shade={top.shade} />
         {c.print && !over ? <text x={-20} y={-72} fontSize={15} fontWeight={800} fontFamily="Arial, sans-serif" fill={c.print.color} textAnchor="middle">{c.print.text}</text> : null}
       </g>

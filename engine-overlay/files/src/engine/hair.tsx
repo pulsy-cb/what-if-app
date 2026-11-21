@@ -18,13 +18,24 @@ const range = (a: number, b: number, step: number) => {
 };
 
 export const HairLayer: React.FC<{ style: string; view: View; part: Part; color: string; line: string }> = ({ style, view, part, color, line }) => {
-  const st = { fill: color, stroke: line, strokeWidth: 4, strokeLinejoin: 'round' as const };
+  const st = { fill: color, stroke: line, strokeWidth: 3.5, strokeLinejoin: 'round' as const };
   const flat = { fill: color };
   const path = (d: string) => <path d={d} {...st} />;
   const cap = view === 'front' ? path(CAP_FRONT) : view === 'profile' ? path(CAP_SIDE) : path(BOWL);
   const beads = (xs: number[], ys: number[], r: number) =>
     xs.flatMap((x, i) => ys.map((y, k) => <circle key={`${i}-${k}`} cx={x} cy={y} r={r - k * 0.5} {...st} />));
-
+  const sheen =
+    part === 'over' && style !== 'buzz' && style !== 'hijab' ? (
+      <path
+        d={view === 'profile' ? `M -10 ${Y - 56} Q 18 ${Y - 62} 36 ${Y - 46}` : `M -34 ${Y - 52} Q -10 ${Y - 64} 16 ${Y - 58}`}
+        stroke="#FFF8E8"
+        strokeWidth={5}
+        strokeLinecap="round"
+        fill="none"
+        opacity={0.18}
+      />
+    ) : null;
+  const layer = ((): React.ReactNode => {
   switch (style) {
     case 'long':
       if (view === 'front') {
@@ -283,4 +294,7 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
     default:
       return null;
   }
+  })();
+  if (!layer) return null;
+  return sheen ? <g>{layer}{sheen}</g> : <>{layer}</>;
 };
