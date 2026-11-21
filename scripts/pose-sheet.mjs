@@ -61,7 +61,8 @@ const load = (name) => {
   return mod.exports;
 };
 
-const { Person } = load('person');
+const { Person, BODIES } = load('person');
+const LEGS = BODIES.adult.thigh + BODIES.adult.shin + 6;
 const { gesture } = load('actions');
 const { cast } = load('cast');
 
@@ -98,11 +99,11 @@ GESTURES.forEach((g, ri) => {
   parts.push(`<text x="16" y="${ry + cellH / 2}" font-family="monospace" font-size="15" font-weight="700" fill="#2C2028">${esc(g)}</text>`);
   VIEWS.forEach((v, ci) => {
     const cx = padLeft + ci * cellW + cellW / 2;
-    const cy = ry + cellH * 0.63;
+    const cy = ry + cellH * 0.58;
     const bits = gesture(g, 30, { yaw: v.yaw });
     const pose = { ...base, ...bits, x: cx, y: cy, yaw: v.yaw };
     parts.push(`<line x1="${padLeft + ci * cellW}" y1="${ry}" x2="${padLeft + ci * cellW}" y2="${ry + cellH}" stroke="#E5DEC9" stroke-width="1" />`);
-    parts.push(`<line x1="${cx - 60}" y1="${cy + 140 * 0.56}" x2="${cx + 60}" y2="${cy + 140 * 0.56}" stroke="#C9BFA8" stroke-width="1.5" />`);
+    parts.push(`<line x1="${cx - 60}" y1="${cy + LEGS * 0.56}" x2="${cx + 60}" y2="${cy + LEGS * 0.56}" stroke="#C9BFA8" stroke-width="1.5" />`);
     parts.push(renderNode(h(Person, { pose, look: CHAR, shadow: 0.6 })));
   });
 });

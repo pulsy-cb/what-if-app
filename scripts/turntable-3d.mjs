@@ -59,6 +59,7 @@ const load = (name) => {
 };
 
 const { Person, ikArmOf, BODIES } = load('person');
+const LEGS = BODIES.adult.thigh + BODIES.adult.shin + 6;
 const { gesture, STANCES, clip } = load('actions');
 const { cast } = load('cast');
 
@@ -108,11 +109,11 @@ const parts = [
   const ry = padTop + ri * (cellH + 36);
   row.forEach((item, ci) => {
     const cx = ci * cellW + cellW / 2;
-    const cy = ry + cellH * 0.62;
+    const cy = ry + cellH * 0.6;
     const p = item.pose(cx, cy);
     parts.push(`<rect x="${ci * cellW + 4}" y="${ry + 4}" width="${cellW - 8}" height="${cellH - 8}" rx="8" fill="#FAF8F3" stroke="#E0D8C8" />`);
     parts.push(`<text x="${cx}" y="${ry + 24}" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#2C2028">${esc(item.label)}</text>`);
-    parts.push(`<line x1="${cx - 48}" y1="${cy + 140 * base.scale}" x2="${cx + 48}" y2="${cy + 140 * base.scale}" stroke="#C9BFA8" stroke-width="1.5" />`);
+    parts.push(`<line x1="${cx - 48}" y1="${cy + LEGS * base.scale}" x2="${cx + 48}" y2="${cy + LEGS * base.scale}" stroke="#C9BFA8" stroke-width="1.5" />`);
     parts.push(renderNode(h(Person, { pose: p, look: CHAR, shadow: 0.6 })));
     if (p._target) {
       parts.push(`<circle cx="${p._target.x}" cy="${p._target.y}" r="6" fill="none" stroke="#E03E3E" stroke-width="2.5" />`);

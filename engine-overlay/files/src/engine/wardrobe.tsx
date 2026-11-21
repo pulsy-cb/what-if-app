@@ -1,178 +1,458 @@
 import React from 'react';
 import type { CastData } from './cast';
+import type { TorsoFrame, Vec2 } from './skeleton3d';
 
-// Clothes on the torso, for each view. Drawn in the torso's local space (shoulders about y -112, hips about y 0) inside
-// the body's own size group, so a garment fits every body. Long garments simply reach lower and cover the thighs.
+// Clothes on the torso, for every view, built on the body's torso frame (skeleton3d.ts `torsoFrameOf`): the same
+// silhouette the limb sockets come from, so a garment always fits the body and the arms always start inside it.
+// A point of a garment is given on the body's surface (u across, y down, front or back) and projected by the frame, so
+// a collar, a placket, a pocket or a hood turns with the body instead of sliding as a flat sticker.
 
-type View = 'front' | 'profile' | 'back';
-type Ink = { line: string; accent: string; skin: string };
+type P = Vec2;
+export type Ink = { line: string; accent: string; skin: string };
 
-const stroke = (line: string) => ({ stroke: line, strokeWidth: 3.6, strokeLinejoin: 'round' as const });
-
-const FRONT = (bottom: number) => {
-  const hemW = 39 + Math.max(0, bottom - 2) * 0.1;
-  return `M -38 -115 C -48 -112 -51 -94 -46 -58 C -44 -30 -42 -10 ${-hemW} ${bottom} Q 0 ${bottom + 11} ${hemW} ${bottom} C 42 -10 44 -30 46 -58 C 51 -94 48 -112 38 -115 Q 0 -124 -38 -115 Z`;
+// ------------------------------------------------------------------------------------------------ colour helpers
+const hexRe = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
+const parse = (c: string): [number, number, number] | null => {
+  const s = c.trim();
+  const m3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s);
+  if (m3) return [parseInt(m3[1]! + m3[1]!, 16), parseInt(m3[2]! + m3[2]!, 16), parseInt(m3[3]! + m3[3]!, 16)];
+  const m = hexRe.exec(s);
+  if (!m) return null;
+  const n = parseInt(m[1]!, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
-const SIDE = (bottom: number) =>
-  `M -24 -114 Q 4 -124 27 -112 C 36 -96 36 -60 30 -18 L 28 ${bottom - 4} Q 0 ${bottom + 11} -26 ${bottom} C -33 -34 -33 -74 -24 -114 Z`;
-
-const Collar: React.FC<{ kind: string; ink: Ink; color: string; shade: string }> = ({ kind, ink, color, shade }) => {
-  if (kind === 'shirt')
-    return (
-      <g>
-        <path d="M -22 -118 L 0 -94 L 22 -118 L 12 -122 L 0 -106 L -12 -122 Z" fill="#FAF8F4" stroke={ink.line} strokeWidth={2.6} strokeLinejoin="round" />
-        <path d="M 0 -102 L 0 2" stroke={shade} strokeWidth={2.6} />
-        {[-82, -56, -30].map((y) => <circle key={y} cx={0} cy={y} r={2.5} fill={ink.line} opacity={0.85} />)}
-      </g>
-    );
-  if (kind === 'hoodie')
-    return (
-      <g>
-        <path d="M -30 -118 Q 0 -94 30 -118 L 24 -106 Q 0 -86 -24 -106 Z" fill={shade} stroke={ink.line} strokeWidth={2.6} strokeLinejoin="round" />
-        <path d="M -9 -100 L -11 -70 M 9 -100 L 11 -70" stroke="#FAF8F4" strokeWidth={3.4} strokeLinecap="round" />
-        <circle cx={-11} cy={-69} r={2.2} fill={ink.line} />
-        <circle cx={11} cy={-69} r={2.2} fill={ink.line} />
-        {/* kangaroo pocket with soft outline and ribbed waist hem */}
-        <path d="M -27 -34 Q 0 -38 27 -34 L 33 -8 L -33 -8 Z" fill={shade} fillOpacity={0.48} stroke={ink.line} strokeWidth={2.2} strokeLinejoin="round" />
-        <path d="M -39 -5 Q 0 2 39 -5" stroke={shade} strokeWidth={6} fill="none" strokeLinecap="round" />
-      </g>
-    );
-  if (kind === 'sweater')
-    return (
-      <g>
-        <path d="M -24 -118 Q 0 -100 24 -118" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
-        <path d="M -24 -118 Q 0 -100 24 -118" stroke={ink.line} strokeWidth={2} fill="none" strokeLinecap="round" opacity={0.45} />
-        {/* ribbed waist band */}
-        <path d="M -40 -7 Q 0 1 40 -7" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
-        <path d="M -38 -11 Q 0 -3 38 -11" stroke={ink.line} strokeWidth={1.8} fill="none" opacity={0.45} />
-        {[-26, -13, 0, 13, 26].map((x) => <path key={x} d={`M ${x} -9 L ${x} -2`} stroke={ink.line} strokeWidth={1.6} opacity={0.35} />)}
-      </g>
-    );
-  return <path d="M -22 -118 Q 0 -100 22 -118" stroke={color === ink.accent ? shade : ink.accent} strokeWidth={5.5} fill="none" strokeLinecap="round" />;
+const hex = (r: number, g: number, b: number) => `#${[r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+/** a + (b - a) * k, for two colours (a colour that is not a hex value is returned as it is) */
+export const mixHex = (a: string, b: string, k: number): string => {
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return a;
+  return hex(x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k);
 };
+export const darken = (c: string, k: number): string => {
+  const x = parse(c);
+  return x ? hex(x[0] * k, x[1] * k, x[2] * k) : c;
+};
+/** the line of a coloured shape: the ink, warmed a little toward the colour it surrounds (tinted lineart) */
+export const tintInk = (line: string, fill: string): string => mixHex(line, darken(fill, 0.45), 0.28);
 
-const Over: React.FC<{ id: string; view: View; color: string; shade: string; ink: Ink }> = ({ id, view, color, shade, ink }) => {
-  const st = stroke(ink.line);
-  if (id === 'apron') {
-    if (view === 'front') return <path d="M -24 -104 L 24 -104 L 42 -60 L 44 44 Q 0 54 -44 44 L -42 -60 Z" fill={color} {...st} />;
-    if (view === 'profile') return <path d="M 8 -104 L 26 -104 L 34 -60 L 38 42 L 14 44 Z" fill={color} {...st} />;
-    return <path d="M -40 -112 L 34 -48 M 40 -112 L -34 -48 M -16 -46 L 16 -46" stroke={color} strokeWidth={7} strokeLinecap="round" fill="none" />;
+const f1 = (v: number) => (Math.abs(v) < 1e-9 ? '0' : v.toFixed(1));
+const poly = (pts: P[], close = true) => pts.map((p, i) => `${i ? 'L' : 'M'} ${f1(p.x)} ${f1(p.y)}`).join(' ') + (close ? ' Z' : '');
+const smooth = (pts: P[], close = false): string => {
+  if (pts.length < 3) return poly(pts, close);
+  let d = `M ${f1(pts[0]!.x)} ${f1(pts[0]!.y)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    d += ` C ${f1(p1.x + (p2.x - p0.x) / 6)} ${f1(p1.y + (p2.y - p0.y) / 6)} ${f1(p2.x - (p3.x - p1.x) / 6)} ${f1(p2.y - (p3.y - p1.y) / 6)} ${f1(p2.x)} ${f1(p2.y)}`;
   }
-  const long = id === 'labcoat' || id === 'coat';
-  const bottom = long ? 62 : 8;
-  if (view === 'profile') {
-    return (
-      <g>
-        <path d={SIDE(bottom)} fill={color} {...st} />
-        <path d="M 6 -117 L 26 -108 L 16 -82 Z" fill={shade} {...st} />
-      </g>
-    );
-  }
-  if (view === 'back') {
-    return (
-      <g>
-        <path d={FRONT(bottom)} fill={color} {...st} />
-        <path d={`M 0 -108 L 0 ${bottom}`} stroke={shade} strokeWidth={3} />
-        <path d="M -24 -118 Q 0 -108 24 -118" stroke={shade} strokeWidth={8} fill="none" strokeLinecap="round" />
-      </g>
-    );
-  }
+  return d + (close ? ' Z' : '');
+};
+const lin = (a: number, b: number, n: number) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / Math.max(1, n - 1));
+
+const SW = 3.4;
+const RIM = '#FFF6E2';
+const SHADE_INK = 'rgba(40, 18, 30, 0.13)';
+
+/** A cel-shade band on the side away from the light (screen-right), and a thin rim of light on the lit edge. */
+const CelAndRim: React.FC<{ fr: TorsoFrame; top: number; bottom: number; loose?: number; flare?: number; shade: string }> = ({ fr, top, bottom, loose = 0, flare = 0, shade }) => {
+  const { left, right } = fr.edges({ top: top + 2, bottom: bottom - 1, loose: loose - 0.5, flare });
+  const inner = right.map((p, i) => ({ x: p.x - (p.x - left[i]!.x) * 0.3, y: p.y }));
+  const band = smooth([...right, ...[...inner].reverse()], true);
+  const rim = left.map((p, i) => ({ x: p.x + Math.min(4, (right[i]!.x - p.x) * 0.08), y: p.y }));
   return (
     <g>
-      <path d={FRONT(bottom)} fill={color} {...st} />
-      <path d="M -24 -116 L 0 -56 L 24 -116 Z" fill={ink.skin} opacity={0} />
-      <path d={`M 0 -60 L 0 ${bottom}`} stroke={ink.line} strokeWidth={3.5} />
-      <path d="M -28 -116 L -6 -60 L -22 -50 L -44 -104 Z M 28 -116 L 6 -60 L 22 -50 L 44 -104 Z" fill={shade} {...st} />
-      {id === 'labcoat' ? <path d="M -36 12 L -12 12 L -12 36 L -36 36 Z M 12 12 L 36 12 L 36 36 L 12 36 Z" fill="none" stroke={shade} strokeWidth={3} /> : null}
-      {id === 'coat' ? [-30, 2, 34].map((y) => <circle key={y} cx={8} cy={y} r={3.2} fill={shade} stroke={ink.line} strokeWidth={2} />) : null}
+      <path d={band} fill={shade} opacity={0.6} />
+      <path d={smooth(rim.slice(1, -1))} stroke={RIM} strokeWidth={3} strokeLinecap="round" fill="none" opacity={0.3} />
     </g>
   );
 };
 
-const Neck: React.FC<{ id: string; view: View; color: string; ink: Ink }> = ({ id, view, color, ink }) => {
-  const st = { stroke: ink.line, strokeWidth: 3.5, strokeLinejoin: 'round' as const };
-  if (view === 'back') return id === 'scarf' ? <path d="M -40 -114 Q 0 -98 40 -114 L 38 -96 Q 0 -82 -38 -96 Z" fill={color} {...st} /> : null;
-  if (id === 'tie') return view === 'front' ? <path d="M -7 -112 L 7 -112 L 9 -100 L 5 -64 L 0 -56 L -5 -64 L -9 -100 Z" fill={color} {...st} /> : <path d="M 20 -112 L 30 -108 L 33 -66 L 26 -56 L 20 -66 Z" fill={color} {...st} />;
-  if (view === 'profile') return <path d="M -24 -116 Q 6 -100 32 -112 L 32 -94 Q 6 -82 -24 -98 Z" fill={color} {...st} />;
+/** A closed piece of cloth drawn on the body's surface (front by default), visible only when that side faces us. */
+const onSurface = (fr: TorsoFrame, pts: [number, number][], side: 1 | -1 = 1, loose = 0): P[] => pts.map(([u, y]) => fr.at(u, y, side, loose));
+
+// ------------------------------------------------------------------------------------------------ garments
+
+type G = { id: string; color: string; shade: string; accent?: string };
+type Ctx = { fr: TorsoFrame; ink: Ink; k: number };
+
+/** The neckline opening on the front, from one side of the neck to the other, dipping by `dip`. */
+const neckline = (fr: TorsoFrame, k: number, dip: number, widen = 1.15, side: 1 | -1 = 1): P[] => {
+  const nw = fr.m.neckW * widen;
+  return lin(-nw, nw, 9).map((u) => fr.at(u, fr.m.neckY + 1.5 * k + dip * (1 - (u / nw) ** 2), side, 1));
+};
+
+const Hood: React.FC<{ c: Ctx; g: G; part: 'behind' | 'front' }> = ({ c, g, part }) => {
+  const { fr, ink, k } = c;
+  const line = tintInk(ink.line, g.color);
+  const nw = fr.m.neckW;
+  const y0 = fr.m.neckY;
+  if (part === 'behind') {
+    if (fr.back > 0.5) {
+      // lying on the upper back
+      const pts = onSurface(fr, [[-nw * 2.1, y0 - 2 * k], [-nw * 2.3, y0 + 14 * k], [-nw * 1.2, y0 + 34 * k], [0, y0 + 40 * k], [nw * 1.2, y0 + 34 * k], [nw * 2.3, y0 + 14 * k], [nw * 2.1, y0 - 2 * k]], -1, 2);
+      return <path d={smooth(pts, true)} fill={g.shade} stroke={line} strokeWidth={SW} strokeLinejoin="round" />;
+    }
+    // bunched behind the neck: seen on both sides of it from the front, as a lump at the back of the neck in profile
+    const back = fr.at(0, y0, -1, 2);
+    const l = fr.at(-nw * 2.1, y0 + 6 * k, 1, 2);
+    const r = fr.at(nw * 2.1, y0 + 6 * k, 1, 2);
+    const lb = fr.at(-nw * 1.6, y0 + 2 * k, -1, 3);
+    const rb = fr.at(nw * 1.6, y0 + 2 * k, -1, 3);
+    const top = Math.min(l.y, r.y) - 16 * k;
+    return <path d={`M ${f1(l.x)} ${f1(l.y)} C ${f1(l.x - 2)} ${f1(top)} ${f1(lb.x)} ${f1(top - 4 * k)} ${f1(back.x)} ${f1(top - 5 * k)} C ${f1(rb.x)} ${f1(top - 4 * k)} ${f1(r.x + 2)} ${f1(top)} ${f1(r.x)} ${f1(r.y)} Z`} fill={g.shade} stroke={line} strokeWidth={SW} strokeLinejoin="round" />;
+  }
+  if (fr.front < 0.5) return null;
+  // the hood's front edge crossing below the neck, and the drawstrings
+  const rim = [...onSurface(fr, [[-nw * 2.05, y0 + 4 * k], [-nw * 1.0, y0 + 14 * k], [0, y0 + 16 * k], [nw * 1.0, y0 + 14 * k], [nw * 2.05, y0 + 4 * k]], 1, 2)];
+  const inner = [...onSurface(fr, [[nw * 1.15, y0 + 1 * k], [0, y0 + 7 * k], [-nw * 1.15, y0 + 1 * k]], 1, 1.5)];
+  const sx = [-0.42, 0.42].map((u) => u * nw);
+  const sw = (c.fr.yaw * 3) | 0;
   return (
     <g>
-      <path d="M -40 -114 Q 0 -98 40 -114 L 38 -96 Q 0 -82 -38 -96 Z" fill={color} {...st} />
-      <path d="M 12 -100 L 22 -52 L 6 -50 L 2 -98 Z" fill={color} {...st} />
+      <path d={smooth([...rim, ...inner], true)} fill={g.shade} stroke={line} strokeWidth={SW - 0.6} strokeLinejoin="round" />
+      {sx.map((u, i) => {
+        const a = fr.at(u, y0 + 13 * k, 1, 1);
+        const b = fr.at(u * 1.15, y0 + 40 * k, 1, 1);
+        return (
+          <g key={i}>
+            <path d={`M ${f1(a.x)} ${f1(a.y)} Q ${f1((a.x + b.x) / 2 + sw)} ${f1((a.y + b.y) / 2)} ${f1(b.x)} ${f1(b.y)}`} stroke="#F7F4EC" strokeWidth={3.2} strokeLinecap="round" fill="none" />
+            <path d={`M ${f1(b.x)} ${f1(b.y - 1)} L ${f1(b.x)} ${f1(b.y + 4 * k)}`} stroke={line} strokeWidth={3.6} strokeLinecap="round" />
+          </g>
+        );
+      })}
     </g>
   );
 };
 
-/** Drawn before the torso from the front and in profile, after it from behind (a backpack comes round). */
-const Backpack: React.FC<{ view: View; color: string; shade: string; line: string }> = ({ view, color, shade, line }) => {
-  const st = stroke(line);
-  if (view === 'front') return <path d="M -30 -116 L -32 -40 M 30 -116 L 32 -40" stroke={shade} strokeWidth={8} strokeLinecap="round" />;
-  if (view === 'profile')
+/** The garment worn on the torso under any jacket: tshirt, shirt, sweater, hoodie, dress (bodice) or a plain jacket. */
+const Top: React.FC<{ c: Ctx; g: G; tucked: boolean; print?: { text: string; color: string }; covered: boolean }> = ({ c, g, tucked, print, covered }) => {
+  const { fr, ink, k } = c;
+  const { m } = fr;
+  const line = tintInk(ink.line, g.color);
+  const ribbed = g.id === 'sweater' || g.id === 'hoodie';
+  const hem = tucked ? m.waistY + 6 * k : g.id === 'dress' ? m.waistY + 2 * k : g.id === 'tshirt' ? 8 * k : ribbed ? 12 * k : 9 * k;
+  const loose = g.id === 'hoodie' ? 2.2 : g.id === 'sweater' ? 1.6 : g.id === 'tshirt' ? 0.8 : 0.4;
+  const o = fr.outline({ top: m.neckY, bottom: hem, loose, sag: tucked ? 2 : 4 });
+  const showFront = fr.front > 0.5;
+  const nl = neckline(fr, k, g.id === 'dress' ? 13 * k : g.id === 'shirt' ? 8 * k : 6 * k);
+  return (
+    <g>
+      <path d={o.fill} fill={g.color} />
+      <CelAndRim fr={fr} top={m.neckY} bottom={hem} loose={loose} shade={g.shade} />
+      {/* ribbed waistband */}
+      {ribbed ? (
+        <g>
+          <path d={fr.outline({ top: hem - 8 * k, bottom: hem, loose: loose + 0.6, sag: 4 }).fill} fill={g.shade} />
+          {lin(-0.8, 0.8, 9).map((t, i) => {
+            const s = fr.section(hem - 4 * k);
+            const side: 1 | -1 = fr.front >= fr.back ? 1 : -1;
+            const a = fr.at(t * s.w, hem - 7 * k, side, loose);
+            const b = fr.at(t * s.w, hem - 1 * k, side, loose);
+            return <path key={i} d={`M ${f1(a.x)} ${f1(a.y)} L ${f1(b.x)} ${f1(b.y + 2)}`} stroke={line} strokeWidth={1.3} opacity={0.35} />;
+          })}
+          {(() => {
+            const pts = lin(-1, 1, 9).map((t) => {
+              const s = fr.section(hem - 8 * k);
+              return fr.at(t * (s.w + loose), hem - 8 * k, fr.front >= fr.back ? 1 : -1, loose);
+            });
+            return <path d={smooth(pts)} stroke={line} strokeWidth={1.8} fill="none" opacity={0.6} />;
+          })()}
+        </g>
+      ) : null}
+      {/* the neck hole (skin for a dress's scoop), a collar band */}
+      {showFront && g.id === 'dress' ? <path d={smooth(nl, true)} fill={ink.skin} stroke={line} strokeWidth={2.4} /> : null}
+      {showFront && (g.id === 'sweater' || g.id === 'tshirt' || g.id === 'jacket') ? (
+        <g>
+          <path d={smooth(nl)} stroke={g.id === 'jacket' ? ink.accent : g.shade} strokeWidth={g.id === 'sweater' ? 7 * k : 5 * k} fill="none" strokeLinecap="round" />
+          <path d={smooth(nl.map((p) => ({ x: p.x, y: p.y + (g.id === 'sweater' ? 3.2 : 2.4) * k })))} stroke={line} strokeWidth={1.8} fill="none" strokeLinecap="round" opacity={0.7} />
+        </g>
+      ) : null}
+      {/* a zip down a plain jacket */}
+      {showFront && g.id === 'jacket' ? <path d={smooth(lin(m.neckY + 6 * k, hem, 6).map((y) => fr.at(0, y, 1, loose)))} stroke={g.shade} strokeWidth={3.4} fill="none" /> : null}
+      {/* shirt: placket and buttons (the collar is drawn last, over any jacket) */}
+      {showFront && g.id === 'shirt' ? (
+        <g>
+          <path d={smooth(lin(m.neckY + 9 * k, hem, 6).map((y) => fr.at(1.5, y, 1, loose)))} stroke={line} strokeWidth={1.8} fill="none" opacity={0.55} />
+          {lin(-0.84, -0.3, 3).map((f, i) => {
+            const p = fr.at(-2, f * m.S, 1, loose);
+            return <circle key={i} cx={p.x} cy={p.y} r={1.9 * k} fill={line} opacity={0.75} />;
+          })}
+        </g>
+      ) : null}
+      {/* hoodie: kangaroo pocket */}
+      {showFront && g.id === 'hoodie' && !covered ? (() => {
+        const s = fr.section(-0.3 * m.S);
+        const pts = onSurface(fr, [[-0.5 * s.w, -0.42 * m.S], [0.5 * s.w, -0.42 * m.S], [0.68 * s.w, hem - 9 * k], [-0.68 * s.w, hem - 9 * k]], 1, loose + 0.6);
+        const lipL = onSurface(fr, [[-0.5 * s.w, -0.42 * m.S], [-0.66 * s.w, -0.2 * m.S]], 1, loose + 0.6);
+        const lipR = onSurface(fr, [[0.5 * s.w, -0.42 * m.S], [0.66 * s.w, -0.2 * m.S]], 1, loose + 0.6);
+        return (
+          <g>
+            <path d={poly(pts)} fill={g.color} stroke={line} strokeWidth={2.2} strokeLinejoin="round" />
+            <path d={poly(pts.slice(1, 3), false)} stroke={g.shade} strokeWidth={4} opacity={0.6} />
+            <path d={`${poly(lipL, false)} ${poly(lipR, false)}`} stroke={line} strokeWidth={2.2} strokeLinecap="round" />
+          </g>
+        );
+      })() : null}
+      {showFront && print && !covered ? (() => {
+        const p = fr.at(-0.36 * fr.section(-0.7 * m.S).w, -0.66 * m.S, 1, loose);
+        return <text x={0} y={0} transform={`translate(${f1(p.x)} ${f1(p.y)}) scale(${f1(Math.max(0.2, fr.cosT))} 1)`} fontSize={14 * k} fontWeight={800} fontFamily="Arial, sans-serif" fill={print.color} textAnchor="middle">{print.text}</text>;
+      })() : null}
+      <path d={o.ink} fill="none" stroke={line} strokeWidth={SW} strokeLinejoin="round" />
+    </g>
+  );
+};
+
+/** The pointed collar of a shirt, drawn after everything worn over it. */
+const ShirtCollar: React.FC<{ c: Ctx; g: G }> = ({ c, g }) => {
+  const { fr, ink, k } = c;
+  if (fr.front < 0.5) return null;
+  const nw = fr.m.neckW;
+  const y0 = fr.m.neckY;
+  const line = tintInk(ink.line, g.color);
+  const wing = (s: 1 | -1) => poly(onSurface(fr, [[s * nw * 1.2, y0 - 2 * k], [s * nw * 1.45, y0 + 7 * k], [s * nw * 0.55, y0 + 17 * k], [s * 1.5, y0 + 9 * k], [s * nw * 0.7, y0 + 1 * k]], 1, 2.4));
+  return (
+    <g fill={g.color === '#EDE8DE' || g.color === '#FAF8F4' ? '#FBF9F4' : g.color} stroke={line} strokeWidth={2.4} strokeLinejoin="round">
+      <path d={wing(-1)} />
+      <path d={wing(1)} />
+    </g>
+  );
+};
+
+/** Trousers over the pelvis: waistband, fly, pockets. The bottom edge has no ink: the legs continue the cloth. */
+const Pelvis: React.FC<{ c: Ctx; g: G }> = ({ c, g }) => {
+  const { fr, ink, k } = c;
+  const { m } = fr;
+  if (g.id === 'skirt' || g.id === 'dress') return null;
+  const line = tintInk(ink.line, g.color);
+  const bottom = fr.sections[fr.sections.length - 1]!.y;
+  const o = fr.outline({ top: m.waistY, bottom, loose: 0.6, sag: (m.crotchY - bottom) + 2, openBottom: true });
+  const side: 1 | -1 = fr.front >= fr.back ? 1 : -1;
+  const s = fr.section(m.waistY + 4 * k);
+  const band = lin(-1, 1, 11).map((t) => fr.at(t * (s.w + 0.6), m.waistY + 5 * k, side, 0.6));
+  const fly = lin(m.waistY + 5 * k, m.crotchY - 3 * k, 5).map((y, i) => fr.at(i === 4 ? -3 : -1.5, y, 1, 0.6));
+  const jeans = g.id === 'jeans';
+  return (
+    <g>
+      <path d={o.fill} fill={g.color} />
+      <CelAndRim fr={fr} top={m.waistY} bottom={bottom} loose={0.6} shade={g.shade} />
+      <path d={smooth(band)} stroke={line} strokeWidth={1.9} fill="none" opacity={0.7} />
+      {[-0.62, -0.2, 0.2, 0.62].map((t, i) => {
+        if (side < 0 && Math.abs(t) < 0.3) return null;
+        const a = fr.at(t * s.w, m.waistY + 0.5 * k, side, 0.8);
+        const b = fr.at(t * s.w, m.waistY + 6 * k, side, 0.8);
+        return <path key={i} d={`M ${f1(a.x)} ${f1(a.y)} L ${f1(b.x)} ${f1(b.y)}`} stroke={line} strokeWidth={2} opacity={0.5} />;
+      })}
+      {side > 0 && fr.front > 0.5 ? <path d={smooth(fly)} stroke={line} strokeWidth={1.8} fill="none" opacity={0.55} /> : null}
+      {side > 0 && fr.front > 0.5 && jeans
+        ? [-1, 1].map((sd) => {
+            const pts = onSurface(fr, [[sd * 0.9 * s.w, m.waistY + 6 * k], [sd * 0.62 * s.w, m.waistY + 9 * k], [sd * 0.5 * s.w, m.waistY + 6 * k]], 1, 0.6);
+            return <path key={sd} d={smooth(pts)} stroke={g.accent ?? '#E2B93B'} strokeWidth={1.4} fill="none" opacity={0.7} />;
+          })
+        : null}
+      {side < 0 && jeans
+        ? [-1, 1].map((sd) => {
+            const pts = onSurface(fr, [[sd * 0.25 * s.w, m.waistY + 9 * k], [sd * 0.72 * s.w, m.waistY + 9 * k], [sd * 0.68 * s.w, m.waistY + 22 * k], [sd * 0.48 * s.w, m.waistY + 25 * k], [sd * 0.28 * s.w, m.waistY + 22 * k]], -1, 0.6);
+            return <path key={sd} d={poly(pts)} fill="none" stroke={line} strokeWidth={1.8} opacity={0.55} />;
+          })
+        : null}
+      <path d={o.ink} fill="none" stroke={line} strokeWidth={SW} strokeLinejoin="round" />
+    </g>
+  );
+};
+
+/** A jacket worn open (blazer, cardigan), a lab coat, a coat buttoned up, or an apron. */
+const Over: React.FC<{ c: Ctx; g: G }> = ({ c, g }) => {
+  const { fr, ink, k } = c;
+  const { m } = fr;
+  const line = tintInk(ink.line, g.color);
+  if (g.id === 'apron') {
+    if (fr.back > 0.5) {
+      const pts = (a: [number, number], b: [number, number]) => poly(onSurface(fr, [a, b], -1, 1), false);
+      const sw = fr.section(-0.9 * m.S).w;
+      return <path d={`${pts([-0.75 * sw, -0.98 * m.S], [0.6 * sw, -0.3 * m.S])} ${pts([0.75 * sw, -0.98 * m.S], [-0.6 * sw, -0.3 * m.S])}`} stroke={g.color} strokeWidth={6 * k} strokeLinecap="round" fill="none" />;
+    }
+    const w1 = fr.section(-0.72 * m.S).w;
+    const w2 = fr.section(m.waistY).w;
+    const bib = onSurface(fr, [[-0.45 * w1, -0.74 * m.S], [0.45 * w1, -0.74 * m.S], [0.62 * w2, -0.34 * m.S], [0.75 * w2, m.waistY], [0.8 * w2, 0.5 * m.S], [-0.8 * w2, 0.5 * m.S], [-0.75 * w2, m.waistY], [-0.62 * w2, -0.34 * m.S]], 1, 2.5);
+    const strap = onSurface(fr, [[-0.38 * w1, -0.74 * m.S], [-fr.m.neckW, m.neckY + 2 * k]], 1, 2.5);
+    const strap2 = onSurface(fr, [[0.38 * w1, -0.74 * m.S], [fr.m.neckW, m.neckY + 2 * k]], 1, 2.5);
+    const pocket = onSurface(fr, [[-0.35 * w2, -0.1 * m.S], [0.35 * w2, -0.1 * m.S], [0.36 * w2, 0.12 * m.S], [-0.36 * w2, 0.12 * m.S]], 1, 2.6);
     return (
       <g>
-        <path d="M -30 -104 Q -74 -104 -72 -60 L -70 -14 Q -56 -4 -28 -8 Z" fill={color} {...st} />
-        <path d="M 2 -116 Q 26 -80 2 -46" stroke={shade} strokeWidth={7} fill="none" strokeLinecap="round" />
+        <path d={`${poly(strap, false)} ${poly(strap2, false)}`} stroke={g.color} strokeWidth={4.5 * k} strokeLinecap="round" />
+        <path d={poly(bib)} fill={g.color} stroke={line} strokeWidth={SW} strokeLinejoin="round" />
+        <path d={poly(pocket)} fill="none" stroke={line} strokeWidth={2} opacity={0.6} />
       </g>
     );
+  }
+  const long = g.id === 'labcoat' || g.id === 'coat';
+  const hem = long ? 0.66 * m.S + 16 * k : 22 * k;
+  const loose = long ? 3.2 : 2.6;
+  const flare = long ? 9 : 3;
+  const closed = g.id === 'coat';
+  const o = fr.outline({ top: m.neckY - 1, bottom: hem, loose, flare, sag: 5 });
+  const showFront = fr.front > 0.5;
+  // half of the opening down the front, by height: a V from the collar, then straight to the hem
+  const gap = (y: number): number => {
+    const w = fr.section(Math.min(y, 0)).w;
+    const vBottom = -0.6 * m.S;
+    if (y <= vBottom) {
+      const t = (y - m.neckY) / (vBottom - m.neckY);
+      return m.neckW * 1.15 + (w * (closed ? 0.05 : 0.3) - m.neckW * 1.15) * t;
+    }
+    return closed ? 0 : w * (g.id === 'labcoat' ? 0.24 : 0.3);
+  };
+  const ys = lin(m.neckY + 1, hem, 9);
+  const openL = ys.map((y) => fr.at(-gap(y), y, 1, loose + 0.3));
+  const openR = ys.map((y) => fr.at(gap(y), y, 1, loose + 0.3));
+  const { left, right } = fr.edges({ top: m.neckY - 1, bottom: hem, loose, flare });
+  const panel = (edge: P[], open: P[]) => `${smooth(edge)} L ${f1(open[open.length - 1]!.x)} ${f1(open[open.length - 1]!.y)} ${smooth([...open].reverse()).replace(/^M/, 'L')} Z`;
+  const lapel = (s: 1 | -1) => poly(onSurface(fr, [[s * m.neckW * 1.15, m.neckY + 1], [s * m.neckW * 1.9, m.neckY + 4 * k], [s * fr.section(-0.75 * m.S).w * 0.5, -0.74 * m.S], [s * gap(-0.6 * m.S), -0.6 * m.S]], 1, loose + 0.6));
   return (
     <g>
-      <path d="M -34 -104 Q 0 -116 34 -104 L 38 -14 Q 0 -4 -38 -14 Z" fill={color} {...st} />
-      <path d="M -24 -58 L 24 -58 L 26 -22 L -26 -22 Z" fill={shade} {...st} />
+      {showFront && !closed ? (
+        <g>
+          <path d={panel(left, openL)} fill={g.color} />
+          <path d={panel(right, openR)} fill={g.color} />
+        </g>
+      ) : (
+        <path d={o.fill} fill={g.color} />
+      )}
+      <CelAndRim fr={fr} top={m.neckY} bottom={hem} loose={loose} flare={flare} shade={g.shade} />
+      {showFront ? (
+        <g>
+          {!closed ? <path d={`${smooth(openL)} ${smooth(openR)}`} stroke={line} strokeWidth={SW - 0.4} fill="none" strokeLinejoin="round" /> : null}
+          {g.id !== 'blazer' || true ? (
+            <g fill={g.shade} stroke={line} strokeWidth={2.4} strokeLinejoin="round">
+              <path d={lapel(-1)} />
+              <path d={lapel(1)} />
+            </g>
+          ) : null}
+          {closed ? <path d={smooth(lin(-0.6 * m.S, hem, 6).map((y) => fr.at(2, y, 1, loose)))} stroke={line} strokeWidth={2.2} fill="none" opacity={0.65} /> : null}
+          {closed
+            ? lin(-0.5 * m.S, hem - 14 * k, 4).map((y, i) => {
+                const p = fr.at(7, y, 1, loose);
+                return <circle key={i} cx={p.x} cy={p.y} r={2.6 * k} fill={g.shade} stroke={line} strokeWidth={1.6} />;
+              })
+            : null}
+          {/* pockets: lab coat chest pocket, hip pockets */}
+          {[-1, 1].map((sd) => {
+            const w0 = fr.section(4 * k).w + loose;
+            const pts = onSurface(fr, [[sd * 0.45 * w0, 6 * k], [sd * 0.88 * w0, 6 * k]], 1, loose + 0.2);
+            return <path key={sd} d={poly(pts, false)} stroke={line} strokeWidth={2.2} strokeLinecap="round" opacity={0.6} />;
+          })}
+          {g.id === 'labcoat' ? <path d={poly(onSurface(fr, [[0.3 * m.wsh, -0.7 * m.S], [0.72 * m.wsh, -0.7 * m.S], [0.7 * m.wsh, -0.5 * m.S], [0.32 * m.wsh, -0.5 * m.S]], 1, loose + 0.3))} fill="none" stroke={line} strokeWidth={2} opacity={0.6} /> : null}
+        </g>
+      ) : (
+        <path d={smooth(lin(m.neckY + 4, hem, 6).map((y) => fr.at(0, y, -1, loose)))} stroke={line} strokeWidth={2} fill="none" opacity={0.45} />
+      )}
+      <path d={o.ink} fill="none" stroke={line} strokeWidth={SW} strokeLinejoin="round" />
     </g>
   );
 };
 
-/** The whole torso of a cast character, for one view. */
-export const OutfitTorso: React.FC<{ view: View; c: CastData; line: string; accent: string; skin: string; torsoGear?: React.ReactNode }> = ({ view, c, line, accent, skin, torsoGear }) => {
+const NeckWear: React.FC<{ c: Ctx; g: G }> = ({ c, g }) => {
+  const { fr, ink, k } = c;
+  const { m } = fr;
+  const line = tintInk(ink.line, g.color);
+  const st = { stroke: line, strokeWidth: 2.6, strokeLinejoin: 'round' as const };
+  if (g.id === 'tie') {
+    if (fr.front < 0.5) return null;
+    const knot = onSurface(fr, [[-4 * k, m.neckY + 5 * k], [4 * k, m.neckY + 5 * k], [3 * k, m.neckY + 12 * k], [-3 * k, m.neckY + 12 * k]], 1, 2.6);
+    const blade = onSurface(fr, [[-3 * k, m.neckY + 12 * k], [3 * k, m.neckY + 12 * k], [6.5 * k, -0.42 * m.S], [0, -0.36 * m.S], [-6.5 * k, -0.42 * m.S]], 1, 2.6);
+    return (
+      <g fill={g.color} {...st}>
+        <path d={poly(blade)} />
+        <path d={poly(knot)} />
+      </g>
+    );
+  }
+  // scarf: a band round the neck and one end hanging down the front
+  const nw = m.neckW;
+  const side: 1 | -1 = fr.front >= fr.back ? 1 : -1;
+  const band = [...onSurface(fr, [[-nw * 1.9, m.neckY - 1], [0, m.neckY + 6 * k], [nw * 1.9, m.neckY - 1]], side, 3), ...onSurface(fr, [[nw * 2.0, m.neckY + 10 * k], [0, m.neckY + 18 * k], [-nw * 2.0, m.neckY + 10 * k]], side, 3)];
+  const tail = onSurface(fr, [[nw * 0.4, m.neckY + 12 * k], [nw * 1.4, m.neckY + 12 * k], [nw * 1.5, -0.5 * m.S], [nw * 0.5, -0.48 * m.S]], side, 3.4);
+  return (
+    <g fill={g.color} {...st}>
+      {side > 0 ? <path d={poly(tail)} /> : null}
+      <path d={smooth(band, true)} />
+    </g>
+  );
+};
+
+/** A backpack: the bag behind the back (seen past the body at three-quarter and in profile), straps in front. */
+export const Backpack: React.FC<{ fr: TorsoFrame; part: 'bag' | 'straps'; color: string; shade: string; line: string }> = ({ fr, part, color, shade, line }) => {
+  const { m } = fr;
+  const k = m.S / 110;
+  const ink = tintInk(line, color);
+  if (part === 'straps') {
+    if (fr.front < 0.5) return null;
+    const s = (sd: 1 | -1) => poly(onSurface(fr, [[sd * m.wsh * 0.62, m.neckY + 6 * k], [sd * m.wsh * 0.58, -0.75 * m.S], [sd * m.wsh * 0.66, -0.42 * m.S]], 1, 2.8), false);
+    return <path d={`${s(-1)} ${s(1)}`} stroke={shade} strokeWidth={6.5 * k} strokeLinecap="round" fill="none" />;
+  }
+  const depth = 0.42 * m.wsh;
+  const sec = fr.section(-0.55 * m.S);
+  const cz = sec.cz - sec.d - depth * 0.5;
+  const cx = cz * fr.sinT;
+  const hw = Math.hypot(0.68 * m.wsh * fr.cosT, depth * 0.55 * fr.sinT);
+  const y0 = -0.98 * m.S;
+  const y1 = -0.12 * m.S;
+  return (
+    <g>
+      <rect x={cx - hw} y={y0} width={hw * 2} height={y1 - y0} rx={Math.min(hw, 16 * k)} fill={color} stroke={ink} strokeWidth={SW} />
+      {fr.back > 0.5 ? <rect x={cx - hw * 0.66} y={-0.55 * m.S} width={hw * 1.32} height={0.32 * m.S} rx={8 * k} fill={shade} stroke={ink} strokeWidth={2.6} /> : null}
+    </g>
+  );
+};
+
+/** The whole torso of a cast character, for its view. `legacyGear` / `torsoGear` are drawn in the old torso space by the caller. */
+export const OutfitTorso: React.FC<{ fr: TorsoFrame; c: CastData; line: string; accent: string; skin: string; gear?: React.ReactNode }> = ({ fr, c, line, accent, skin, gear }) => {
   const ink: Ink = { line, accent, skin };
-  const st = stroke(line);
-  const { top, over, neck, back } = c;
-  const base =
-    view === 'profile' ? (
-      <g>
-        <path d={SIDE(2)} fill={top.color} {...st} />
-        <path d="M -28 -112 Q -32 -54 -26 2 Q -18 8 -8 9 Q -14 -50 -10 -117 Z" fill={top.shade} opacity={0.55} />
-        <path d="M 22 -108 Q 30 -60 25 -16" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.26} />
-        {top.id === 'hoodie' ? <path d="M -30 -116 Q -56 -130 -38 -96 Q -32 -92 -24 -100 Z" fill={top.shade} {...st} /> : <path d="M 6 -117 Q 18 -110 26 -112" stroke={accent} strokeWidth={6} fill="none" strokeLinecap="round" />}
-      </g>
-    ) : view === 'back' ? (
-      <g>
-        <path d={FRONT(2)} fill={top.color} {...st} />
-        <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={top.shade} opacity={0.55} />
-        <path d="M -41 -108 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
-        {top.id === 'hoodie' ? <path d="M -30 -118 Q 0 -146 30 -118 Q 26 -84 0 -80 Q -26 -84 -30 -118 Z" fill={top.shade} {...st} /> : null}
-      </g>
-    ) : (
-      <g>
-        {top.id === 'hoodie' ? <path d="M -38 -116 Q 0 -160 38 -116 Z" fill={top.shade} {...st} /> : null}
-        <path d={FRONT(2)} fill={top.color} {...st} />
-        <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={top.shade} opacity={0.55} />
-        <path d="M -41 -108 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
-        <Collar kind={top.id} ink={ink} color={top.color} shade={top.shade} />
-        {c.print && !over ? <text x={-20} y={-72} fontSize={15} fontWeight={800} fontFamily="Arial, sans-serif" fill={c.print.color} textAnchor="middle">{c.print.text}</text> : null}
-      </g>
-    );
+  const k = fr.m.S / 110;
+  const ctx: Ctx = { fr, ink, k };
+  const { top, over, neck, back, legs } = c;
+  const tucked = top.id === 'shirt';
+  const hoodie = top.id === 'hoodie';
   return (
     <g>
-      {back && view !== 'back' ? <Backpack view={view} color={back.color} shade={back.shade} line={line} /> : null}
-      {base}
-      {over ? <Over id={over.id} view={view} color={over.color} shade={over.shade} ink={ink} /> : null}
-      {neck ? <Neck id={neck.id} view={view} color={neck.color} ink={ink} /> : null}
-      {back && view === 'back' ? <Backpack view={view} color={back.color} shade={back.shade} line={line} /> : null}
-      {view === 'front' ? torsoGear : null}
+      {back && fr.front >= 0.5 ? <Backpack fr={fr} part="bag" color={back.color} shade={back.shade} line={line} /> : null}
+      {hoodie ? <Hood c={ctx} g={top} part="behind" /> : null}
+      {tucked ? null : <Pelvis c={ctx} g={legs} />}
+      <Top c={ctx} g={top} tucked={tucked} print={c.print} covered={!!over && over.id !== 'apron'} />
+      {tucked ? <Pelvis c={ctx} g={legs} /> : null}
+      {hoodie ? <Hood c={ctx} g={top} part="front" /> : null}
+      {over ? <Over c={ctx} g={over} /> : null}
+      {top.id === 'shirt' ? <ShirtCollar c={ctx} g={top} /> : null}
+      {neck ? <NeckWear c={ctx} g={neck} /> : null}
+      {back ? (fr.front >= 0.5 ? <Backpack fr={fr} part="straps" color={back.color} shade={back.shade} line={line} /> : <Backpack fr={fr} part="bag" color={back.color} shade={back.shade} line={line} />) : null}
+      {gear}
     </g>
   );
 };
 
-/** A skirt from the hips to the knees, following the legs, so it shortens when the person sits. */
-export const Skirt: React.FC<{ knees: { x: number; y: number }[]; color: string; shade: string; line: string; hip: number }> = ({ knees, color, shade, line, hip }) => {
-  const xs = knees.map((k) => k.x);
-  const y = Math.max(...knees.map((k) => k.y)) + 6;
-  const x0 = Math.min(...xs, -hip) - 16;
-  const x1 = Math.max(...xs, hip) + 16;
+/** A skirt from the waist to the knees (or a dress to the ankles), following the legs, so it shortens when the person sits. */
+export const Skirt: React.FC<{ fr: TorsoFrame; knees: { x: number; y: number }[]; color: string; shade: string; line: string }> = ({ fr, knees, color, shade, line }) => {
+  const { m } = fr;
+  const top = fr.span(m.waistY, 1);
+  const hip = fr.span(0, 2);
+  const y = Math.max(...knees.map((p) => p.y), m.crotchY + 6) + 6;
+  const x0 = Math.min(...knees.map((p) => p.x), hip.cx - hip.e) - 12;
+  const x1 = Math.max(...knees.map((p) => p.x), hip.cx + hip.e) + 12;
+  const ink = tintInk(line, color);
+  const d = `M ${f1(top.cx - top.e)} ${f1(m.waistY)} Q ${f1(hip.cx - hip.e - 3)} ${f1(m.waistY * 0.4)} ${f1(hip.cx - hip.e - 2)} 0 L ${f1(x0)} ${f1(y)} Q ${f1((x0 + x1) / 2)} ${f1(y + 8)} ${f1(x1)} ${f1(y)} L ${f1(hip.cx + hip.e + 2)} 0 Q ${f1(hip.cx + hip.e + 3)} ${f1(m.waistY * 0.4)} ${f1(top.cx + top.e)} ${f1(m.waistY)} Z`;
+  const shadeD = `M ${f1(top.cx + top.e * 0.4)} ${f1(m.waistY)} L ${f1(top.cx + top.e)} ${f1(m.waistY)} L ${f1(hip.cx + hip.e + 2)} 0 L ${f1(x1)} ${f1(y)} L ${f1(x1 - (x1 - x0) * 0.3)} ${f1(y + 4)} Z`;
   return (
     <g>
-      <path d={`M -42 -6 L 42 -6 L ${x1} ${y} Q ${(x0 + x1) / 2} ${y + 10} ${x0} ${y} Z`} fill={color} stroke={line} strokeWidth={4} strokeLinejoin="round" />
-      <path d={`M 10 -4 L 42 -6 L ${x1} ${y} L 16 ${y + 3} Z`} fill={shade} opacity={0.5} />
+      <path d={d} fill={color} />
+      <path d={shadeD} fill={shade} opacity={0.6} />
+      {[0.3, 0.5, 0.7].map((t) => <path key={t} d={`M ${f1(top.cx - top.e + top.e * 2 * t)} ${f1(m.waistY + 8)} L ${f1(x0 + (x1 - x0) * t)} ${f1(y + 2)}`} stroke={ink} strokeWidth={1.6} opacity={0.3} />)}
+      <path d={d} fill="none" stroke={ink} strokeWidth={SW} strokeLinejoin="round" />
+      <path d={`M ${f1(top.cx - top.e)} ${f1(m.waistY + 5)} Q ${f1(top.cx)} ${f1(m.waistY + 8)} ${f1(top.cx + top.e)} ${f1(m.waistY + 5)}`} stroke={ink} strokeWidth={1.8} fill="none" opacity={0.6} />
     </g>
   );
 };
+
+export { SHADE_INK };

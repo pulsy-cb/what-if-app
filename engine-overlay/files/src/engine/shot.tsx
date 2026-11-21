@@ -146,7 +146,8 @@ const SCREEN = PORTRAIT
   : { x0: 0, y0: 0, w: 1920, h: 1080, x1: 1920, y1: 1080 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const ease01 = (v: number) => { const k = clamp(v, 0, 1); return k * k * (3 - 2 * k); };
-const BODY = 378;
+const BODY = 389;
+const ADULT_LEGS = bodyOf('adult').thigh + bodyOf('adult').shin;
 /** how far to the side a hand goes from the middle of the body, at scale 1 (shoulder 42 + arm 120, less the bend) */
 const ARM_REACH = 135;
 const DUO_ACTIONS = ['handshake', 'give', 'hug', 'push', 'whisper'];
@@ -510,10 +511,10 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       // lying down, the head is at one end of the body, just above what the person lies on
       if (subject.stance === 'lie') {
         const side = yawAt(i) < 0 ? -1 : 1;
-        return { x: g.x + side * 86 * g.scale, y: g.y + (b.thigh + b.shin + 176 - LIE_THICK) * g.scale, scale: g.scale * ((b.thigh + b.shin) / 140) };
+        return { x: g.x + side * 86 * g.scale, y: g.y + (b.thigh + b.shin + 176 - LIE_THICK) * g.scale, scale: g.scale * ((b.thigh + b.shin) / ADULT_LEGS) };
       }
       const lower = sitting && subject.stance !== 'floor' ? b.thigh * 0.85 : subject.stance === 'kneel' ? b.shin * 0.9 : subject.stance === 'crouch' ? b.thigh * 0.55 + b.shin * 0.3 : subject.stance === 'floor' ? (b.thigh + b.shin) * 0.74 : 0;
-      return { x: g.x, y: g.y + lower * g.scale, scale: g.scale * ((b.thigh + b.shin) / 140) };
+      return { x: g.x, y: g.y + lower * g.scale, scale: g.scale * ((b.thigh + b.shin) / ADULT_LEGS) };
     };
     const focusOn = (i: number) => {
       if (i === -2 && people.length >= 2) {

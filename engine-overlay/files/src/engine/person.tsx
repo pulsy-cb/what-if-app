@@ -3,27 +3,34 @@ import { C, LOOKS, basePose } from './rig';
 import { foldYaw, viewOf, ViewHead } from './views';
 import { HairLayer } from './hair';
 import { FaceParts } from './face-parts';
-import { OutfitTorso, Skirt } from './wardrobe';
+import { OutfitTorso, Skirt, darken, mixHex, tintInk } from './wardrobe';
 import {
-  armDir3D,
+  ARM_RADII,
+  LEG_RADII,
   forwardOf,
   lapOf3D,
-  limbSpreadOf,
   normalizeLimb3D,
-  shoulderLocalX3D,
-  shoulderShiftOf,
+  shoulderSocketOf,
   solveSkeleton3D,
-  turnWidthOf,
+  torsoFrameOf,
+  torsoMeasuresOf,
 } from './skeleton3d';
-import type { BodyBuild, Character, HeadShape } from './cast';
+import type { TorsoFrame } from './skeleton3d';
+import type { BodyBuild, CastData, Character, HeadShape } from './cast';
 
 // A person: the rig redrawn from measurements instead of constants, so a body is data and the views of the body are
-// handled in one place. An adult seen from the front is the same drawing as <Hero>. What differs from <Hero>:
+// handled in one place. What differs from <Hero>:
 //   - `body` chooses the proportions (BODIES, or your own with defineBody);
 //   - arms reach forward in the direction the person faces when they are in profile, not out to their own side;
 //   - a leg pointing toward or away from the camera (seated, from the front or from behind) is foreshortened.
 // It takes the same pose as <Hero>, so poseAt, faceAt and actPose work unchanged. For hands and props use the versions
 // that know the body: handOf, ikArmOf, reachOf, grabOf.
+//
+// Puppet v2 (2026-11-21, editorial 2.5D): a head about a fifth of the height on a visible neck, a shaped torso
+// (shoulders, chest, waist, hips) built from one torso model (skeleton3d.ts) that also gives the shoulder and hip
+// sockets, clothes with real silhouettes (wardrobe.tsx), continuous tapered sleeves and trouser legs, four-finger
+// hands and real shoes. The head is still drawn in its own space (centre 0, -176, radius 62) and only placed and
+// scaled on the neck, so hair, faces, worn things and head effects keep working.
 
 // The shapes read from the rig, declared here (not imported) so this file compiles against every engine copy.
 type Limb = {
@@ -34,7 +41,7 @@ type Limb = {
   /** Screen-space flag set by exact 2-bone IK so the hand lands at 0 px error in all 360° directions. */
   screen?: boolean;
 };
-type HandKind = 'open' | 'point' | 'fist' | 'palm' | 'thumb';
+type HandKind = 'open' | 'point' | 'fist' | 'palm' | 'thumb' | 'grip';
 type Expr = 'neutral' | 'happy' | 'smug' | 'shock' | 'worried' | 'oops' | 'cool' | 'dizzy' | 'tired';
 export type PersonLook = {
   skin: string; skinShade: string; hand: string; jacket: string; jacketShade: string; accent: string; limb: string; line: string;
@@ -51,12 +58,12 @@ export type PersonPose = {
 };
 type P = { x: number; y: number };
 const HEAD = { x: 0, y: -176, r: 62 };
+/** How big the head is drawn on the neck, for a body with head: 1 (an adult): the skull is about a fifth of the height. */
+export const HEAD_SCALE = 0.645;
 const BUILD_SCALE: Record<BodyBuild, number> = { slim: 0.88, medium: 1.0, broad: 1.14 };
 const SQUARE_FRONT_SKULL = `M -60 ${HEAD.y - 10} Q -62 ${HEAD.y - 62} 0 ${HEAD.y - 62} Q 62 ${HEAD.y - 62} 60 ${HEAD.y - 10} L 57 ${HEAD.y + 32} Q 54 ${HEAD.y + 60} 0 ${HEAD.y + 61} Q -54 ${HEAD.y + 60} -57 ${HEAD.y + 32} Z`;
 const CEL_HEAD_FRONT = `M 16 ${HEAD.y - 57.8} A 60 60 0 0 1 10 ${HEAD.y + 59.1} Q 44 ${HEAD.y + 4} 16 ${HEAD.y - 57.8} Z`;
 const CEL_HEAD_SQUARE = `M 16 ${HEAD.y - 58} Q 58 ${HEAD.y - 56} 58 ${HEAD.y - 10} L 55 ${HEAD.y + 30} Q 52 ${HEAD.y + 57} 10 ${HEAD.y + 59} Q 42 ${HEAD.y + 12} 16 ${HEAD.y - 58} Z`;
-const CEL_TORSO_FRONT = 'M 18 -116 Q 32 -114 44 -111 L 38 1 Q 28 6 16 7 Q 22 -52 18 -116 Z';
-const CEL_TORSO_SIDE = 'M -26 -111 Q -30 -54 -24 1 Q -16 6 -8 7 Q -14 -50 -10 -116 Z';
 
 const CLOSED_EYE_EXPRS = new Set([
   'sleep', 'asleep', 'sleeping',
@@ -79,28 +86,50 @@ const autoBlinkOf = (frame: number | undefined, expr: string, seedKey: string): 
   return pos === 0 ? 0.55 : pos === 1 || pos === 2 ? 1 : pos === 3 ? 0.45 : 0;
 };
 
-/** Proportions in the rig's units (hips at 0,0). Height, head to soles, follows from them: an adult is 378. */
+/** Proportions in the rig's units (hips at 0,0). Height, head top to soles, follows from them: an adult is about 390. */
 export type Body = {
-  /** head radius relative to an adult's */ head: number;
+  /** head size relative to an adult's */ head: number;
   /** torso width and height relative to an adult's */ chest: number; torso: number;
   /** extra depth of the belly in profile, in units */ belly: number;
-  shoulder: P; hip: number; upperArm: number; foreArm: number; thigh: number; shin: number;
-  /** width of the arms and of the legs */ arm: number; leg: number;
+  /** shoulder socket (x: half the distance between the sockets, y: height above the hips) */ shoulder: P;
+  /** half the distance between the hip sockets */ hip: number;
+  upperArm: number; foreArm: number; thigh: number; shin: number;
+  /** thickness of the arms and of the legs */ arm: number; leg: number;
   /** how it moves, relative to an adult */ amp?: number; tempo?: number;
 };
 export type BodyId = 'adult' | 'teen' | 'child' | 'elder';
 export const BODIES: Record<BodyId, Body> = {
-  adult: { head: 1, chest: 1, torso: 1, belly: 0, shoulder: { x: 42, y: -108 }, hip: 17, upperArm: 62, foreArm: 58, thigh: 72, shin: 68, arm: 11, leg: 12 },
-  teen: { head: 0.98, chest: 0.88, torso: 0.93, belly: 0, shoulder: { x: 37, y: -100 }, hip: 15, upperArm: 58, foreArm: 54, thigh: 66, shin: 62, arm: 10, leg: 11, amp: 1.1, tempo: 1.08 },
+  adult: { head: 1, chest: 1, torso: 1, belly: 0, shoulder: { x: 33, y: -110 }, hip: 17, upperArm: 66, foreArm: 62, thigh: 86, shin: 82, arm: 10, leg: 14 },
+  teen: { head: 0.97, chest: 0.9, torso: 0.92, belly: 0, shoulder: { x: 29.5, y: -101 }, hip: 15.5, upperArm: 61, foreArm: 57, thigh: 79, shin: 75, arm: 9.3, leg: 13, amp: 1.1, tempo: 1.08 },
   // a child of 6 to 10: a big head on a short body, quick. An elder: an adult a little heavier and slower
-  child: { head: 0.94, chest: 0.74, torso: 0.76, belly: 0, shoulder: { x: 31, y: -82 }, hip: 13, upperArm: 44, foreArm: 41, thigh: 46, shin: 44, arm: 9, leg: 10, amp: 1.2, tempo: 1.16 },
-  elder: { head: 1, chest: 1.03, torso: 0.97, belly: 9, shoulder: { x: 41, y: -104 }, hip: 17, upperArm: 60, foreArm: 56, thigh: 68, shin: 64, arm: 11, leg: 12, amp: 0.8, tempo: 0.84 },
+  child: { head: 0.92, chest: 0.76, torso: 0.75, belly: 0, shoulder: { x: 25, y: -82 }, hip: 13, upperArm: 47, foreArm: 44, thigh: 56, shin: 52, arm: 8, leg: 11, amp: 1.2, tempo: 1.16 },
+  elder: { head: 1, chest: 1.03, torso: 0.97, belly: 9, shoulder: { x: 32.5, y: -106 }, hip: 17.5, upperArm: 64, foreArm: 60, thigh: 82, shin: 78, arm: 10, leg: 14, amp: 0.8, tempo: 0.84 },
 };
 /** Your own proportions from a base body: defineBody('adult', { chest: 1.25, belly: 16, arm: 14, leg: 15 }). */
 export const defineBody = (base: BodyId, over: Partial<Body>): Body => ({ ...BODIES[base], ...over });
 export const bodyOf = (b?: Body | BodyId): Body => (typeof b === 'string' ? BODIES[b] : b ?? BODIES.adult);
+/** The adult's legs (hip to ankle): framing scales other bodies against it. */
+export const ADULT_LEGS = BODIES.adult.thigh + BODIES.adult.shin;
 /** How far below the hips the soles are, standing or seated with the thighs forward. */
 export const legDrop = (b: Body, seated: boolean): number => (seated ? b.thigh * 0.21 + b.shin : b.thigh + b.shin);
+
+/** Where the head sits on a body: its scale and the vertical shift that puts the chin on top of the neck. */
+export const headPlacementOf = (b: Body): { k: number; dy: number; top: number; chin: number } => {
+  const m = torsoMeasuresOf(b);
+  const k = HEAD_SCALE * b.head;
+  const dy = m.chinY - (HEAD.y + HEAD.r * k);
+  return { k, dy, top: HEAD.y - HEAD.r * k + dy, chin: m.chinY };
+};
+/** Head (skull) height, standing height (head top to soles) and their ratio, for a body. */
+export const bodyRatioOf = (body?: Body | BodyId): { head: number; height: number; ratio: number } => {
+  const b = bodyOf(body);
+  const hp = headPlacementOf(b);
+  const head = 2 * HEAD.r * hp.k;
+  const height = b.thigh + b.shin + SOLE - hp.top;
+  return { head, height, ratio: head / height };
+};
+/** How far the sole of a shoe is below the ankle. */
+const SOLE = 6;
 
 const normalizeLimb = (limb: Limb | undefined | null, isLeg: boolean): Limb => normalizeLimb3D(limb, isLeg);
 
@@ -111,24 +140,18 @@ const rot = (p: P, deg: number, c: P = { x: 0, y: 0 }): P => {
   const dy = p.y - c.y;
   return { x: c.x + dx * Math.cos(r) - dy * Math.sin(r), y: c.y + dx * Math.sin(r) + dy * Math.cos(r) };
 };
-const limbSpread = limbSpreadOf;
-const turnWidth = turnWidthOf;
-const shoulderShift = shoulderShiftOf;
 
 /** The direction the person faces: from yaw as soon as they are turned, so yaw alone is enough (facing only matters face-on). */
 const forward = (pose: PersonPose): 1 | -1 => forwardOf(pose.yaw, pose.facing);
-
-/** Smooth 3D shoulder X coordinate in body-local space, aligned with the torso contour across all yaw angles. */
-const shoulderLocalX = (s: 1 | -1, pose: PersonPose, b: Body): number => shoulderLocalX3D(s, pose.yaw, pose.facing, b);
-
-/** Continuous 3D projection factor onto screen-X for an arm swinging in a 3D plane of azimuth `az = s * lat * π/2`. */
-const armDir = (s: 1 | -1, pose: PersonPose, lat = 0.42): number => armDir3D(s, pose.yaw, lat);
 
 /** How much a thigh points at the camera: 1 seated face-on, 0 standing or seen from the side. */
 export const lapOf = (pose: PersonPose, thighAngle: number): number => lapOf3D(pose.yaw, thighAngle);
 
 /** Full-body 3D-projected joints (with per-bone depth zRoot/zMid/zEnd/zAvg) in hip-local space, for this body. */
 export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => solveSkeleton3D(pose, b);
+
+/** The torso frame of a pose (silhouette, sockets, garment surface map), the single source of the body's shape. */
+export const torsoOf = (pose: PersonPose, b: Body = BODIES.adult): TorsoFrame => torsoFrameOf(pose.yaw, b);
 
 const toWorld = (pose: PersonPose, p: P): P => {
   const spun = rot(p, pose.spin, { x: 0, y: -90 });
@@ -151,7 +174,8 @@ export const handOf = (pose: PersonPose, side: 'R' | 'L' = 'R', body?: Body | Bo
 export const ikArmOf = (pose: PersonPose, target: P, side: 'R' | 'L' = 'R', body?: Body | BodyId): Limb => {
   const b = bodyOf(body);
   const s: 1 | -1 = side === 'L' ? -1 : 1;
-  const shLocal = { x: shoulderLocalX(s, pose, b), y: b.shoulder.y };
+  const sock = shoulderSocketOf(s, pose.yaw, b);
+  const shLocal = { x: sock.x, y: sock.y };
   const tgtUntilt = rot(fromWorld(pose, target), -pose.tilt);
   const dx = tgtUntilt.x - shLocal.x;
   const dy = tgtUntilt.y - shLocal.y;
@@ -552,6 +576,19 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
   return head;
 };
 
+// ------------------------------------------------------------------------------------------------ limbs, hands, shoes
+
+type Seg = { root: P; mid: P; end: P };
+const sub = (a: P, b: P): P => ({ x: a.x - b.x, y: a.y - b.y });
+const addS = (a: P, b: P, k: number): P => ({ x: a.x + b.x * k, y: a.y + b.y * k });
+const lerpP = (a: P, b: P, t: number): P => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) });
+const nrm = (v: P, fb: P): P => {
+  const l = Math.hypot(v.x, v.y);
+  return l < 0.5 ? fb : { x: v.x / l, y: v.y / l };
+};
+const f1 = (v: number) => (Math.abs(v) < 1e-9 ? '0' : v.toFixed(1));
+const pathOf = (pts: P[], close: boolean) => pts.map((p, i) => `${i ? 'L' : 'M'} ${f1(p.x)} ${f1(p.y)}`).join(' ') + (close ? ' Z' : '');
+
 /** Build a smooth tapered capsule polygon from point `a` (radius `ra`) to point `b` (radius `rb`). */
 const taperedSeg = (a: P, b: P, ra: number, rb: number): string => {
   const dx = b.x - a.x;
@@ -567,28 +604,138 @@ const taperedSeg = (a: P, b: P, ra: number, rb: number): string => {
   return `M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${rb.toFixed(1)} ${rb.toFixed(1)} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)} A ${ra.toFixed(1)} ${ra.toFixed(1)} 0 0 1 ${ax1.toFixed(1)} ${ay1.toFixed(1)} Z`;
 };
 
-/** The jacket from the side: a rounded chest, the belly from the body, the collar and tie on the front edge. */
-const SideTorso: React.FC<{ L: Look; belly: number }> = ({ L, belly }) => (
-  <g>
-    <path d={`M -24 -114 Q 4 -124 27 -112 C ${36 + belly * 0.5} -94 ${36 + belly * 0.6} -58 ${28 + belly} -18 Q ${28 + belly} 0 22 4 Q -2 12 -26 2 C -33 -34 -33 -74 -24 -114 Z`} fill={L.jacket} stroke={L.line} strokeWidth={3.6} strokeLinejoin="round" />
-    <path d="M -26 -112 C -32 -70 -31 -32 -26 2 Q -18 8 -8 9 Q -14 -50 -10 -117 Z" fill={L.jacketShade} opacity={0.55} />
-    <path d={CEL_TORSO_SIDE} fill="rgba(18, 12, 34, 0.11)" />
-    <path d="M 22 -106 Q 30 -60 25 -16" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.26} />
-    <path d="M 6 -117 Q 18 -110 26 -112" stroke={L.accent} strokeWidth={6} fill="none" strokeLinecap="round" />
-    {L.extra === 'suit' || L.accessory === 'tie' ? <path d="M 20 -112 L 30 -108 L 33 -66 L 26 -56 L 20 -66 Z" fill={L.accent} stroke={L.line} strokeWidth={3} strokeLinejoin="round" /> : null}
-  </g>
-);
+/**
+ * The outline of a limb as ONE continuous tapered shape from its root through the joint to its end: no seam at the
+ * elbow or the knee (the outer side turns round the joint, the inner side folds into a crease). `plus` and `minus` are
+ * the two sides from root to end, with the same number of points, so a shade band can be cut between them.
+ */
+const limbShape = (o: Seg, r: [number, number, number], opt: { from?: number; cut?: number; endFlat?: number; rootFlat?: number } = {}) => {
+  let root = o.root;
+  let r0 = r[0];
+  const r1 = r[1];
+  let r2 = r[2];
+  let end = o.end;
+  if (opt.from) {
+    root = lerpP(o.root, o.mid, opt.from);
+    r0 = lerp(r0, r1, opt.from);
+  }
+  if (opt.cut) {
+    const L = Math.hypot(end.x - o.mid.x, end.y - o.mid.y);
+    const t = Math.max(0, 1 - opt.cut / Math.max(1e-3, L));
+    end = lerpP(o.mid, end, t);
+    r2 = lerp(r1, r2, t);
+  }
+  const mid = o.mid;
+  const d1 = nrm(sub(mid, root), nrm(sub(end, mid), { x: 0, y: 1 }));
+  const d2 = nrm(sub(end, mid), d1);
+  const n1 = { x: -d1.y, y: d1.x };
+  const n2 = { x: -d2.y, y: d2.x };
+  const cross = d1.x * d2.y - d1.y * d2.x;
+  const dot = d1.x * d2.x + d1.y * d2.y;
+  const innerSide: 1 | -1 = cross > 0 ? 1 : -1;
+  const bent = Math.abs(cross) > 0.04 || dot < 0;
+  const side = (s: 1 | -1): P[] => {
+    const A = addS(root, n1, s * r0);
+    const B = addS(mid, n1, s * r1);
+    const Cc = addS(mid, n2, s * r1);
+    const D = addS(end, n2, s * r2);
+    // the upper part swells a little (a muscle, cloth over it)
+    const ctrl = addS(lerpP(A, B, 0.45), n1, s * r0 * 0.07);
+    const up = [0, 0.25, 0.5, 0.75, 1].map((t) => ({ x: (1 - t) * (1 - t) * A.x + 2 * (1 - t) * t * ctrl.x + t * t * B.x, y: (1 - t) * (1 - t) * A.y + 2 * (1 - t) * t * ctrl.y + t * t * B.y }));
+    let join: P[];
+    if (!bent) join = [lerpP(B, Cc, 0.25), lerpP(B, Cc, 0.5), lerpP(B, Cc, 0.75)];
+    else if (s === innerSide) {
+      // the crease: where the two offset lines cross, softened
+      const den = (B.x - A.x) * (D.y - Cc.y) - (B.y - A.y) * (D.x - Cc.x);
+      let X = lerpP(B, Cc, 0.5);
+      if (Math.abs(den) > 1e-6) {
+        const t = ((Cc.x - A.x) * (D.y - Cc.y) - (Cc.y - A.y) * (D.x - Cc.x)) / den;
+        const cand = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t };
+        if (Math.hypot(cand.x - mid.x, cand.y - mid.y) < r1 * 2.6 && t > 0.2) X = cand;
+      }
+      const P1 = lerpP(X, up[3]!, 0.35);
+      const P2 = lerpP(X, D, Math.min(0.35, (r1 * 0.9) / Math.max(1, Math.hypot(D.x - X.x, D.y - X.y))));
+      up[4] = P1;
+      join = [lerpP(P1, X, 0.6), lerpP(X, X, 0), lerpP(X, P2, 0.6)];
+      return [...up, ...join, P2, lerpP(P2, D, 0.5), D];
+    } else {
+      // the outer side turns round the joint
+      const a0 = Math.atan2(s * n1.y, s * n1.x);
+      let da = Math.atan2(s * n2.y, s * n2.x) - a0;
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      join = [0.25, 0.5, 0.75].map((t) => ({ x: mid.x + Math.cos(a0 + da * t) * r1, y: mid.y + Math.sin(a0 + da * t) * r1 }));
+    }
+    return [...up, ...join, Cc, lerpP(Cc, D, 0.5), D];
+  };
+  const plus = side(1);
+  const minus = side(-1);
+  const ef = opt.endFlat ?? 1;
+  const rf = opt.rootFlat ?? 1;
+  const capEnd = (from: 1 | -1): P[] =>
+    [1, 2, 3, 4, 5, 6, 7].map((i) => {
+      const ph = (i / 8) * Math.PI;
+      return { x: end.x + from * n2.x * r2 * Math.cos(ph) + d2.x * r2 * ef * Math.sin(ph), y: end.y + from * n2.y * r2 * Math.cos(ph) + d2.y * r2 * ef * Math.sin(ph) };
+    });
+  const capRoot = (from: 1 | -1): P[] =>
+    [1, 2, 3, 4, 5, 6, 7].map((i) => {
+      const ph = (i / 8) * Math.PI;
+      return { x: root.x + from * n1.x * r0 * Math.cos(ph) - d1.x * r0 * rf * Math.sin(ph), y: root.y + from * n1.y * r0 * Math.cos(ph) - d1.y * r0 * rf * Math.sin(ph) };
+    });
+  const closed = [...plus, ...capEnd(1), ...[...minus].reverse(), ...capRoot(-1)];
+  return { plus, minus, capEnd, capRoot, closed, root, mid, end, d1, d2, n1, n2, r0, r1, r2 };
+};
+type LimbGeo = ReturnType<typeof limbShape>;
 
-/** The jacket from behind: no collar, zip or tie. */
-const BackTorso: React.FC<{ L: Look }> = ({ L }) => (
-  <g>
-    <path d="M -38 -115 C -48 -112 -51 -94 -46 -58 C -44 -30 -42 -10 -39 2 Q 0 13 39 2 C 42 -10 44 -30 46 -58 C 51 -94 48 -112 38 -115 Q 0 -124 -38 -115 Z" fill={L.jacket} stroke={L.line} strokeWidth={3.6} strokeLinejoin="round" />
-    <path d="M 10 -116 Q 30 -114 44 -111 L 39 2 Q 26 8 12 9 Z" fill={L.jacketShade} opacity={0.55} />
-    <path d={CEL_TORSO_FRONT} fill="rgba(18, 12, 34, 0.11)" />
-    <path d="M -41 -104 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
-    <path d="M 0 -108 L 0 4" stroke={L.jacketShade} strokeWidth={3} opacity={0.7} />
-  </g>
-);
+/** The ink of a limb whose root is inside the torso: the outer side from the root, the inner side from the armpit. */
+const openInk = (g: LimbGeo, center: P, skip = 2): string => {
+  const dPlus = Math.hypot(g.plus[0]!.x - center.x, g.plus[0]!.y - center.y);
+  const dMinus = Math.hypot(g.minus[0]!.x - center.x, g.minus[0]!.y - center.y);
+  const plusInner = dPlus < dMinus;
+  const outer = plusInner ? g.minus : g.plus;
+  const inner = plusInner ? g.plus : g.minus;
+  const pts = [...outer, ...g.capEnd(plusInner ? -1 : 1), ...[...inner].reverse().slice(0, inner.length - skip)];
+  return pathOf(pts, false);
+};
+
+type Paint = {
+  fill: string;
+  shade: string;
+  line: string;
+  /** a band at the end of the limb: a rib cuff, a shirt cuff, a rolled trouser hem */
+  cuff?: { color: string; len: number; rib?: boolean; wide?: number };
+  /** a stripe down the side */
+  stripe?: string;
+  /** a pressed crease down the front of a trouser leg */
+  crease?: boolean;
+};
+
+/** The paint of the light: the shade side of a limb (away from the upper-left light) and a thin rim on the lit side. */
+const shadeSideOf = (g: LimbGeo): 1 | -1 => (g.n1.x + g.n1.y * 0.6 >= 0 ? 1 : -1);
+
+const LimbDraw: React.FC<{ g: LimbGeo; p: Paint; open?: P | null; ink?: boolean }> = ({ g, p, open, ink = true }) => {
+  const ss = shadeSideOf(g);
+  const sh = ss > 0 ? g.plus : g.minus;
+  const lit = ss > 0 ? g.minus : g.plus;
+  const band = [...sh, ...[...sh].reverse().map((q, i, arr) => lerpP(q, lit[arr.length - 1 - i]!, 0.38))];
+  const rim = lit.slice(1, -1).map((q, i) => lerpP(q, sh[i + 1]!, 0.14));
+  return (
+    <g>
+      <path d={pathOf(g.closed, true)} fill={p.fill} />
+      <path d={pathOf(band, true)} fill={p.shade} opacity={0.62} />
+      <path d={pathOf(rim, false)} stroke="#FFF6E2" strokeWidth={2.4} strokeLinecap="round" fill="none" opacity={0.26} />
+      {p.crease ? <path d={pathOf([lerpP(g.root, g.mid, 0.3), g.mid, lerpP(g.mid, g.end, 0.8)], false)} stroke={p.line} strokeWidth={1.4} fill="none" opacity={0.22} strokeLinecap="round" /> : null}
+      {p.stripe ? <path d={pathOf(lit.map((q, i) => lerpP(q, sh[i]!, 0.2)), false)} stroke={p.stripe} strokeWidth={Math.max(2.5, g.r1 * 0.32)} fill="none" strokeLinecap="round" strokeLinejoin="round" /> : null}
+      {ink ? <path d={open ? openInk(g, open) : pathOf(g.closed, true)} fill="none" stroke={p.line} strokeWidth={3.3} strokeLinejoin="round" strokeLinecap="round" /> : null}
+    </g>
+  );
+};
+
+/** A band (cuff, hem, short sleeve) from fraction t0 to t1 of one segment, slightly wider than the limb. */
+const bandShape = (a: P, b: P, ra: number, rb: number, flat = 0.35): LimbGeo => {
+  const m = lerpP(a, b, 0.5);
+  return limbShape({ root: a, mid: m, end: b }, [ra, (ra + rb) / 2, rb], { endFlat: flat, rootFlat: flat });
+};
 
 export type PersonProps = {
   pose: PersonPose;
@@ -626,204 +773,284 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           hip: rawB.hip * (1 + (bk - 1) * 0.5),
         };
   const j = jointsOf(pose, b);
+  const fr = torsoFrameOf(pose.yaw, b);
+  const m = fr.m;
   const L = look;
   const view = viewOf(pose.yaw);
   const legLen = b.thigh + b.shin;
   const headShapeKind: HeadShape = headShape ?? c?.headShape ?? 'round';
   const autoBlink = autoBlinkOf(f ?? t, pose.expr, `${L.hair}|${L.jacket}|${L.skin}|${c?.hairStyle ?? L.extra ?? ''}`);
-  const headPose = autoBlink > pose.blink ? { ...pose, blink: autoBlink } : pose;
-  // Volumetric tapered cartoon limbs: cohesive arm/leg ratio, wider at shoulder/thigh, tapering smoothly to wrist/ankle,
-  // drawn with an outline pass then fill pass (zero internal joint seams), crisp hem stitch, and 2.5D rear-limb darkening.
-  const torsoMainColor = c ? (c.over && c.over.id !== 'apron' ? c.over.color : c.top.color) : L.jacket;
-  const limb = (o: { root: P; mid: P; end: P }, w: number, sleeve = false, paint?: { limb: string; cap?: string; capTo?: number; stripe?: string }, far = false) => {
-    const limbC = paint?.limb ?? L.limb;
-    const capC = paint ? paint.cap : sleeve && L.limb !== L.jacket ? L.jacket : undefined;
-    const isLeg = !sleeve;
-    const r0 = w * (isLeg ? 1.28 : 1.18);
-    const r1 = w * (isLeg ? 1.02 : 0.96);
-    const r2 = w * (isLeg ? 0.84 : 0.78);
-    const pad = 3.3;
-    const upOut = taperedSeg(o.root, o.mid, r0 + pad, r1 + pad);
-    const loOut = taperedSeg(o.mid, o.end, r1 + pad, r2 + pad);
-    const upIn = taperedSeg(o.root, o.mid, r0, r1);
-    const loIn = taperedSeg(o.mid, o.end, r1, r2);
-    const slEnd = { x: lerp(o.root.x, o.mid.x, paint?.capTo ?? 0.52), y: lerp(o.root.y, o.mid.y, paint?.capTo ?? 0.52) };
-    const slR1 = lerp(r0, r1, paint?.capTo ?? 0.52) + 1.2;
-    const clothed = limbC !== L.skin && !capC;
-    // crisp perpendicular stitch line near wrist/ankle hem
-    const ldx = o.end.x - o.mid.x;
-    const ldy = o.end.y - o.mid.y;
-    const llen = Math.hypot(ldx, ldy) || 1;
-    const lnx = -ldy / llen;
-    const lny = ldx / llen;
-    const hemC = { x: lerp(o.mid.x, o.end.x, 0.87), y: lerp(o.mid.y, o.end.y, 0.87) };
-    const sameAsTorso = sleeve && !far && limbC === torsoMainColor;
-    // subtle shoulder-blend circle shifted slightly toward torso center so sleeve merges smoothly into jacket
-    const shBlendX = o.root.x - Math.sign(o.root.x || 1) * 3.5;
-    return (
-      <g filter={far ? 'brightness(0.86)' : undefined}>
-        {/* continuous outer ink silhouette */}
-        <path d={upOut} fill={L.line} />
-        <path d={loOut} fill={L.line} />
-        <circle cx={o.mid.x} cy={o.mid.y} r={r1 + pad} fill={L.line} />
-        {/* inner tapered fill */}
-        <path d={upIn} fill={limbC} />
-        <path d={loIn} fill={limbC} />
-        <circle cx={o.mid.x} cy={o.mid.y} r={r1} fill={limbC} />
-        {sameAsTorso ? <circle cx={shBlendX} cy={o.root.y + 2} r={r0 + 2.2} fill={limbC} /> : null}
-        {paint?.stripe ? (
-          <path d={`M ${o.root.x} ${o.root.y} L ${o.mid.x} ${o.mid.y} L ${o.end.x} ${o.end.y}`} stroke={paint.stripe} strokeWidth={Math.max(3, w * 0.24)} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        ) : null}
-        {/* clean hem stitch near wrist/ankle */}
-        {clothed ? (
-          <path
-            d={`M ${(hemC.x - lnx * (r2 - 1)).toFixed(1)} ${(hemC.y - lny * (r2 - 1)).toFixed(1)} L ${(hemC.x + lnx * (r2 - 1)).toFixed(1)} ${(hemC.y + lny * (r2 - 1)).toFixed(1)}`}
-            stroke={L.line}
-            strokeWidth={1.8}
-            strokeLinecap="round"
-            opacity={0.38}
-          />
-        ) : null}
-        {capC ? (
-          <>
-            <path d={taperedSeg(o.root, slEnd, r0 + 1.2 + pad, slR1 + pad)} fill={L.line} />
-            <path d={taperedSeg(o.root, slEnd, r0 + 1.2, slR1)} fill={capC} />
-          </>
-        ) : null}
-      </g>
-    );
+  // the head is drawn untilted in its own space: the body's tilt is applied once, round the hips, by the head group
+  const headPose = { ...(autoBlink > pose.blink ? { ...pose, blink: autoBlink } : pose), tilt: 0 };
+  // what the clothes are: a cast character's garments, or a rig look (a jacket and trousers of the limb colour)
+  const cl: CastData =
+    c ??
+    ({
+      hairStyle: L.extra ?? 'tuft',
+      newHair: false,
+      face: { eyes: 'round', brows: 'none', nose: 'none', marks: 'none', facial: 'none' },
+      top: { id: 'jacket', color: L.jacket, shade: L.jacketShade },
+      legs: { id: 'pants', color: L.limb === L.skin ? darken(L.jacket, 0.7) : L.limb, shade: darken(L.limb === L.skin ? darken(L.jacket, 0.7) : L.limb, 0.8) },
+      feet: { id: 'sneakers', color: L.shoe, shade: darken(L.shoe, 0.8) },
+    } as CastData);
+  const ink = L.line;
+  const skinInk = tintInk(ink, L.skin);
+  // ---- paints of the sleeves and the trouser legs
+  const sleeveG = cl.over && cl.over.id !== 'apron' ? cl.over : cl.top;
+  const bareArms = !(cl.over && cl.over.id !== 'apron') && (cl.top.id === 'tshirt' || cl.top.id === 'dress');
+  const armR3 = (w: number, bare: boolean): [number, number, number] => (bare ? [w * 0.92, w * 0.8, w * 0.66] : [w * ARM_RADII[0], w * ARM_RADII[1], w * ARM_RADII[2]]);
+  const legBare = cl.legs.id === 'shorts' || cl.legs.id === 'skirt' || cl.legs.id === 'dress';
+  const legR3 = (w: number, bare: boolean): [number, number, number] => (bare ? [w * 1.0, w * 0.76, w * 0.56] : [w * LEG_RADII[0], w * LEG_RADII[1], w * LEG_RADII[2]]);
+  const torsoCenter: P = { x: fr.span(-0.6 * m.S).cx, y: -0.55 * m.S };
+  const farK = 0.86;
+  const paintOf = (color: string, shade: string, far: boolean): Paint => ({
+    fill: far ? darken(color, farK) : color,
+    shade: far ? darken(shade, farK) : shade,
+    line: tintInk(ink, color),
+  });
+  const armPaint = sleeveG;
+  const limb = (o: Seg, w: number, sleeve = false, _paint?: unknown, far = false) => {
+    if (sleeve) {
+      const g = limbShape(o, armR3(w, bareArms), {});
+      const open = far ? null : foldYaw(pose.yaw) > 0.6 ? null : rot(torsoCenter, pose.tilt);
+      if (bareArms) {
+        const skinP = paintOf(L.skin, L.skinShade, far);
+        skinP.line = skinInk;
+        const top = cl.over && cl.over.id !== 'apron' ? cl.over : cl.top;
+        const sp = paintOf(top.color, top.shade, far);
+        const r = armR3(w, false);
+        const sl = bandShape(o.root, lerpP(o.root, o.mid, 0.5), r[0] + 1, lerp(r[0], r[1], 0.5) + 1.2, 0.3);
+        return (
+          <g>
+            <LimbDraw g={g} p={skinP} open={open} />
+            <LimbDraw g={sl} p={sp} open={open} />
+          </g>
+        );
+      }
+      const p = paintOf(sleeveG.color, sleeveG.shade, far);
+      const r = armR3(w, false);
+      const cuffLen = Math.min(12, Math.hypot(o.end.x - o.mid.x, o.end.y - o.mid.y) * 0.22);
+      const cuffA = addS(o.end, g.d2, -cuffLen);
+      const ribbed = sleeveG.id === 'sweater' || sleeveG.id === 'hoodie' || sleeveG.id === 'blazer';
+      const cuff = bandShape(cuffA, o.end, r[2] + 0.6, r[2] + 0.2, 0.3);
+      const cp = paintOf(ribbed ? sleeveG.shade : sleeveG.color, darken(sleeveG.shade, 0.92), far);
+      return (
+        <g>
+          <LimbDraw g={g} p={p} open={open} />
+          <LimbDraw g={cuff} p={cp} />
+          {ribbed
+            ? [0.2, 0.4, 0.6, 0.8].map((k) => {
+                const q = lerpP(cuffA, o.end, k);
+                return <path key={k} d={pathOf([addS(q, g.n2, r[2] * 0.8), addS(q, g.n2, -r[2] * 0.8)], false)} stroke={cp.line} strokeWidth={1.1} opacity={0.4} />;
+              })
+            : null}
+        </g>
+      );
+    }
+    // a leg: trousers end above the shoe, bare legs go down into it
+    const bare = legBare;
+    const g = limbShape(o, legR3(w, bare), { cut: bare ? 3 : 7, endFlat: bare ? 0.6 : 0.3 });
+    const lp = bare ? { ...paintOf(L.skin, L.skinShade, far), line: skinInk } : { ...paintOf(cl.legs.color, cl.legs.shade, far), stripe: cl.legs.accent ? (far ? darken(cl.legs.accent, farK) : cl.legs.accent) : undefined, crease: cl.legs.id === 'pants' };
+    const nodes: React.ReactNode[] = [<LimbDraw key="l" g={g} p={lp} />];
+    if (!bare && (cl.legs.id === 'jeans' || cl.legs.id === 'joggers')) {
+      const L2 = Math.hypot(g.end.x - o.mid.x, g.end.y - o.mid.y);
+      const hl = Math.min(8, L2 * 0.25);
+      const a = addS(g.end, g.d2, -hl);
+      const roll = cl.legs.id === 'jeans';
+      const hp = paintOf(roll ? mixHex(cl.legs.color, '#FFFFFF', 0.22) : cl.legs.shade, cl.legs.shade, far);
+      nodes.push(<LimbDraw key="h" g={bandShape(a, g.end, g.r2 + (roll ? 1.6 : 0.2), g.r2 + (roll ? 1.6 : -0.8), 0.3)} p={hp} />);
+    }
+    if (cl.legs.id === 'shorts') {
+      const r = legR3(w, false);
+      const sp = paintOf(cl.legs.color, cl.legs.shade, far);
+      nodes.push(<LimbDraw key="s" g={bandShape(o.root, lerpP(o.root, o.mid, 0.62), r[0], lerp(r[0], r[1], 0.62) + 1, 0.3)} p={sp} />);
+    }
+    return <g>{nodes}</g>;
   };
   // A foot follows its shin: toes up when the leg lies out in front (sitting on the ground), the foot laid back behind
-  // a folded knee (kneeling), a little heel-and-toe in a walk. It used to be one flat shape whatever the leg did, and
-  // seen from the front both feet slid to the same side. Facing the viewer, the feet open outward a little instead.
+  // a folded knee (kneeling), a little heel-and-toe in a walk. Facing the viewer, the feet open outward a little.
   const shoe = (o: { root: P; mid: P; end: P }, side: 1 | -1 = 1) => {
     const f = forward(pose);
-    const turned = Math.min(1, Math.abs(pose.yaw) / 0.45);
+    const turned = Math.min(1, foldYaw(pose.yaw) / 0.45);
     const shin = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
     const back = Math.max(0, Math.min(1, (-f * shin) / 90));
     const turn = (-shin + f * 90 * back) * turned + side * 9 * (1 - turned);
     const dir = turned > 0.2 ? f : side;
-    const w = 23 - 3 * (1 - turned);
-    const xBack = -dir * (w * 0.62);
-    const xFront = dir * (w * 1.15);
-    const xMid = dir * (w * 0.25);
+    const kind = cl.feet.id;
+    const col = L.shoe;
+    const sline = tintInk(ink, col);
+    const S = SOLE;
+    const sideView = turned >= 0.5;
+    const d = dir;
+    const shape = sideView
+      ? kind === 'formal'
+        ? `M ${-6 * d} -6 C ${-10 * d} -4 ${-10.5 * d} 1 ${-10 * d} 3 L ${-9 * d} ${S} L ${-4 * d} ${S} L ${-3 * d} ${S - 2} L ${24 * d} ${S - 1} Q ${31 * d} ${S - 1} ${30 * d} 2 C ${27 * d} -2 ${18 * d} -3 ${10 * d} -4 Q ${4 * d} -6 ${3 * d} -7 Z`
+        : `M ${-7 * d} ${kind === 'boots' ? -24 : -9} C ${-11 * d} -6 ${-11 * d} 1 ${-10 * d} 4 L ${-9 * d} ${S} L ${23 * d} ${S} Q ${29.5 * d} ${S} ${28.5 * d} 1 C ${27.5 * d} -3 ${19 * d} -5 ${11 * d} -6 Q ${5 * d} -8 ${4 * d} ${kind === 'boots' ? -24 : -10} Z`
+      : `M -7 ${kind === 'boots' ? -24 : kind === 'formal' ? -6 : -9} L 7 ${kind === 'boots' ? -24 : kind === 'formal' ? -6 : -9} C 9 -5 ${kind === 'formal' ? 10.5 : 11.5} -2 ${kind === 'formal' ? 10.5 : 11.5} 2 Q ${kind === 'formal' ? 10.5 : 11.5} ${S} 7 ${S} L -7 ${S} Q ${kind === 'formal' ? -10.5 : -11.5} ${S} ${kind === 'formal' ? -10.5 : -11.5} 2 C ${kind === 'formal' ? -10.5 : -11.5} -2 -9 -5 -7 -9 Z`;
+    const sneaker = kind === 'sneakers';
     return (
-      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${turn})`}>
-        {c?.feet.id === 'boots' ? <rect x={-13} y={-26} width={26} height={30} rx={7} fill={L.shoe} stroke={L.line} strokeWidth={3.5} /> : null}
-        {/* sculpted modern sneaker/loafer silhouette with flat rubber midsole */}
-        <path
-          d={`M ${xBack} -4 Q ${xBack - dir * 4} 11 ${xBack + dir * 2} 13 L ${xFront - dir * 3} 13 Q ${xFront + dir * 4} 12 ${xFront} 4 Q ${xFront - dir * 6} -6 ${xMid} -7 Q ${xBack + dir * 4} -8 ${xBack} -4 Z`}
-          fill={L.shoe}
-          stroke={L.line}
-          strokeWidth={3.5}
-          strokeLinejoin="round"
-        />
-        <path d={`M ${xBack + dir * 2} 10.5 L ${xFront - dir * 2} 10.5`} stroke="#FAF8F4" strokeWidth={3.4} strokeLinecap="round" opacity={0.9} />
-        <path d={`M ${xMid} -3 Q ${xFront - dir * 6} -1 ${xFront - dir * 4} 3`} stroke="#FFFFFF" strokeWidth={2.5} fill="none" strokeLinecap="round" opacity={0.24} />
+      <g transform={`translate(${f1(o.end.x)} ${f1(o.end.y)}) rotate(${f1(turn)})${sideView ? '' : ` translate(${side * 2} 0)`}`}>
+        <path d={shape} fill={col} />
+        {/* cel shade on the lower back of the shoe, a soft highlight on the toe */}
+        {sideView ? <path d={`M ${-10 * d} 0 L ${24 * d} 0 L ${24 * d} ${S - 1} L ${-9 * d} ${S - 1} Z`} fill="#000" opacity={0.1} /> : <path d={`M 2 -6 C 8 -4 11 -1 11 3 L 11 ${S - 1} L 2 ${S - 1} Z`} fill="#000" opacity={0.1} />}
+        {sneaker ? (
+          sideView ? (
+            <g>
+              <path d={`M ${-9.5 * d} ${S - 2.2} L ${26 * d} ${S - 2.2}`} stroke="#F7F4EC" strokeWidth={4.4} />
+              <path d={`M ${6 * d} -7.5 L ${9 * d} -3 M ${10 * d} -6.5 L ${13 * d} -2.5 M ${14 * d} -5.5 L ${17 * d} -2`} stroke="#F7F4EC" strokeWidth={1.8} strokeLinecap="round" />
+              <path d={`M ${20 * d} -2 Q ${25 * d} -1 ${27 * d} 2`} stroke={sline} strokeWidth={1.4} fill="none" opacity={0.6} />
+            </g>
+          ) : (
+            <g>
+              <path d={`M -11 ${S - 2.2} L 11 ${S - 2.2}`} stroke="#F7F4EC" strokeWidth={4.4} />
+              <path d={`M -4 -6 L 4 -6 M -4.5 -3 L 4.5 -3`} stroke="#F7F4EC" strokeWidth={1.8} strokeLinecap="round" />
+            </g>
+          )
+        ) : null}
+        {kind === 'formal' && sideView ? <path d={`M ${2 * d} -5 Q ${12 * d} -2 ${26 * d} 0`} stroke="#FFFFFF" strokeWidth={1.6} fill="none" opacity={0.25} strokeLinecap="round" /> : null}
+        <path d={shape} fill="none" stroke={sline} strokeWidth={3.2} strokeLinejoin="round" />
       </g>
     );
   };
-  // a mitten along the forearm: thumb points forward when hanging down and up when raised forward in profile/3-4
-  const hand = (o: { mid: P; end: P }, side: 1 | -1, kind: HandKind, prop?: React.ReactNode) => {
+  // A cartoon hand with four fingers. Drawn along the forearm, wrist at (0, 0), palm round (0, 10) where held things go.
+  // The thumb is on the side that faces forward (toward the viewer from the front, toward where the person faces when
+  // turned), worked out in screen space so it stays right whichever way the forearm points.
+  const hand = (o: { mid: P; end: P }, side: 1 | -1, kindIn: HandKind, prop?: React.ReactNode) => {
     const ang = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
-    const tSide: 1 | -1 = foldYaw(pose.yaw) >= 0.22 ? forward(pose) : side;
+    const sx = foldYaw(pose.yaw) >= 0.22 ? forward(pose) : side;
+    const ar = rad(ang);
+    const tS: 1 | -1 = sx * Math.cos(ar) + 0.6 * Math.sin(ar) >= 0 ? 1 : -1;
+    const kind: HandKind = prop && (kindIn === 'open' || kindIn === 'fist' || !kindIn) ? 'grip' : kindIn ?? 'open';
+    const hc = L.hand;
+    const hl = skinInk;
+    const st = { stroke: hl, strokeWidth: 3, strokeLinejoin: 'round' as const };
+    const cap = (a: P, bb: P, r: number) => taperedSeg(a, bb, r, r * 0.92);
+    // up on the screen, in the hand's own space (for a thumb up)
+    const upL = { x: Math.sin(ar), y: -Math.cos(ar) };
+    const fingerLens = [27, 28.5, 27, 23.5];
+    const fingers = (spread: number, y0 = 12) =>
+      fingerLens.map((len, i) => {
+        const x = tS * (7.2 - i * 4.8);
+        return cap({ x: x * 0.92, y: y0 }, { x: x * (1 + spread), y: len + spread * 4 }, 2.75);
+      });
+    const PALM = 'M -8.5 0 C -10.5 4 -11 9 -10.5 14 Q 0 16.5 10.5 14 C 11 9 10.5 4 8.5 0 Z';
+    const BLOCK = 'M -10 0 Q -11.2 10 -9.6 19 Q 0 22.5 9.6 19 Q 11.2 10 10 0 Z';
+    const sep = (spread: number) =>
+      [0, 1, 2].map((i) => {
+        const x = tS * (7.2 - (i + 0.5) * 4.8);
+        const yEnd = Math.min(fingerLens[i]!, fingerLens[i + 1]!) - 2 + spread * 4;
+        return <path key={i} d={`M ${f1(x * 0.95)} 15 L ${f1(x * (1 + spread))} ${f1(yEnd)}`} stroke={hl} strokeWidth={1.3} strokeLinecap="round" opacity={0.75} />;
+      });
+    const knuckles = [-5, 0, 5].map((x) => <path key={x} d={`M ${x} 13.5 L ${x} 20`} stroke={hl} strokeWidth={1.4} strokeLinecap="round" opacity={0.6} />);
+    let drawn: React.ReactNode;
+    if (kind === 'open' || kind === 'palm') {
+      const spread = kind === 'palm' ? 0.14 : 0.02;
+      const thumb = kind === 'palm' ? cap({ x: tS * 8, y: 5 }, { x: tS * 17, y: 11 }, 3.4) : cap({ x: tS * 8, y: 4 }, { x: tS * 12.5, y: 15 }, 3.3);
+      const fs = fingers(spread);
+      drawn = (
+        <g>
+          <g fill={hl} stroke={hl} strokeWidth={3.2} strokeLinejoin="round">
+            <path d={PALM} />
+            {fs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          <g fill={hc}>
+            <path d={PALM} />
+            {fs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          {sep(spread)}
+          <path d={`M ${-tS * 2} 2 Q ${-tS * 9} 6 ${-tS * 9} 13 L ${-tS * 4} 13 Z`} fill={L.skinShade} opacity={0.55} />
+          {kind === 'palm' ? <path d={`M ${-tS * 5} 7 Q 0 11 ${tS * 6} 5`} stroke={hl} strokeWidth={1.3} fill="none" opacity={0.5} strokeLinecap="round" /> : null}
+          <path d={thumb} fill={hc} {...st} />
+        </g>
+      );
+    } else if (kind === 'point') {
+      drawn = (
+        <g>
+          <path d={cap({ x: tS * 5.5, y: 12 }, { x: tS * 5.8, y: 34 }, 3)} fill={hc} {...st} />
+          <path d="M -9 0 Q -10.4 9 -8.8 17.5 Q 0 20.5 8.8 17.5 Q 10.4 9 9 0 Z" fill={hc} {...st} />
+          {[-tS * 3.5, -tS * 0.5].map((x) => <path key={x} d={`M ${x} 12.5 L ${x} 18.5`} stroke={hl} strokeWidth={1.4} strokeLinecap="round" opacity={0.6} />)}
+          <path d={cap({ x: tS * 9.5, y: 4 }, { x: tS * 1, y: 9.5 }, 3.3)} fill={hc} {...st} />
+        </g>
+      );
+    } else if (kind === 'grip') {
+      drawn = (
+        <g>
+          <path d="M -9 0 Q -11 7 -10.4 13 L 10.4 13 Q 11 7 9 0 Z" fill={hc} {...st} />
+          {prop}
+          <path d="M -10.6 5.5 Q -11.4 13 -9.4 19 Q 0 22 9.4 19 Q 11.4 13 10.6 5.5 Q 0 8.5 -10.6 5.5 Z" fill={hc} {...st} />
+          {[-5, 0, 5].map((x) => <path key={x} d={`M ${x} 9 L ${x} 20`} stroke={hl} strokeWidth={1.3} strokeLinecap="round" opacity={0.65} />)}
+          <path d={cap({ x: tS * 10, y: 3 }, { x: tS * 3, y: 9 }, 3.2)} fill={hc} {...st} />
+        </g>
+      );
+    } else {
+      // a closed fist; 'thumb' lifts the thumb out of it, pointing up on the screen
+      drawn = (
+        <g>
+          {kind === 'thumb' ? <path d={cap({ x: tS * 6, y: 6 }, { x: tS * 6 + upL.x * 15, y: 6 + upL.y * 15 }, 3.6)} fill={hc} {...st} /> : null}
+          <path d={BLOCK} fill={hc} {...st} />
+          {knuckles}
+          <path d={`M ${-tS * 2} 2 Q ${-tS * 9.5} 6 ${-tS * 9.5} 16 L ${-tS * 5} 17 Z`} fill={L.skinShade} opacity={0.5} />
+          {kind === 'thumb' ? null : <path d={cap({ x: tS * 10, y: 4 }, { x: -tS * 1, y: 10.5 }, 3.4)} fill={hc} {...st} />}
+        </g>
+      );
+    }
     return (
-      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${-ang}) scale(0.9)`}>
-        {kind === 'fist' || kind === 'thumb' ? (
-          <g>
-            {/* a closed fist; 'thumb' lifts the thumb out of it, away from the forearm's axis */}
-            {kind === 'thumb' ? <rect x={tSide * -15} y={-12} width={9} height={22} rx={4.5} fill={L.hand} stroke={L.line} strokeWidth={3.5} transform={`rotate(${tSide * 18} ${tSide * -10} 6)`} /> : null}
-            <rect x={-12} y={-3} width={24} height={24} rx={9} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
-            <path d="M -6 13 L -6 19 M 0 14 L 0 20 M 6 13 L 6 19" stroke={L.line} strokeWidth={2} opacity={0.5} strokeLinecap="round" />
-          </g>
-        ) : kind === 'palm' ? (
-          <g>
-            {/* an open palm shown flat: four fingers and the thumb apart */}
-            {[-9, -3, 3, 9].map((x) => <rect key={x} x={x - 2.8} y={14} width={5.6} height={15 - Math.abs(x) * 0.35} rx={2.8} fill={L.hand} stroke={L.line} strokeWidth={3} />)}
-            <ellipse cx={tSide * 13} cy={7} rx={4.5} ry={9} transform={`rotate(${tSide * -40} ${tSide * 13} 7)`} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
-            <rect x={-12} y={-3} width={24} height={22} rx={8} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
-          </g>
-        ) : kind === 'point' ? (
-          <g>
-            <rect x={-4} y={10} width={8} height={24} rx={4} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
-            <path d="M -11 -2 Q -14 14 -6 18 L 7 18 Q 14 14 11 -2 Z" fill={L.hand} stroke={L.line} strokeWidth={3.8} strokeLinejoin="round" />
-            <ellipse cx={tSide * 10} cy={6} rx={4.5} ry={7} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
-          </g>
-        ) : (
-          <g>
-            <ellipse cx={tSide * 10} cy={3} rx={5.5} ry={9} transform={`rotate(${tSide * -28} ${tSide * 10} 3)`} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
-            <ellipse cx={0} cy={10} rx={11} ry={15} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
-            <path d="M -4 17 L -4 23 M 3 18 L 3 24" stroke={L.line} strokeWidth={2} opacity={0.45} strokeLinecap="round" />
-          </g>
-        )}
-        {prop}
+      <g transform={`translate(${f1(o.end.x)} ${f1(o.end.y)}) rotate(${f1(-ang)}) scale(0.9)`}>
+        {drawn}
+        {kind === 'grip' ? null : prop}
       </g>
     );
   };
-  const kw = turnWidth(pose.yaw);
-  const sized = `scale(${b.chest} ${b.torso})`;
-  const facingFlip = forward(pose) < 0 ? ' scale(-1 1)' : '';
-  const torsoFront = (
-    <g transform={`rotate(${pose.tilt}) translate(${shoulderShift(pose.yaw)} 0) scale(${kw} 1) ${sized}`}>
-      <path d="M -38 -115 C -48 -112 -51 -94 -46 -58 C -44 -30 -42 -10 -39 2 Q 0 13 39 2 C 42 -10 44 -30 46 -58 C 51 -94 48 -112 38 -115 Q 0 -124 -38 -115 Z" fill={L.jacket} stroke={L.line} strokeWidth={3.6} strokeLinejoin="round" />
-      <path d="M 10 -116 Q 30 -114 44 -111 L 39 2 Q 26 8 12 9 Z" fill={L.jacketShade} opacity={0.55} />
-      <path d={CEL_TORSO_FRONT} fill="rgba(18, 12, 34, 0.11)" />
-      <path d="M -41 -104 L -36 -4" stroke="#FFF6E0" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.24} />
-      <path d="M 0 -112 L 0 4" stroke={L.jacketShade} strokeWidth={3.5} />
+  // ---- the torso: one frame for the body, the clothes, and (old torso space, -118..0) the torso gear
+  const chestSec = fr.section(-0.72 * m.S);
+  const wk = Math.hypot(fr.cosT, (chestSec.d / chestSec.w) * fr.sinT);
+  const gearT = `translate(${f1((chestSec.cz + chestSec.d * 0.55) * fr.sinT)} 0) scale(${(wk * m.wsh) / 43} ${(m.S / 110) * 1.03})`;
+  const legacyGear = !c ? (
+    <g>
       {L.extra === 'suit' || L.accessory === 'tie' ? (
-        // a white shirt in the V of the jacket and a tie in the accent colour
         <g>
-          <path d="M -24 -116 L 0 -54 L 24 -116 Z" fill="#EDE8DE" />
-          <path d="M -7 -112 L 7 -112 L 9 -100 L 5 -64 L 0 -56 L -5 -64 L -9 -100 Z" fill={L.accent} />
-          <path d="M -26 -116 L 0 -54 M 26 -116 L 0 -54" stroke={L.line} strokeWidth={4} />
+          <path d="M -20 -118 L 0 -64 L 20 -118 Z" fill="#EDE8DE" />
+          <path d="M -6 -114 L 6 -114 L 8 -102 L 4 -70 L 0 -62 L -4 -70 L -8 -102 Z" fill={L.accent} />
+          <path d="M -22 -118 L 0 -64 M 22 -118 L 0 -64" stroke={L.line} strokeWidth={3.4} />
         </g>
-      ) : (
-        <path d="M -22 -118 Q 0 -100 22 -118" stroke={L.accent} strokeWidth={6} fill="none" strokeLinecap="round" />
-      )}
+      ) : null}
       {L.accessory === 'scarf' ? (
         <g>
-          <path d="M -40 -114 Q 0 -98 40 -114 L 38 -96 Q 0 -82 -38 -96 Z" fill={L.accent} stroke={L.line} strokeWidth={3.5} />
-          <path d="M 12 -100 L 22 -52 L 6 -50 L 2 -98 Z" fill={L.accent} stroke={L.line} strokeWidth={3.5} />
+          <path d="M -36 -116 Q 0 -100 36 -116 L 34 -100 Q 0 -86 -34 -100 Z" fill={L.accent} stroke={L.line} strokeWidth={3.2} />
+          <path d="M 12 -102 L 20 -58 L 6 -56 L 2 -100 Z" fill={L.accent} stroke={L.line} strokeWidth={3.2} />
         </g>
       ) : null}
       {L.accessory === 'badge' ? (
-        <g transform="translate(20 -82)">
-          <rect x={-10} y={-12} width={20} height={24} rx={3} fill="#F4F6F8" stroke={L.line} strokeWidth={3} />
-          <rect x={-7} y={-8} width={14} height={6} fill={L.accent} />
+        <g transform="translate(20 -84)">
+          <rect x={-9} y={-11} width={18} height={22} rx={3} fill="#F4F6F8" stroke={L.line} strokeWidth={2.6} />
+          <rect x={-6} y={-7} width={12} height={5} fill={L.accent} />
         </g>
       ) : null}
-      {torsoGear}
+    </g>
+  ) : null;
+  const gearNode = fr.front >= 0.5 && (torsoGear || legacyGear) ? <g transform={gearT}>{legacyGear}{torsoGear}</g> : null;
+  const torso = (
+    <g transform={`rotate(${pose.tilt})`}>
+      <OutfitTorso fr={fr} c={cl} line={ink} accent={L.accent} skin={L.skin} gear={gearNode} />
     </g>
   );
-  const castView = view === 'profile' ? 'profile' : view === 'back' ? 'back' : 'front';
-  const armPaint = !c ? undefined : c.over && c.over.id !== 'apron' ? { limb: c.over.color } : c.top.id === 'tshirt' ? { limb: L.skin, cap: c.top.color } : { limb: c.top.color };
-  const legPaint = !c ? undefined : c.legs.id === 'shorts' ? { limb: L.skin, cap: c.legs.color, capTo: 0.78 } : c.legs.id === 'skirt' || c.legs.id === 'dress' ? { limb: L.skin } : c.legs.accent ? { limb: c.legs.color, stripe: c.legs.accent } : { limb: c.legs.color };
-  const torso = c ? (
-    <g transform={view === 'profile' ? `rotate(${pose.tilt}) ${sized}${facingFlip}` : view === 'back' ? `rotate(${pose.tilt}) ${sized}` : `rotate(${pose.tilt}) translate(${shoulderShift(pose.yaw)} 0) scale(${kw} 1) ${sized}`}>
-      <OutfitTorso view={castView} c={c} line={L.line} accent={L.accent} skin={L.skin} torsoGear={torsoGear} />
-      <path d={view === 'profile' ? CEL_TORSO_SIDE : CEL_TORSO_FRONT} fill="rgba(18, 12, 34, 0.11)" />
+  // ---- the neck, a little forward of the shoulders in profile, with the shadow of the chin
+  const neckX = fr.sinT * m.neckW * 0.25;
+  const neck = (
+    <g transform={`rotate(${pose.tilt})`}>
+      <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)} Z`} fill={L.skin} />
+      <path d={`M ${f1(neckX + m.neckW * 0.15)} ${f1(m.chinY - 6)} L ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 6)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX + m.neckW * 0.3)} ${f1(m.neckY + 8)} Z`} fill={L.skinShade} opacity={0.7} />
+      <ellipse cx={neckX} cy={m.chinY + 1} rx={m.neckW * 1.05} ry={5 * (m.S / 110)} fill={darken(L.skinShade, 0.88)} opacity={0.75} />
+      <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 4)} M ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 4)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)}`} stroke={skinInk} strokeWidth={3.1} strokeLinecap="round" fill="none" />
     </g>
-  ) :
-    view === 'profile' ? (
-      <g transform={`rotate(${pose.tilt}) ${sized}${facingFlip}`}>
-        <SideTorso L={L} belly={b.belly} />
-        {torsoGear}
-      </g>
-    ) : view === 'back' ? (
-      <g transform={`rotate(${pose.tilt}) ${sized}`}>
-        <BackTorso L={L} />
-      </g>
-    ) : (
-      torsoFront
-    );
+  );
   // hair and face parts turn with the head: mirrored in a left profile, slid a little at three-quarter
   const hairView: 'front' | 'profile' | 'back' = view === 'profile' ? 'profile' : view === 'back' ? 'back' : 'front';
-  const headT = `rotate(${pose.tilt}) rotate(${pose.headTilt} 0 ${HEAD.y + 40})${view === 'profile' && pose.yaw < 0 ? ' scale(-1 1)' : ''}${view === 'three-quarter' ? ` translate(${-pose.yaw * 12} 0)` : ''}`;
-  // the head and what hangs round it sit on a visible anatomical neck above the shoulders (modern editorial 2.5D ratio)
-  const headY = HEAD.y + (b.shoulder.y + 108) - 8;
-  const headShift = `translate(0 ${headY - HEAD.y})`;
-  const headScale = b.head * 0.93;
-  const headSize = ` translate(0 ${HEAD.y}) scale(${headScale}) translate(0 ${-HEAD.y})`;
+  const headT = `rotate(${pose.headTilt} 0 ${HEAD.y + 40})${view === 'profile' && pose.yaw < 0 ? ' scale(-1 1)' : ''}${view === 'three-quarter' ? ` translate(${-pose.yaw * 12} 0)` : ''}`;
+  // the head sits on the neck, about a fifth of the height: placed and scaled round its own centre, tilted with the body
+  const hp = headPlacementOf(b);
+  const headScale = hp.k;
+  const headPlace = `rotate(${pose.tilt}) translate(${f1(neckX)} ${f1(hp.dy)}) translate(0 ${HEAD.y}) scale(${headScale.toFixed(4)}) translate(0 ${-HEAD.y})`;
   const headShapeT =
     headShapeKind === 'oval'
       ? ` translate(0 ${HEAD.y}) scale(0.95 1.05) translate(0 ${-HEAD.y})`
@@ -833,58 +1060,64 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   // The far arm of a turned body hangs behind the torso: its hand used to stick out under the jacket, a pale blob between
   // the legs (seen on every three-quarter adult, 2026-11-12). Behind the body and empty, it is not drawn.
   const farHandHidden = (o: { end: P }, prop?: React.ReactNode): boolean => !prop && Math.abs(pose.yaw) > 0.2 && Math.abs(o.end.x) < b.shoulder.x * 0.8;
-  const legLNode = <>{limb(j.legL, b.leg, false, legPaint, j.legL.zAvg < j.legR.zAvg - 1)}{shoe(j.legL, -1)}</>;
-  const legRNode = <>{limb(j.legR, b.leg, false, legPaint, j.legR.zAvg < j.legL.zAvg - 1)}{shoe(j.legR, 1)}</>;
+  // ---- legs: behind the torso, except thighs coming at the camera (seated, crouching, seen from the front or 3/4)
+  const legFront = (k: 'legL' | 'legR') => lapOf(pose, normalizeLimb(pose[k], true).a) >= 0.3 && j[k].zMid > 10;
+  const legNode = (k: 'legL' | 'legR', front: boolean) => {
+    const o = j[k];
+    const other = k === 'legL' ? j.legR : j.legL;
+    const far = o.zAvg < other.zAvg - 1;
+    if (!front) return <>{shoe(o, k === 'legL' ? -1 : 1)}{limb(o, b.leg, false, undefined, far)}</>;
+    // seen coming at us, the thigh starts at the knee side: its root is behind the lap, under the clothes
+    const bare = legBare;
+    const g = limbShape(o, legR3(b.leg, bare), { from: 0.45, cut: bare ? 3 : 7, endFlat: bare ? 0.6 : 0.3 });
+    const lp = bare ? { ...paintOf(L.skin, L.skinShade, far), line: skinInk } : paintOf(cl.legs.color, cl.legs.shade, far);
+    return (
+      <>
+        {shoe(o, k === 'legL' ? -1 : 1)}
+        <LimbDraw g={g} p={lp} open={{ x: g.root.x - g.d1.x * 30, y: g.root.y - g.d1.y * 30 }} />
+        {cl.legs.id === 'shorts' ? <LimbDraw g={bandShape(g.root, lerpP(g.root, o.mid, 0.5), g.r0 + 1, g.r1 + 1, 0.3)} p={paintOf(cl.legs.color, cl.legs.shade, far)} open={{ x: g.root.x - g.d1.x * 30, y: g.root.y - g.d1.y * 30 }} /> : null}
+      </>
+    );
+  };
+  const frontL = legFront('legL');
+  const frontR = legFront('legR');
+  const legsBehind = j.legL.zAvg < j.legR.zAvg ? <>{frontL ? null : legNode('legL', false)}{frontR ? null : legNode('legR', false)}</> : <>{frontR ? null : legNode('legR', false)}{frontL ? null : legNode('legL', false)}</>;
+  const legsFront = frontL || frontR ? (j.legL.zMid < j.legR.zMid ? <>{frontL ? legNode('legL', true) : null}{frontR ? legNode('legR', true) : null}</> : <>{frontR ? legNode('legR', true) : null}{frontL ? legNode('legL', true) : null}</>) : null;
+  const skirtNode =
+    cl.legs.id === 'skirt' ? (
+      <Skirt fr={fr} knees={[j.legL.mid, j.legR.mid]} color={cl.legs.color} shade={cl.legs.shade} line={ink} />
+    ) : cl.legs.id === 'dress' ? (
+      // a long dress falls to just above the ankles, and still follows the legs when the person sits
+      <Skirt fr={fr} knees={[{ x: lerp(j.legL.mid.x, j.legL.end.x, 0.82) - 8, y: lerp(j.legL.mid.y, j.legL.end.y, 0.82) }, { x: lerp(j.legR.mid.x, j.legR.end.x, 0.82) + 8, y: lerp(j.legR.mid.y, j.legR.end.y, 0.82) }]} color={cl.legs.color} shade={cl.legs.shade} line={ink} />
+    ) : null;
   const armLBehind = view === 'back' && j.armL.zAvg < -2;
   const armRBehind = view === 'back' && j.armR.zAvg < -2;
-  const farArmFront = pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, j.armR.zAvg < -4)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, j.armL.zAvg < -4)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>;
+  const farArmFront = pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, undefined, j.armR.zAvg < -4)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, undefined, j.armL.zAvg < -4)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>;
   const nearArm = pose.yaw < 0 ? <>{limb(j.armL, b.arm, true, armPaint)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : <>{limb(j.armR, b.arm, true, armPaint)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</>;
   const nearArmHiddenBack = pose.yaw < 0 ? armLBehind : armRBehind;
+  const hasLap = !!legsFront;
   return (
     <g>
-      {shadow > 0 ? <ellipse cx={pose.x} cy={pose.y + legLen * pose.scale + 10} rx={70 * pose.scale} ry={12 * pose.scale} fill="#000" opacity={0.25 * shadow} /> : null}
+      {shadow > 0 ? <ellipse cx={pose.x} cy={pose.y + (legLen + SOLE) * pose.scale + 4} rx={62 * pose.scale} ry={11 * pose.scale} fill="#000" opacity={0.25 * shadow} /> : null}
       <g transform={`translate(${pose.x} ${pose.y}) scale(${pose.scale}) rotate(${pose.spin} 0 -90)`} filter={rimId ? `url(#${rimId})` : undefined}>
         <g transform={`translate(0 ${legLen}) scale(${1 + 0.6 * pose.squash} ${1 - pose.squash}) translate(0 ${-legLen})`}>
-          {/* 3D z-sorted legs: deeper leg draws first and is subtly darkened */}
-          {j.legL.zAvg < j.legR.zAvg ? <>{legLNode}{legRNode}</> : <>{legRNode}{legLNode}</>}
-          {/* seamless pelvis/hip bridge (no horizontal bottom seam cutting across thighs) */}
-          {(!c || (c.legs.id !== 'skirt' && c.legs.id !== 'dress')) ? (() => {
-            const pw = (b.hip + b.leg * 1.26) * Math.max(0.62, kw);
-            const pantsC = legPaint?.cap ?? legPaint?.limb ?? L.limb;
-            return (
-              <g transform={`rotate(${pose.tilt * 0.4})`}>
-                <path d={`M ${-pw} -8 L ${pw} -8 L ${pw * 0.94} 13 Q 0 18 ${-pw * 0.94} 13 Z`} fill={pantsC} />
-                <path d={`M ${-pw} -8 L ${-pw * 0.94} 12 M ${pw} -8 L ${pw * 0.94} 12`} stroke={L.line} strokeWidth={3.3} strokeLinecap="round" fill="none" />
-                {view !== 'profile' ? <path d="M 0 -2 L 0 11" stroke={L.line} strokeWidth={1.9} strokeLinecap="round" opacity={0.28} /> : null}
-              </g>
-            );
-          })() : null}
-          {c?.legs.id === 'skirt' ? <Skirt knees={[j.legL.mid, j.legR.mid]} color={c.legs.color} shade={c.legs.shade} line={L.line} hip={b.hip} /> : null}
-          {/* a long dress falls to just above the ankles, and still follows the legs when the person sits */}
-          {c?.legs.id === 'dress' ? <Skirt knees={[{ x: lerp(j.legL.mid.x, j.legL.end.x, 0.82) - 8, y: lerp(j.legL.mid.y, j.legL.end.y, 0.82) }, { x: lerp(j.legR.mid.x, j.legR.end.x, 0.82) + 8, y: lerp(j.legR.mid.y, j.legR.end.y, 0.82) }]} color={c.legs.color} shade={c.legs.shade} line={L.line} hip={b.hip} /> : null}
+          {/* 3D z-sorted legs: the deeper leg draws first and is a little darker; trousers fall over the shoes */}
+          {legsBehind}
+          {hasLap ? null : skirtNode}
           {pose.armsFront ? null : pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, true)}{farHandHidden(j.armR, handRProp) ? null : hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, true)}{farHandHidden(j.armL, handLProp) ? null : hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>}
           {armLBehind ? <>{limb(j.armL, b.arm, true, armPaint, true)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : null}
           {armRBehind ? <>{limb(j.armR, b.arm, true, armPaint, true)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : null}
+          {neck}
           {torso}
-          {(() => {
-            // thighs pointing at the camera are seen end-on: a short lap from knee to knee, over the top of the shins
-            const lap = Math.max(lapOf(pose, normalizeLimb(pose.legL, true).a), lapOf(pose, normalizeLimb(pose.legR, true).a));
-            if (lap < 0.25) return null;
-            const w = b.leg;
-            const x0 = Math.min(j.legL.mid.x, j.legR.mid.x) - w / 2;
-            const x1 = Math.max(j.legL.mid.x, j.legR.mid.x) + w / 2;
-            const y0 = -w * 0.6;
-            const y1 = Math.max(j.legL.mid.y, j.legR.mid.y) + w * 0.9;
-            // a skirt or a dress covers the lap: same cloth
-            const fill = c && (c.legs.id === 'skirt' || c.legs.id === 'dress') ? c.legs.color : legPaint?.cap ?? legPaint?.limb ?? L.limb;
-            return <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={w * 0.5} fill={fill} stroke={L.line} strokeWidth={4} opacity={Math.min(1, lap * 1.4)} />;
-          })()}
+          {/* thighs that come at the camera are in front of the lap: the knees read the sitting, no patch needed */}
+          {legsFront}
+          {hasLap ? skirtNode : null}
           {/* optional folded bed blanket covering lower torso and legs for reclined/lying scenes */}
           {blanket ? (() => {
-            const bw = 54 * b.chest;
-            const bwBot = 58 * b.chest;
-            const topY = -58 * b.torso;
-            const cuffH = 20 * b.torso;
+            const bw = m.wsh * 1.26;
+            const bwBot = m.wsh * 1.36;
+            const topY = -0.53 * m.S;
+            const cuffH = 0.18 * m.S;
             const botY = legLen + 20;
             return (
               <g transform={`rotate(${pose.tilt})`}>
@@ -897,10 +1130,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
                   strokeLinejoin="round"
                 />
                 {/* subtle cel-shading strip on the shaded side */}
-                <path
-                  d={`M ${bw * 0.42} ${topY} L ${bw} ${topY} L ${bwBot} ${botY - 12} Q ${bwBot} ${botY + 4} ${bwBot * 0.45} ${botY + 6} Z`}
-                  fill="rgba(18, 12, 34, 0.12)"
-                />
+                <path d={`M ${bw * 0.42} ${topY} L ${bw} ${topY} L ${bwBot} ${botY - 12} Q ${bwBot} ${botY + 4} ${bwBot * 0.45} ${botY + 6} Z`} fill="rgba(18, 12, 34, 0.12)" />
                 {/* subtle fabric fold creases */}
                 <path
                   d={`M ${-bw * 0.55} ${topY + cuffH + 26} Q ${-bw * 0.1} ${topY + cuffH + 34} ${bw * 0.35} ${topY + cuffH + 22} M ${-bw * 0.35} ${topY + cuffH + 78} Q ${bw * 0.08} ${topY + cuffH + 86} ${bw * 0.52} ${topY + cuffH + 74}`}
@@ -911,32 +1141,17 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
                   opacity={0.28}
                 />
                 {/* folded top cuff */}
-                <path
-                  d={`M ${-bw - 4} ${topY - 6} Q 0 ${topY - 14} ${bw + 4} ${topY - 6} L ${bw + 2} ${topY + cuffH} Q 0 ${topY + cuffH - 6} ${-bw - 2} ${topY + cuffH} Z`}
-                  fill={blanket}
-                  stroke={L.line}
-                  strokeWidth={4}
-                  strokeLinejoin="round"
-                />
-                <path
-                  d={`M ${-bw - 2} ${topY - 4} Q 0 ${topY - 12} ${bw + 2} ${topY - 4} L ${bw} ${topY + cuffH - 2} Q 0 ${topY + cuffH - 8} ${-bw} ${topY + cuffH - 2} Z`}
-                  fill="#FFFFFF"
-                  opacity={0.22}
-                />
+                <path d={`M ${-bw - 4} ${topY - 6} Q 0 ${topY - 14} ${bw + 4} ${topY - 6} L ${bw + 2} ${topY + cuffH} Q 0 ${topY + cuffH - 6} ${-bw - 2} ${topY + cuffH} Z`} fill={blanket} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
+                <path d={`M ${-bw - 2} ${topY - 4} Q 0 ${topY - 12} ${bw + 2} ${topY - 4} L ${bw} ${topY + cuffH - 2} Q 0 ${topY + cuffH - 8} ${-bw} ${topY + cuffH - 2} Z`} fill="#FFFFFF" opacity={0.22} />
               </g>
             );
           })() : null}
           {/* crossed arms, hands on hips: the far arm too is in front of the body (it was hidden: the gesture read as idle) */}
           {pose.armsFront && !pose.armsOver ? farArmFront : null}
           {nearArmHiddenBack ? null : <>{pose.armsOver ? null : nearArm}</>}
-          {/* visible anatomical neck with chin cast shadow connecting head and torso */}
-          <g transform={`rotate(${pose.tilt})`}>
-            <rect x={-11.5 * headScale} y={headY + 46 * headScale} width={23 * headScale} height={32} rx={9} fill={L.skin} stroke={L.line} strokeWidth={3.4} />
-            <ellipse cx={0} cy={headY + 57 * headScale} rx={11.5 * headScale} ry={7.5} fill="rgba(34, 16, 28, 0.28)" />
-          </g>
-          <g transform={`${headShift}${headSize}${headShapeT}`}>
+          <g transform={`${headPlace}${headShapeT}`}>
           {L.extra === 'hood' ? (
-            <g transform={`rotate(${pose.tilt}) rotate(${pose.headTilt * 0.5} 0 ${HEAD.y + 40})`}>
+            <g transform={`rotate(${pose.headTilt * 0.5} 0 ${HEAD.y + 40})`}>
               <path d={`M -70 ${HEAD.y + 14} Q -80 ${HEAD.y - 74} 0 ${HEAD.y - 80} Q 80 ${HEAD.y - 74} 70 ${HEAD.y + 14} Q 52 -100 0 -106 Q -52 -100 -70 ${HEAD.y + 14} Z`} fill={L.jacket} stroke={L.line} strokeWidth={4} />
               {(() => {
                 const sw = pose.sway * 0.7 - pose.tilt * 0.6;
@@ -948,13 +1163,6 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
                   </g>
                 );
               })()}
-            </g>
-          ) : null}
-          {L.extra === 'curls' && !c ? (
-            <g transform={`rotate(${pose.tilt})`}>
-              <path d="M -46 -110 Q 0 -86 46 -110" stroke="#E06A5A" strokeWidth={8} fill="none" strokeLinecap="round" />
-              <rect x={-60} y={-126} width={20} height={32} rx={8} fill="#E06A5A" stroke={L.line} strokeWidth={4} />
-              <rect x={40} y={-126} width={20} height={32} rx={8} fill="#E06A5A" stroke={L.line} strokeWidth={4} />
             </g>
           ) : null}
             {c?.newHair ? <g transform={headT}><HairLayer style={c.hairStyle} view={hairView} part="behind" color={L.hair} line={L.line} /></g> : null}

@@ -5901,10 +5901,10 @@ test('décors, hands, gaze and things in motion: four places, soft medium blur, 
   // --- the foot follows the shin
   assert.match(person, /const shoe = \(o: \{ root: P; mid: P; end: P \}, side: 1 \| -1 = 1\) => \{/);
   assert.match(person, /const turn = \(-shin \+ f \* 90 \* back\) \* turned \+ side \* 9 \* \(1 - turned\);/);
-  assert.match(person, /shoe\(j\.legR, 1\)/);
-  assert.match(person, /shoe\(j\.legL, -1\)/);
+  assert.match(person, /shoe\((?:j\.legR, 1|o, k === 'legL' \? -1 : 1)\)/);
+  assert.match(person, /shoe\((?:j\.legL, -1|o, k === 'legL' \? -1 : 1)\)/);
   // --- hands, arms over the face, brows of another feeling
-  assert.match(person, /type HandKind = 'open' \| 'point' \| 'fist' \| 'palm' \| 'thumb';/);
+  assert.match(person, /type HandKind = 'open' \| 'point' \| 'fist' \| 'palm' \| 'thumb'(?: \| 'grip')?;/);
   assert.match(person, /\{pose\.armsOver \? <>\{pose\.armsFront \? farArmFront : null\}\{nearArm\}<\/> : null\}/);
   assert.match(person, /brows\[brow \?\? expr\]/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-acts-'));
@@ -7466,7 +7466,39 @@ test('rig geometry: 3D arms stay continuous across turns, 360° IK lands within 
     }
   }
 
-  // 4. shotsAudit forbids hand-written raw arm angles inside shot({ pose: ... })
+  // 4. Puppet v2 proportions & single-source-of-truth limb attachment (never detaches across gestures, yaws, or stances)
+  const adultRatio = P.bodyRatioOf('adult');
+  const childRatio = P.bodyRatioOf('child');
+  assert.ok(adultRatio.ratio >= 0.18 && adultRatio.ratio <= 0.22, `adult head/height ratio ${adultRatio.ratio.toFixed(3)} must be in [0.18, 0.22]`);
+  assert.ok(childRatio.ratio > adultRatio.ratio + 0.03, `child ratio (${childRatio.ratio.toFixed(3)}) must be larger than adult (${adultRatio.ratio.toFixed(3)})`);
+  const checkAttached = (label, pose) => {
+    const j = P.jointsOf(pose, P.BODIES.adult);
+    const tf = P.torsoOf(pose, P.BODIES.adult);
+    for (const k of ['armL', 'armR', 'legL', 'legR']) {
+      for (const pt of [j[k].root, j[k].mid, j[k].end]) {
+        assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y), `${label} ${k} has NaN`);
+      }
+      const sp = tf.span(j[k].root.y);
+      const outside = Math.abs(j[k].root.x - sp.cx) - sp.e;
+      assert.ok(outside <= 2.0, `${label} ${k} root detached by ${outside.toFixed(1)}px (x=${j[k].root.x.toFixed(1)}, torso=[${(sp.cx - sp.e).toFixed(1)}, ${(sp.cx + sp.e).toFixed(1)}])`);
+    }
+    const hR = P.handOf(pose, 'R', P.BODIES.adult);
+    const hL = P.handOf(pose, 'L', P.BODIES.adult);
+    assert.ok(Math.hypot(hR.x - j.armR.end.x, hR.y - j.armR.end.y) < 0.01, `${label} handOf R mismatch`);
+    assert.ok(Math.hypot(hL.x - j.armL.end.x, hL.y - j.armL.end.y) < 0.01, `${label} handOf L mismatch`);
+  };
+  for (const g of A.GESTURES) {
+    for (const yaw of [0, 0.45, -0.45, 1, -1, 2]) {
+      checkAttached(`${g}@${yaw}`, { ...base, ...A.gesture(g, 24, { yaw }), yaw });
+    }
+  }
+  for (const st of ['sit', 'kneel', 'crouch', 'floor']) {
+    for (const yaw of [0, 0.45, -0.45, 1, -1, 2]) {
+      checkAttached(`${st}@${yaw}`, { ...base, ...A.STANCES[st], yaw });
+    }
+  }
+
+  // 5. shotsAudit forbids hand-written raw arm angles inside shot({ pose: ... })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-raw-limbs-'));
   try {
     const slug = 'raw-limb-ep';
