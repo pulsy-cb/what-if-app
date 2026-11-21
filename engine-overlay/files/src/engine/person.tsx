@@ -127,12 +127,8 @@ const shoulderShift = (yaw: number) => Math.sign(yaw) * foldYaw(yaw) * 6;
 /** The direction the person faces: from yaw as soon as they are turned, so yaw alone is enough (facing only matters face-on). */
 const forward = (pose: PersonPose): 1 | -1 => (pose.yaw > 0 ? 1 : pose.yaw < 0 ? -1 : pose.facing);
 
-/** Which way an arm's angle swings on screen: out to its own side face-on, forward in the facing direction in profile. */
-const armDir = (s: 1 | -1, pose: PersonPose): number => {
-  // reaches forward early: at three-quarter the far arm already swings forward instead of pointing into the screen
-  const f = clamp01(foldYaw(pose.yaw) * 1.8);
-  return s * (1 - f) + forward(pose) * f;
-};
+/** Which way an arm's angle swings on screen: out to its own side face-on/back, forward in the facing direction as soon as turned (never collapsing to 0). */
+const armDir = (s: 1 | -1, pose: PersonPose): number => (foldYaw(pose.yaw) >= 0.22 ? forward(pose) : s);
 /** A leg that swings toward or away from the camera shortens on screen; a natural stance (small angles) is left alone. */
 const legSwing = (a: number, pose: PersonPose): number => {
   const big = clamp01((Math.abs(a) - 25) / 35);
@@ -166,12 +162,27 @@ export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => {
     return { root, mid, end: { x: mid.x + d2.x * b.shin, y: mid.y + d2.y * b.shin } };
   };
   const torsoRot = (p: P) => rot(p, pose.tilt);
+  const fy = foldYaw(pose.yaw);
   const sp = limbSpread(pose.yaw);
+  const kw = turnWidth(pose.yaw);
   const shift = shoulderShift(pose.yaw);
-  const armL = arm(-1, pose.armL, { x: -b.shoulder.x * sp + shift, y: b.shoulder.y });
-  const armR = arm(1, pose.armR, { x: b.shoulder.x * sp + shift, y: b.shoulder.y });
-  const legL = leg(pose.legL, { x: -b.hip * sp, y: 0 });
-  const legR = leg(pose.legR, { x: b.hip * sp, y: 0 });
+  const fwd = forward(pose);
+  // Align shoulders with the actual torso contour: in 3/4 they follow turnWidth, in profile the near shoulder sits on
+  // the natural deltoid axis (-2*fwd) and the far shoulder slightly forward (+9*fwd) instead of poking out of the chest.
+  const profK = clamp01((fy - 0.65) / 0.35);
+  const shLX = (-b.shoulder.x * kw * 0.88 + shift) * (1 - profK) + (fwd > 0 ? 9 : -2) * profK;
+  const shRX = (b.shoulder.x * kw * 0.88 + shift) * (1 - profK) + (fwd > 0 ? -2 : 9) * profK;
+  // In profile / 3/4, give standing legs a subtle contra-posto split when both angles are identical so they never fuse into one pillar.
+  const nL = normalizeLimb(pose.legL, true);
+  const nR = normalizeLimb(pose.legR, true);
+  const splitLegs = fy > 0.35 && Math.abs(nL.a - nR.a) < 8 && Math.abs(nL.a) < 18 && Math.abs(nR.a) < 18;
+  const nearIsR = pose.yaw >= 0;
+  const legLPose = splitLegs ? { a: nL.a + (nearIsR ? -6 : 5), b: nL.b } : pose.legL;
+  const legRPose = splitLegs ? { a: nR.a + (nearIsR ? 5 : -6), b: nR.b } : pose.legR;
+  const armL = arm(-1, pose.armL, { x: shLX, y: b.shoulder.y });
+  const armR = arm(1, pose.armR, { x: shRX, y: b.shoulder.y });
+  const legL = leg(legLPose, { x: -b.hip * sp, y: 0 });
+  const legR = leg(legRPose, { x: b.hip * sp, y: 0 });
   const r = (o: { root: P; mid: P; end: P }) => ({ root: torsoRot(o.root), mid: torsoRot(o.mid), end: torsoRot(o.end) });
   return { armL: r(armL), armR: r(armR), legL, legR };
 };
@@ -191,7 +202,14 @@ export const handOf = (pose: PersonPose, side: 'R' | 'L' = 'R', body?: Body | Bo
 export const ikArmOf = (pose: PersonPose, target: P, side: 'R' | 'L' = 'R', body?: Body | BodyId): Limb => {
   const b = bodyOf(body);
   const s: 1 | -1 = side === 'L' ? -1 : 1;
-  const shLocal = rot({ x: s * b.shoulder.x * limbSpread(pose.yaw) + shoulderShift(pose.yaw), y: b.shoulder.y }, pose.tilt);
+  const fy = foldYaw(pose.yaw);
+  const profK = clamp01((fy - 0.65) / 0.35);
+  const fwd = forward(pose);
+  const shX =
+    s < 0
+      ? (-b.shoulder.x * turnWidth(pose.yaw) * 0.88 + shoulderShift(pose.yaw)) * (1 - profK) + (fwd > 0 ? 9 : -2) * profK
+      : (b.shoulder.x * turnWidth(pose.yaw) * 0.88 + shoulderShift(pose.yaw)) * (1 - profK) + (fwd > 0 ? -2 : 9) * profK;
+  const shLocal = rot({ x: shX, y: b.shoulder.y }, pose.tilt);
   const sh = toWorld(pose, shLocal);
   const sc = Math.max(0.2, pose.scale);
   // on screen the swing is scaled by armDir: undo that so the solve happens in the arm's own plane
@@ -763,35 +781,36 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       </g>
     );
   };
-  // a mitten along the forearm: the palm, the thumb toward the body, two knuckle marks; or a pointing fist
+  // a mitten along the forearm: thumb points forward when hanging down and up when raised forward in profile/3-4
   const hand = (o: { mid: P; end: P }, side: 1 | -1, kind: HandKind, prop?: React.ReactNode) => {
     const ang = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
+    const tSide: 1 | -1 = foldYaw(pose.yaw) >= 0.22 ? forward(pose) : side;
     return (
-      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${-ang})`}>
+      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${-ang}) scale(0.9)`}>
         {kind === 'fist' || kind === 'thumb' ? (
           <g>
             {/* a closed fist; 'thumb' lifts the thumb out of it, away from the forearm's axis */}
-            {kind === 'thumb' ? <rect x={side * -15} y={-12} width={9} height={22} rx={4.5} fill={L.hand} stroke={L.line} strokeWidth={3.5} transform={`rotate(${side * 18} ${side * -10} 6)`} /> : null}
-            <rect x={-12} y={-3} width={24} height={24} rx={9} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            {kind === 'thumb' ? <rect x={tSide * -15} y={-12} width={9} height={22} rx={4.5} fill={L.hand} stroke={L.line} strokeWidth={3.5} transform={`rotate(${tSide * 18} ${tSide * -10} 6)`} /> : null}
+            <rect x={-12} y={-3} width={24} height={24} rx={9} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
             <path d="M -6 13 L -6 19 M 0 14 L 0 20 M 6 13 L 6 19" stroke={L.line} strokeWidth={2} opacity={0.5} strokeLinecap="round" />
           </g>
         ) : kind === 'palm' ? (
           <g>
             {/* an open palm shown flat: four fingers and the thumb apart */}
             {[-9, -3, 3, 9].map((x) => <rect key={x} x={x - 2.8} y={14} width={5.6} height={15 - Math.abs(x) * 0.35} rx={2.8} fill={L.hand} stroke={L.line} strokeWidth={3} />)}
-            <ellipse cx={side * 13} cy={7} rx={4.5} ry={9} transform={`rotate(${side * -40} ${side * 13} 7)`} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
-            <rect x={-12} y={-3} width={24} height={22} rx={8} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            <ellipse cx={tSide * 13} cy={7} rx={4.5} ry={9} transform={`rotate(${tSide * -40} ${tSide * 13} 7)`} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
+            <rect x={-12} y={-3} width={24} height={22} rx={8} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
           </g>
         ) : kind === 'point' ? (
           <g>
-            <rect x={-4} y={10} width={8} height={24} rx={4} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
-            <path d="M -11 -2 Q -14 14 -6 18 L 7 18 Q 14 14 11 -2 Z" fill={L.hand} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
-            <ellipse cx={side * 10} cy={6} rx={4.5} ry={7} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
+            <rect x={-4} y={10} width={8} height={24} rx={4} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
+            <path d="M -11 -2 Q -14 14 -6 18 L 7 18 Q 14 14 11 -2 Z" fill={L.hand} stroke={L.line} strokeWidth={3.8} strokeLinejoin="round" />
+            <ellipse cx={tSide * 10} cy={6} rx={4.5} ry={7} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
           </g>
         ) : (
           <g>
-            <ellipse cx={side * 10} cy={3} rx={5.5} ry={9} transform={`rotate(${side * -28} ${side * 10} 3)`} fill={L.hand} stroke={L.line} strokeWidth={4} />
-            <ellipse cx={0} cy={10} rx={11} ry={15} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            <ellipse cx={tSide * 10} cy={3} rx={5.5} ry={9} transform={`rotate(${tSide * -28} ${tSide * 10} 3)`} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
+            <ellipse cx={0} cy={10} rx={11} ry={15} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
             <path d="M -4 17 L -4 23 M 3 18 L 3 24" stroke={L.line} strokeWidth={2} opacity={0.45} strokeLinecap="round" />
           </g>
         )}
