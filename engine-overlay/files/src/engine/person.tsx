@@ -4,6 +4,17 @@ import { foldYaw, viewOf, ViewHead } from './views';
 import { HairLayer } from './hair';
 import { FaceParts } from './face-parts';
 import { OutfitTorso, Skirt } from './wardrobe';
+import {
+  armDir3D,
+  forwardOf,
+  lapOf3D,
+  limbSpreadOf,
+  normalizeLimb3D,
+  shoulderLocalX3D,
+  shoulderShiftOf,
+  solveSkeleton3D,
+  turnWidthOf,
+} from './skeleton3d';
 import type { BodyBuild, Character, HeadShape } from './cast';
 
 // A person: the rig redrawn from measurements instead of constants, so a body is data and the views of the body are
@@ -91,25 +102,7 @@ export const bodyOf = (b?: Body | BodyId): Body => (typeof b === 'string' ? BODI
 /** How far below the hips the soles are, standing or seated with the thighs forward. */
 export const legDrop = (b: Body, seated: boolean): number => (seated ? b.thigh * 0.21 + b.shin : b.thigh + b.shin);
 
-const normalizeLimb = (limb: Limb | undefined | null, isLeg: boolean): Limb => {
-  if (!limb || typeof limb.a !== 'number' || typeof limb.b !== 'number' || !Number.isFinite(limb.a) || !Number.isFinite(limb.b)) {
-    return isLeg ? { a: 5, b: 0 } : { a: 10, b: 8 };
-  }
-  if (!isLeg && limb.screen) {
-    return { a: limb.a, b: limb.b, screen: true };
-  }
-  let { a, b } = limb;
-  if (!isLeg) {
-    // Only clamp extreme physical bounds — never silently mirror negative angles or flip elbows at arbitrary thresholds.
-    a = Math.max(-165, Math.min(185, a));
-    b = Math.max(-155, Math.min(165, b));
-    return limb.lat !== undefined ? { a, b, lat: limb.lat } : { a, b };
-  }
-  if (b > 12) b = -Math.abs(b);
-  a = Math.max(-65, Math.min(95, a));
-  b = Math.max(-110, Math.min(8, b));
-  return { a, b };
-};
+const normalizeLimb = (limb: Limb | undefined | null, isLeg: boolean): Limb => normalizeLimb3D(limb, isLeg);
 
 const rad = (d: number) => (d * Math.PI) / 180;
 const rot = (p: P, deg: number, c: P = { x: 0, y: 0 }): P => {
@@ -118,90 +111,24 @@ const rot = (p: P, deg: number, c: P = { x: 0, y: 0 }): P => {
   const dy = p.y - c.y;
   return { x: c.x + dx * Math.cos(r) - dy * Math.sin(r), y: c.y + dx * Math.sin(r) + dy * Math.cos(r) };
 };
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const limbSpread = (yaw: number) => 1 - 0.85 * Math.min(1, foldYaw(yaw));
-const turnWidth = (yaw: number) => 1 - 0.4 * Math.min(1, foldYaw(yaw));
-const shoulderShift = (yaw: number) => Math.sign(yaw) * foldYaw(yaw) * 6;
+const limbSpread = limbSpreadOf;
+const turnWidth = turnWidthOf;
+const shoulderShift = shoulderShiftOf;
 
 /** The direction the person faces: from yaw as soon as they are turned, so yaw alone is enough (facing only matters face-on). */
-const forward = (pose: PersonPose): 1 | -1 => (pose.yaw > 0 ? 1 : pose.yaw < 0 ? -1 : pose.facing);
+const forward = (pose: PersonPose): 1 | -1 => forwardOf(pose.yaw, pose.facing);
 
 /** Smooth 3D shoulder X coordinate in body-local space, aligned with the torso contour across all yaw angles. */
-const shoulderLocalX = (s: 1 | -1, pose: PersonPose, b: Body): number => {
-  const fy = foldYaw(pose.yaw);
-  const kw = turnWidth(pose.yaw);
-  const shift = shoulderShift(pose.yaw);
-  const profK = clamp01((fy - 0.55) / 0.45);
-  const fwd = forward(pose);
-  const frontX = s * b.shoulder.x * kw * 0.88 + shift;
-  const profX = s < 0 ? (fwd > 0 ? 8 : -2) : (fwd > 0 ? -2 : 8);
-  return frontX * (1 - profK) + profX * profK;
-};
+const shoulderLocalX = (s: 1 | -1, pose: PersonPose, b: Body): number => shoulderLocalX3D(s, pose.yaw, pose.facing, b);
 
 /** Continuous 3D projection factor onto screen-X for an arm swinging in a 3D plane of azimuth `az = s * lat * π/2`. */
-const armDir = (s: 1 | -1, pose: PersonPose, lat = 0.42): number => {
-  const theta = Math.sign(pose.yaw) * foldYaw(pose.yaw) * (Math.PI / 2);
-  const az = s * lat * (Math.PI / 2);
-  return Math.sin(theta + az);
-};
-/** A leg that swings toward or away from the camera shortens on screen; a natural stance (small angles) is left alone. */
-const legSwing = (a: number, pose: PersonPose): number => {
-  const big = clamp01((Math.abs(a) - 25) / 35);
-  return 1 + (foldYaw(pose.yaw) - 1) * big;
-};
+const armDir = (s: 1 | -1, pose: PersonPose, lat = 0.42): number => armDir3D(s, pose.yaw, lat);
 
 /** How much a thigh points at the camera: 1 seated face-on, 0 standing or seen from the side. */
-export const lapOf = (pose: PersonPose, thighAngle: number): number => clamp01((Math.abs(thighAngle) - 45) / 25) * clamp01(1 - foldYaw(pose.yaw) / 0.72);
+export const lapOf = (pose: PersonPose, thighAngle: number): number => lapOf3D(pose.yaw, thighAngle);
 
-/** Joint positions in local space (before the hip translate and scale), for this body. */
-export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => {
-  const arm = (s: 1 | -1, raw: Limb, root: P) => {
-    const limb = normalizeLimb(raw, false);
-    if (limb.screen) {
-      const d1 = { x: Math.sin(rad(limb.a)), y: Math.cos(rad(limb.a)) };
-      const mid = { x: root.x + d1.x * b.upperArm, y: root.y + d1.y * b.upperArm };
-      const a2 = limb.a + limb.b;
-      const d2 = { x: Math.sin(rad(a2)), y: Math.cos(rad(a2)) };
-      return { root, mid, end: { x: mid.x + d2.x * b.foreArm, y: mid.y + d2.y * b.foreArm } };
-    }
-    const dir = armDir(s, pose, limb.lat ?? 0.42);
-    const d1 = { x: dir * Math.sin(rad(limb.a)), y: Math.cos(rad(limb.a)) };
-    const mid = { x: root.x + d1.x * b.upperArm, y: root.y + d1.y * b.upperArm };
-    const a2 = limb.a + limb.b;
-    const d2 = { x: dir * Math.sin(rad(a2)), y: Math.cos(rad(a2)) };
-    return { root, mid, end: { x: mid.x + d2.x * b.foreArm, y: mid.y + d2.y * b.foreArm } };
-  };
-  const leg = (raw: Limb, root: P) => {
-    const limb = normalizeLimb(raw, true);
-    const k1 = legSwing(limb.a, pose);
-    const d1 = { x: forward(pose) * Math.sin(rad(limb.a)) * k1, y: Math.cos(rad(limb.a)) };
-    // seated and seen from the front, the knees open a little: the lap then reads as a lap, not as short standing legs
-    const open = lapOf(pose, limb.a) * b.hip * 0.7 * Math.sign(root.x || 1);
-    const mid = { x: root.x + d1.x * b.thigh + open, y: root.y + d1.y * b.thigh };
-    const a2 = limb.a + limb.b;
-    const k2 = legSwing(a2, pose);
-    const d2 = { x: forward(pose) * Math.sin(rad(a2)) * k2, y: Math.cos(rad(a2)) };
-    return { root, mid, end: { x: mid.x + d2.x * b.shin, y: mid.y + d2.y * b.shin } };
-  };
-  const torsoRot = (p: P) => rot(p, pose.tilt);
-  const fy = foldYaw(pose.yaw);
-  const sp = limbSpread(pose.yaw);
-  const shLX = shoulderLocalX(-1, pose, b);
-  const shRX = shoulderLocalX(1, pose, b);
-  // In profile / 3/4, give standing legs a subtle contra-posto split when both angles are identical so they never fuse into one pillar.
-  const nL = normalizeLimb(pose.legL, true);
-  const nR = normalizeLimb(pose.legR, true);
-  const splitLegs = fy > 0.35 && Math.abs(nL.a - nR.a) < 8 && Math.abs(nL.a) < 18 && Math.abs(nR.a) < 18;
-  const nearIsR = pose.yaw >= 0;
-  const legLPose = splitLegs ? { a: nL.a + (nearIsR ? -6 : 5), b: nL.b } : pose.legL;
-  const legRPose = splitLegs ? { a: nR.a + (nearIsR ? 5 : -6), b: nR.b } : pose.legR;
-  const armL = arm(-1, pose.armL, { x: shLX, y: b.shoulder.y });
-  const armR = arm(1, pose.armR, { x: shRX, y: b.shoulder.y });
-  const legL = leg(legLPose, { x: -b.hip * sp, y: 0 });
-  const legR = leg(legRPose, { x: b.hip * sp, y: 0 });
-  const r = (o: { root: P; mid: P; end: P }) => ({ root: torsoRot(o.root), mid: torsoRot(o.mid), end: torsoRot(o.end) });
-  return { armL: r(armL), armR: r(armR), legL, legR };
-};
+/** Full-body 3D-projected joints (with per-bone depth zRoot/zMid/zEnd/zAvg) in hip-local space, for this body. */
+export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => solveSkeleton3D(pose, b);
 
 const toWorld = (pose: PersonPose, p: P): P => {
   const spun = rot(p, pose.spin, { x: 0, y: -90 });
@@ -906,15 +833,20 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   // The far arm of a turned body hangs behind the torso: its hand used to stick out under the jacket, a pale blob between
   // the legs (seen on every three-quarter adult, 2026-11-12). Behind the body and empty, it is not drawn.
   const farHandHidden = (o: { end: P }, prop?: React.ReactNode): boolean => !prop && Math.abs(pose.yaw) > 0.2 && Math.abs(o.end.x) < b.shoulder.x * 0.8;
-  const farArmFront = pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>;
+  const legLNode = <>{limb(j.legL, b.leg, false, legPaint, j.legL.zAvg < j.legR.zAvg - 1)}{shoe(j.legL, -1)}</>;
+  const legRNode = <>{limb(j.legR, b.leg, false, legPaint, j.legR.zAvg < j.legL.zAvg - 1)}{shoe(j.legR, 1)}</>;
+  const armLBehind = view === 'back' && j.armL.zAvg < -2;
+  const armRBehind = view === 'back' && j.armR.zAvg < -2;
+  const farArmFront = pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, j.armR.zAvg < -4)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, j.armL.zAvg < -4)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>;
   const nearArm = pose.yaw < 0 ? <>{limb(j.armL, b.arm, true, armPaint)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : <>{limb(j.armR, b.arm, true, armPaint)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</>;
+  const nearArmHiddenBack = pose.yaw < 0 ? armLBehind : armRBehind;
   return (
     <g>
       {shadow > 0 ? <ellipse cx={pose.x} cy={pose.y + legLen * pose.scale + 10} rx={70 * pose.scale} ry={12 * pose.scale} fill="#000" opacity={0.25 * shadow} /> : null}
       <g transform={`translate(${pose.x} ${pose.y}) scale(${pose.scale}) rotate(${pose.spin} 0 -90)`} filter={rimId ? `url(#${rimId})` : undefined}>
         <g transform={`translate(0 ${legLen}) scale(${1 + 0.6 * pose.squash} ${1 - pose.squash}) translate(0 ${-legLen})`}>
-          {/* the far side is drawn first and subtly darkened for 2.5D front-to-back depth */}
-          {pose.yaw < 0 ? <>{limb(j.legR, b.leg, false, legPaint, true)}{shoe(j.legR, 1)}{limb(j.legL, b.leg, false, legPaint)}{shoe(j.legL, -1)}</> : <>{limb(j.legL, b.leg, false, legPaint, true)}{shoe(j.legL, -1)}{limb(j.legR, b.leg, false, legPaint)}{shoe(j.legR, 1)}</>}
+          {/* 3D z-sorted legs: deeper leg draws first and is subtly darkened */}
+          {j.legL.zAvg < j.legR.zAvg ? <>{legLNode}{legRNode}</> : <>{legRNode}{legLNode}</>}
           {/* seamless pelvis/hip bridge (no horizontal bottom seam cutting across thighs) */}
           {(!c || (c.legs.id !== 'skirt' && c.legs.id !== 'dress')) ? (() => {
             const pw = (b.hip + b.leg * 1.26) * Math.max(0.62, kw);
@@ -931,6 +863,8 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           {/* a long dress falls to just above the ankles, and still follows the legs when the person sits */}
           {c?.legs.id === 'dress' ? <Skirt knees={[{ x: lerp(j.legL.mid.x, j.legL.end.x, 0.82) - 8, y: lerp(j.legL.mid.y, j.legL.end.y, 0.82) }, { x: lerp(j.legR.mid.x, j.legR.end.x, 0.82) + 8, y: lerp(j.legR.mid.y, j.legR.end.y, 0.82) }]} color={c.legs.color} shade={c.legs.shade} line={L.line} hip={b.hip} /> : null}
           {pose.armsFront ? null : pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, true)}{farHandHidden(j.armR, handRProp) ? null : hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, true)}{farHandHidden(j.armL, handLProp) ? null : hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>}
+          {armLBehind ? <>{limb(j.armL, b.arm, true, armPaint, true)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : null}
+          {armRBehind ? <>{limb(j.armR, b.arm, true, armPaint, true)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : null}
           {torso}
           {(() => {
             // thighs pointing at the camera are seen end-on: a short lap from knee to knee, over the top of the shins
@@ -994,7 +928,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           })() : null}
           {/* crossed arms, hands on hips: the far arm too is in front of the body (it was hidden: the gesture read as idle) */}
           {pose.armsFront && !pose.armsOver ? farArmFront : null}
-          {pose.armsOver ? null : nearArm}
+          {nearArmHiddenBack ? null : <>{pose.armsOver ? null : nearArm}</>}
           {/* visible anatomical neck with chin cast shadow connecting head and torso */}
           <g transform={`rotate(${pose.tilt})`}>
             <rect x={-11.5 * headScale} y={headY + 46 * headScale} width={23 * headScale} height={32} rx={9} fill={L.skin} stroke={L.line} strokeWidth={3.4} />
