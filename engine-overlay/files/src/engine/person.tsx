@@ -672,16 +672,17 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   const headShapeKind: HeadShape = headShape ?? c?.headShape ?? 'round';
   const autoBlink = autoBlinkOf(f ?? t, pose.expr, `${L.hair}|${L.jacket}|${L.skin}|${c?.hairStyle ?? L.extra ?? ''}`);
   const headPose = autoBlink > pose.blink ? { ...pose, blink: autoBlink } : pose;
-  // Volumetric tapered cartoon limbs: wider at shoulder/thigh, tapering smoothly to wrist/ankle,
-  // drawn with an outline pass then fill pass (zero internal joint seams), cuffed hems, and 2.5D rear-limb darkening.
+  // Volumetric tapered cartoon limbs: cohesive arm/leg ratio, wider at shoulder/thigh, tapering smoothly to wrist/ankle,
+  // drawn with an outline pass then fill pass (zero internal joint seams), crisp hem stitch, and 2.5D rear-limb darkening.
+  const torsoMainColor = c ? (c.over && c.over.id !== 'apron' ? c.over.color : c.top.color) : L.jacket;
   const limb = (o: { root: P; mid: P; end: P }, w: number, sleeve = false, paint?: { limb: string; cap?: string; capTo?: number; stripe?: string }, far = false) => {
     const limbC = paint?.limb ?? L.limb;
     const capC = paint ? paint.cap : sleeve && L.limb !== L.jacket ? L.jacket : undefined;
     const isLeg = !sleeve;
-    const r0 = w * (isLeg ? 1.44 : 1.12);
-    const r1 = w * (isLeg ? 1.06 : 0.88);
-    const r2 = w * (isLeg ? 0.82 : 0.68);
-    const pad = 3.4;
+    const r0 = w * (isLeg ? 1.28 : 1.18);
+    const r1 = w * (isLeg ? 1.02 : 0.96);
+    const r2 = w * (isLeg ? 0.84 : 0.78);
+    const pad = 3.3;
     const upOut = taperedSeg(o.root, o.mid, r0 + pad, r1 + pad);
     const loOut = taperedSeg(o.mid, o.end, r1 + pad, r2 + pad);
     const upIn = taperedSeg(o.root, o.mid, r0, r1);
@@ -689,9 +690,16 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     const slEnd = { x: lerp(o.root.x, o.mid.x, paint?.capTo ?? 0.52), y: lerp(o.root.y, o.mid.y, paint?.capTo ?? 0.52) };
     const slR1 = lerp(r0, r1, paint?.capTo ?? 0.52) + 1.2;
     const clothed = limbC !== L.skin && !capC;
-    const cuffA = { x: lerp(o.mid.x, o.end.x, 0.84), y: lerp(o.mid.y, o.end.y, 0.84) };
-    const cuffB = { x: lerp(o.mid.x, o.end.x, 0.96), y: lerp(o.mid.y, o.end.y, 0.96) };
-    const cuffR = r2 + 1.2;
+    // crisp perpendicular stitch line near wrist/ankle hem
+    const ldx = o.end.x - o.mid.x;
+    const ldy = o.end.y - o.mid.y;
+    const llen = Math.hypot(ldx, ldy) || 1;
+    const lnx = -ldy / llen;
+    const lny = ldx / llen;
+    const hemC = { x: lerp(o.mid.x, o.end.x, 0.87), y: lerp(o.mid.y, o.end.y, 0.87) };
+    const sameAsTorso = sleeve && !far && limbC === torsoMainColor;
+    // subtle shoulder-blend circle shifted slightly toward torso center so sleeve merges smoothly into jacket
+    const shBlendX = o.root.x - Math.sign(o.root.x || 1) * 3.5;
     return (
       <g filter={far ? 'brightness(0.86)' : undefined}>
         {/* continuous outer ink silhouette */}
@@ -702,12 +710,19 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
         <path d={upIn} fill={limbC} />
         <path d={loIn} fill={limbC} />
         <circle cx={o.mid.x} cy={o.mid.y} r={r1} fill={limbC} />
+        {sameAsTorso ? <circle cx={shBlendX} cy={o.root.y + 2} r={r0 + 2.2} fill={limbC} /> : null}
         {paint?.stripe ? (
           <path d={`M ${o.root.x} ${o.root.y} L ${o.mid.x} ${o.mid.y} L ${o.end.x} ${o.end.y}`} stroke={paint.stripe} strokeWidth={Math.max(3, w * 0.24)} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         ) : null}
-        {/* cuffed wrist/ankle hem on sleeved arms & trouser legs */}
+        {/* clean hem stitch near wrist/ankle */}
         {clothed ? (
-          <path d={taperedSeg(cuffA, cuffB, cuffR, cuffR)} fill={L.line} opacity={0.18} />
+          <path
+            d={`M ${(hemC.x - lnx * (r2 - 1)).toFixed(1)} ${(hemC.y - lny * (r2 - 1)).toFixed(1)} L ${(hemC.x + lnx * (r2 - 1)).toFixed(1)} ${(hemC.y + lny * (r2 - 1)).toFixed(1)}`}
+            stroke={L.line}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            opacity={0.38}
+          />
         ) : null}
         {capC ? (
           <>
@@ -866,21 +881,15 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
         <g transform={`translate(0 ${legLen}) scale(${1 + 0.6 * pose.squash} ${1 - pose.squash}) translate(0 ${-legLen})`}>
           {/* the far side is drawn first and subtly darkened for 2.5D front-to-back depth */}
           {pose.yaw < 0 ? <>{limb(j.legR, b.leg, false, legPaint, true)}{shoe(j.legR, 1)}{limb(j.legL, b.leg, false, legPaint)}{shoe(j.legL, -1)}</> : <>{limb(j.legL, b.leg, false, legPaint, true)}{shoe(j.legL, -1)}{limb(j.legR, b.leg, false, legPaint)}{shoe(j.legR, 1)}</>}
-          {/* sculpted pelvis / trouser waistband joining the thighs seamlessly to the torso */}
+          {/* seamless pelvis/hip bridge (no horizontal bottom seam cutting across thighs) */}
           {(!c || (c.legs.id !== 'skirt' && c.legs.id !== 'dress')) ? (() => {
-            const pw = (b.hip + b.leg * 1.44) * Math.max(0.62, kw);
+            const pw = (b.hip + b.leg * 1.26) * Math.max(0.62, kw);
             const pantsC = legPaint?.cap ?? legPaint?.limb ?? L.limb;
             return (
               <g transform={`rotate(${pose.tilt * 0.4})`}>
-                <path
-                  d={`M ${-pw} -8 L ${pw} -8 L ${pw * 0.96} 14 Q 0 22 ${-pw * 0.96} 14 Z`}
-                  fill={pantsC}
-                  stroke={L.line}
-                  strokeWidth={3.5}
-                  strokeLinejoin="round"
-                />
-                <path d={`M ${-pw + 2} -4 Q 0 1 ${pw - 2} -4`} stroke={L.line} strokeWidth={2.2} fill="none" opacity={0.35} />
-                {view !== 'profile' ? <path d="M 0 -2 L 0 15" stroke={L.line} strokeWidth={2} strokeLinecap="round" opacity={0.28} /> : null}
+                <path d={`M ${-pw} -8 L ${pw} -8 L ${pw * 0.94} 13 Q 0 18 ${-pw * 0.94} 13 Z`} fill={pantsC} />
+                <path d={`M ${-pw} -8 L ${-pw * 0.94} 12 M ${pw} -8 L ${pw * 0.94} 12`} stroke={L.line} strokeWidth={3.3} strokeLinecap="round" fill="none" />
+                {view !== 'profile' ? <path d="M 0 -2 L 0 11" stroke={L.line} strokeWidth={1.9} strokeLinecap="round" opacity={0.28} /> : null}
               </g>
             );
           })() : null}
