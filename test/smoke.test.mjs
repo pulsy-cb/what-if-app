@@ -5846,7 +5846,7 @@ test('the body: lying down and sitting on the ground, the phone at the ear, both
     }
     assert.match(src, /\n  floor: \{ legL: /);
     assert.match(src, /\n  lie: \{ legL: /);
-    assert.match(src, /\n  call: \(w: number, m: number\) => \(\{ armR: \{ a: 100 \+ w \* 2, b: 102 \}/);
+    assert.match(src, /\n  call: \(w: number, m: number\) => \(\{ armR: \{ a: 100 \+ w \* 2, b: 102(?:, lat: [0-9.]+)? \}/);
     assert.match(src, /'cross-arms': .*armsFront: true \}\),/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -7376,6 +7376,121 @@ Image.new("RGB", (540, 960), (200, 180, 140)).save(out / "opening" / "f0000.png"
     assert.ok(pack.data.relativeImagePaths.includes(`out/${slug}/sheets/opening.jpg`), 'MCP review pack includes opening.jpg');
     assert.match(pack.summary, /## 7\. Ouverture sans le son/);
     db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rig geometry: 3D arms stay continuous across turns, 360° IK lands within 1px, gestures never silently flip, and shotsAudit forbids blind raw limb angles', async () => {
+  const ts = await import('typescript');
+  const engDir = path.resolve('engine-overlay/files/src/engine');
+  const transpile = (file, extra = '') => {
+    const src = fs.readFileSync(path.join(engDir, file), 'utf8') + extra;
+    return ts.default.transpileModule(src, {
+      compilerOptions: { module: ts.default.ModuleKind.CommonJS, jsx: ts.default.JsxEmit.React, esModuleInterop: true },
+    }).outputText;
+  };
+  const stubEl = (type, props, ...children) => ({ type, props: { ...props, children } });
+  const cache = {};
+  const load = (name) => {
+    if (cache[name]) return cache[name];
+    const mod = { exports: {} };
+    cache[name] = mod.exports;
+    const code = transpile(
+      name === 'person' ? 'person.tsx' : name === 'actions' ? 'actions.ts' : name === 'views' ? 'views.tsx' : name === 'hair' ? 'hair.tsx' : name === 'face-parts' ? 'face-parts.tsx' : name === 'wardrobe' ? 'wardrobe.tsx' : `${name}.ts`,
+      name === 'person' ? '\nexports.__normalizeLimb = normalizeLimb;\n' : '',
+    );
+    new Function('exports', 'require', 'module', code)(
+      mod.exports,
+      (id) => {
+        if (id === 'react') return { default: { createElement: stubEl }, createElement: stubEl };
+        if (id === './rig') return { C: {}, LOOKS: { pipHood: { skin: '#E8B58C', skinShade: '#C89268', hand: '#E8B58C', jacket: '#274472', jacketShade: '#1B3154', accent: '#E05780', limb: '#274472', line: '#2C2028', shoe: '#23232B', face: '#2C2028', hair: '#3A2A20' } }, basePose: () => ({}) };
+        if (id.startsWith('./')) return load(id.slice(2));
+        throw new Error(`unexpected import ${id}`);
+      },
+      mod,
+    );
+    return mod.exports;
+  };
+  const P = load('person');
+  const A = load('actions');
+  const base = {
+    x: 0, y: 0, scale: 1, facing: 1, tilt: 0, spin: 0, headTilt: 0, squash: 0, sway: 0,
+    expr: 'neutral', blink: 0, look: 0, glasses: 0, handL: 'open', handR: 'open',
+    armL: { a: 14, b: 12 }, armR: { a: 14, b: 12 }, legL: { a: 5, b: 0 }, legR: { a: -5, b: 0 },
+  };
+
+  // 1. Zero silent angle rewrites or elbow flips across all gestures x 8 yaws
+  for (const g of A.GESTURES) {
+    for (const yaw of [0, 0.3, 0.45, -0.45, 0.7, 1, -1, 2]) {
+      const bits = A.gesture(g, 30, { yaw });
+      for (const k of ['armL', 'armR']) {
+        const raw = bits[k];
+        if (!raw) continue;
+        const n = P.__normalizeLimb(raw, false);
+        assert.ok(Math.abs(n.a - raw.a) < 0.01 && Math.abs(n.b - raw.b) < 0.01, `${g}@yaw=${yaw} ${k} rewritten: ${JSON.stringify(raw)} -> ${JSON.stringify(n)}`);
+      }
+    }
+  }
+
+  // 2. 360-degree IK hits every reachable target within 1px (including across chest, other hip, behind in profile)
+  for (const yaw of [0, 0.45, -0.45, 1, -1]) {
+    const pose = { ...base, yaw };
+    const sh = P.jointsOf(pose, P.BODIES.adult).armR.root;
+    for (const [label, dx, dy] of [
+      ['out & down', 60, 60], ['out level', 90, 0], ['up', 0, -90], ['down', 0, 90],
+      ['across chest', -60, 20], ['across to face', -40, -70], ['other hip', -50, 60], ['behind', -70, 10],
+    ]) {
+      const target = { x: sh.x + dx, y: sh.y + dy };
+      const arm = P.ikArmOf(pose, target, 'R');
+      const hand = P.handOf({ ...pose, armR: arm }, 'R');
+      const err = Math.hypot(hand.x - target.x, hand.y - target.y);
+      assert.ok(err <= 1.0, `IK yaw=${yaw} "${label}" missed by ${err.toFixed(1)}px`);
+    }
+  }
+
+  // 3. Turn continuity: no hand teleport (> 16px/step) as yaw sweeps 0 -> 1 in 0.05 steps
+  for (const g of ['point', 'open-arms', 'shrug', 'talk', 'stop']) {
+    let prev = null;
+    for (let i = 0; i <= 20; i++) {
+      const yaw = i * 0.05;
+      const pose = { ...base, ...A.gesture(g, 30, { yaw }), yaw };
+      const j = P.jointsOf(pose, P.BODIES.adult);
+      if (prev) {
+        for (const k of ['armL', 'armR']) {
+          const jump = Math.hypot(j[k].end.x - prev[k].end.x, j[k].end.y - prev[k].end.y);
+          assert.ok(jump <= 16, `${g} ${k} jumped ${jump.toFixed(1)}px at yaw=${yaw.toFixed(2)}`);
+        }
+      }
+      prev = j;
+    }
+  }
+
+  // 4. shotsAudit forbids hand-written raw arm angles inside shot({ pose: ... })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-raw-limbs-'));
+  try {
+    const slug = 'raw-limb-ep';
+    const epDir = path.join(dir, 'src', 'episodes', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(path.join(epDir, 'episode.json'), JSON.stringify({
+      id: 'RawLimb', slug, aspect: '9:16',
+      shots: [{ id: 'S1', set: 'living', size: 'medium', note: 'Test' }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'timeline.json'), JSON.stringify({
+      fps: 30, total: 60, segments: [{ shot: 'S1', a: 0, b: 60 }], shots: [{ id: 'S1', len: 60, key: 18 }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'index.tsx'), 'export { S1 } from "./shots";\n');
+    fs.writeFileSync(path.join(epDir, 'shots.tsx'), `
+import { cast, place, shot } from '../../engine';
+const P = cast({ seed: 'ana' });
+const R = place('living', { mood: 'day' });
+export const S1 = shot({ place: R, cam: 'medium', people: [{ who: P, at: { u: 0.5, w: 0.45 }, act: 'talk', pose: { armR: { a: -30, b: 40 } } }] });
+`);
+    const { shotsAudit } = await import('../dist/tools/whatif.js');
+    const epObj = JSON.parse(fs.readFileSync(path.join(epDir, 'episode.json'), 'utf8'));
+    const tlObj = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
+    const errText = shotsAudit(dir, slug, epObj, tlObj) ?? '';
+    assert.match(errText, /raw limb angles/, `expected raw limb angles error, got: ${errText}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

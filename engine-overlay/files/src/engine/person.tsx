@@ -15,7 +15,14 @@ import type { BodyBuild, Character, HeadShape } from './cast';
 // that know the body: handOf, ikArmOf, reachOf, grabOf.
 
 // The shapes read from the rig, declared here (not imported) so this file compiles against every engine copy.
-type Limb = { a: number; b: number };
+type Limb = {
+  a: number;
+  b: number;
+  /** Optional 3D lateral plane: 0 = forward (+z), 0.38 = natural forward-outward (default), 1 = pure lateral (±x). */
+  lat?: number;
+  /** Screen-space flag set by exact 2-bone IK so the hand lands at 0 px error in all 360° directions. */
+  screen?: boolean;
+};
 type HandKind = 'open' | 'point' | 'fist' | 'palm' | 'thumb';
 type Expr = 'neutral' | 'happy' | 'smug' | 'shock' | 'worried' | 'oops' | 'cool' | 'dizzy' | 'tired';
 export type PersonLook = {
@@ -85,26 +92,18 @@ export const bodyOf = (b?: Body | BodyId): Body => (typeof b === 'string' ? BODI
 export const legDrop = (b: Body, seated: boolean): number => (seated ? b.thigh * 0.21 + b.shin : b.thigh + b.shin);
 
 const normalizeLimb = (limb: Limb | undefined | null, isLeg: boolean): Limb => {
-  if (!limb || typeof limb.a !== 'number' || typeof limb.b !== 'number') {
-    return isLeg ? { a: 5, b: 0 } : { a: 10, b: -8 };
+  if (!limb || typeof limb.a !== 'number' || typeof limb.b !== 'number' || !Number.isFinite(limb.a) || !Number.isFinite(limb.b)) {
+    return isLeg ? { a: 5, b: 0 } : { a: 10, b: 8 };
+  }
+  if (!isLeg && limb.screen) {
+    return { a: limb.a, b: limb.b, screen: true };
   }
   let { a, b } = limb;
   if (!isLeg) {
-    if ((a < -14 && b < -4) || a < -28 || a + b < -95) {
-      a = Math.abs(a);
-      b = Math.abs(b);
-    } else if (a >= 20 && b < -20) {
-      b = Math.abs(b);
-    }
-    // Prevent backward-bending hyper-extended elbows when an arm is raised, while preserving intentional straight-arm poses (stop, push, give, lean, slam) and IK reaches
-    if (a > 26 && a < 132 && b < 0) {
-      b = Math.max(4, Math.abs(b));
-    }
-    a = Math.max(-25, Math.min(160, a));
-    b = Math.max(-70, Math.min(125, b));
-    if (a + b > 235) b = 235 - a;
-    if (a + b < -80) b = -80 - a;
-    return { a, b };
+    // Only clamp extreme physical bounds — never silently mirror negative angles or flip elbows at arbitrary thresholds.
+    a = Math.max(-165, Math.min(185, a));
+    b = Math.max(-155, Math.min(165, b));
+    return limb.lat !== undefined ? { a, b, lat: limb.lat } : { a, b };
   }
   if (b > 12) b = -Math.abs(b);
   a = Math.max(-65, Math.min(95, a));
@@ -127,11 +126,23 @@ const shoulderShift = (yaw: number) => Math.sign(yaw) * foldYaw(yaw) * 6;
 /** The direction the person faces: from yaw as soon as they are turned, so yaw alone is enough (facing only matters face-on). */
 const forward = (pose: PersonPose): 1 | -1 => (pose.yaw > 0 ? 1 : pose.yaw < 0 ? -1 : pose.facing);
 
-/** Which way an arm's angle swings on screen: out to its own side face-on, forward in the facing direction in profile. */
-const armDir = (s: 1 | -1, pose: PersonPose): number => {
-  // reaches forward early: at three-quarter the far arm already swings forward instead of pointing into the screen
-  const f = clamp01(foldYaw(pose.yaw) * 1.8);
-  return s * (1 - f) + forward(pose) * f;
+/** Smooth 3D shoulder X coordinate in body-local space, aligned with the torso contour across all yaw angles. */
+const shoulderLocalX = (s: 1 | -1, pose: PersonPose, b: Body): number => {
+  const fy = foldYaw(pose.yaw);
+  const kw = turnWidth(pose.yaw);
+  const shift = shoulderShift(pose.yaw);
+  const profK = clamp01((fy - 0.55) / 0.45);
+  const fwd = forward(pose);
+  const frontX = s * b.shoulder.x * kw * 0.88 + shift;
+  const profX = s < 0 ? (fwd > 0 ? 8 : -2) : (fwd > 0 ? -2 : 8);
+  return frontX * (1 - profK) + profX * profK;
+};
+
+/** Continuous 3D projection factor onto screen-X for an arm swinging in a 3D plane of azimuth `az = s * lat * π/2`. */
+const armDir = (s: 1 | -1, pose: PersonPose, lat = 0.42): number => {
+  const theta = Math.sign(pose.yaw) * foldYaw(pose.yaw) * (Math.PI / 2);
+  const az = s * lat * (Math.PI / 2);
+  return Math.sin(theta + az);
 };
 /** A leg that swings toward or away from the camera shortens on screen; a natural stance (small angles) is left alone. */
 const legSwing = (a: number, pose: PersonPose): number => {
@@ -146,7 +157,14 @@ export const lapOf = (pose: PersonPose, thighAngle: number): number => clamp01((
 export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => {
   const arm = (s: 1 | -1, raw: Limb, root: P) => {
     const limb = normalizeLimb(raw, false);
-    const dir = armDir(s, pose);
+    if (limb.screen) {
+      const d1 = { x: Math.sin(rad(limb.a)), y: Math.cos(rad(limb.a)) };
+      const mid = { x: root.x + d1.x * b.upperArm, y: root.y + d1.y * b.upperArm };
+      const a2 = limb.a + limb.b;
+      const d2 = { x: Math.sin(rad(a2)), y: Math.cos(rad(a2)) };
+      return { root, mid, end: { x: mid.x + d2.x * b.foreArm, y: mid.y + d2.y * b.foreArm } };
+    }
+    const dir = armDir(s, pose, limb.lat ?? 0.42);
     const d1 = { x: dir * Math.sin(rad(limb.a)), y: Math.cos(rad(limb.a)) };
     const mid = { x: root.x + d1.x * b.upperArm, y: root.y + d1.y * b.upperArm };
     const a2 = limb.a + limb.b;
@@ -166,12 +184,21 @@ export const jointsOf = (pose: PersonPose, b: Body = BODIES.adult) => {
     return { root, mid, end: { x: mid.x + d2.x * b.shin, y: mid.y + d2.y * b.shin } };
   };
   const torsoRot = (p: P) => rot(p, pose.tilt);
+  const fy = foldYaw(pose.yaw);
   const sp = limbSpread(pose.yaw);
-  const shift = shoulderShift(pose.yaw);
-  const armL = arm(-1, pose.armL, { x: -b.shoulder.x * sp + shift, y: b.shoulder.y });
-  const armR = arm(1, pose.armR, { x: b.shoulder.x * sp + shift, y: b.shoulder.y });
-  const legL = leg(pose.legL, { x: -b.hip * sp, y: 0 });
-  const legR = leg(pose.legR, { x: b.hip * sp, y: 0 });
+  const shLX = shoulderLocalX(-1, pose, b);
+  const shRX = shoulderLocalX(1, pose, b);
+  // In profile / 3/4, give standing legs a subtle contra-posto split when both angles are identical so they never fuse into one pillar.
+  const nL = normalizeLimb(pose.legL, true);
+  const nR = normalizeLimb(pose.legR, true);
+  const splitLegs = fy > 0.35 && Math.abs(nL.a - nR.a) < 8 && Math.abs(nL.a) < 18 && Math.abs(nR.a) < 18;
+  const nearIsR = pose.yaw >= 0;
+  const legLPose = splitLegs ? { a: nL.a + (nearIsR ? -6 : 5), b: nL.b } : pose.legL;
+  const legRPose = splitLegs ? { a: nR.a + (nearIsR ? 5 : -6), b: nR.b } : pose.legR;
+  const armL = arm(-1, pose.armL, { x: shLX, y: b.shoulder.y });
+  const armR = arm(1, pose.armR, { x: shRX, y: b.shoulder.y });
+  const legL = leg(legLPose, { x: -b.hip * sp, y: 0 });
+  const legR = leg(legRPose, { x: b.hip * sp, y: 0 });
   const r = (o: { root: P; mid: P; end: P }) => ({ root: torsoRot(o.root), mid: torsoRot(o.mid), end: torsoRot(o.end) });
   return { armL: r(armL), armR: r(armR), legL, legR };
 };
@@ -181,34 +208,40 @@ const toWorld = (pose: PersonPose, p: P): P => {
   return { x: pose.x + spun.x * pose.scale, y: pose.y + spun.y * pose.scale };
 };
 
+const fromWorld = (pose: PersonPose, w: P): P => {
+  const sc = Math.max(0.05, pose.scale);
+  const unscaled = { x: (w.x - pose.x) / sc, y: (w.y - pose.y) / sc };
+  return rot(unscaled, -pose.spin, { x: 0, y: -90 });
+};
+
 /** World position of a hand, for this body: attach props here. */
 export const handOf = (pose: PersonPose, side: 'R' | 'L' = 'R', body?: Body | BodyId): P => {
   const j = jointsOf(pose, bodyOf(body));
   return toWorld(pose, side === 'L' ? j.armL.end : j.armR.end);
 };
 
-/** The arm angles that bring a hand to a world point, for this body and view. */
+/** Exact 360° 2-bone analytical IK that brings a hand to any reachable world point (including across chest or behind). */
 export const ikArmOf = (pose: PersonPose, target: P, side: 'R' | 'L' = 'R', body?: Body | BodyId): Limb => {
   const b = bodyOf(body);
   const s: 1 | -1 = side === 'L' ? -1 : 1;
-  const shLocal = rot({ x: s * b.shoulder.x * limbSpread(pose.yaw) + shoulderShift(pose.yaw), y: b.shoulder.y }, pose.tilt);
-  const sh = toWorld(pose, shLocal);
-  const sc = Math.max(0.2, pose.scale);
-  // on screen the swing is scaled by armDir: undo that so the solve happens in the arm's own plane
-  const raw = armDir(s, pose);
-  const dir = Math.abs(raw) < 0.35 ? (raw < 0 ? -0.35 : 0.35) : raw;
-  const dx = (target.x - sh.x) / sc / dir;
-  const dy = (target.y - sh.y) / sc;
+  const shLocal = { x: shoulderLocalX(s, pose, b), y: b.shoulder.y };
+  const tgtUntilt = rot(fromWorld(pose, target), -pose.tilt);
+  const dx = tgtUntilt.x - shLocal.x;
+  const dy = tgtUntilt.y - shLocal.y;
   const l1 = b.upperArm;
   const l2 = b.foreArm;
-  const maxReach = (l1 + l2) * 0.92;
-  const d = Math.max(26, Math.min(maxReach, Math.hypot(dx, dy)));
+  const minD = Math.abs(l1 - l2) + 0.5;
+  const maxD = l1 + l2 - 0.1;
+  const rawD = Math.hypot(dx, dy);
+  const d = Math.max(minD, Math.min(maxD, rawD < 0.001 ? minD : rawD));
   const cosElbow = Math.max(-1, Math.min(1, (l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2)));
-  const elbow = Math.max(28, Math.min(115, 180 - (Math.acos(cosElbow) * 180) / Math.PI));
+  const elbowMag = 180 - (Math.acos(cosElbow) * 180) / Math.PI;
   const cosAlpha = Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)));
   const alpha = (Math.acos(cosAlpha) * 180) / Math.PI;
   const targetAng = (Math.atan2(dx, dy) * 180) / Math.PI;
-  return normalizeLimb({ a: targetAng - alpha - pose.tilt, b: elbow }, false);
+  // Natural elbow-down bend: positive when reaching right (+dx), negative when reaching left (-dx)
+  const bendSign: 1 | -1 = dx >= 0 ? 1 : -1;
+  return { a: targetAng - bendSign * alpha, b: bendSign * elbowMag, screen: true };
 };
 
 /** Pose partial that brings the near or named hand to a world point. */
@@ -763,35 +796,36 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       </g>
     );
   };
-  // a mitten along the forearm: the palm, the thumb toward the body, two knuckle marks; or a pointing fist
+  // a mitten along the forearm: thumb points forward when hanging down and up when raised forward in profile/3-4
   const hand = (o: { mid: P; end: P }, side: 1 | -1, kind: HandKind, prop?: React.ReactNode) => {
     const ang = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
+    const tSide: 1 | -1 = foldYaw(pose.yaw) >= 0.22 ? forward(pose) : side;
     return (
-      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${-ang})`}>
+      <g transform={`translate(${o.end.x} ${o.end.y}) rotate(${-ang}) scale(0.9)`}>
         {kind === 'fist' || kind === 'thumb' ? (
           <g>
             {/* a closed fist; 'thumb' lifts the thumb out of it, away from the forearm's axis */}
-            {kind === 'thumb' ? <rect x={side * -15} y={-12} width={9} height={22} rx={4.5} fill={L.hand} stroke={L.line} strokeWidth={3.5} transform={`rotate(${side * 18} ${side * -10} 6)`} /> : null}
-            <rect x={-12} y={-3} width={24} height={24} rx={9} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            {kind === 'thumb' ? <rect x={tSide * -15} y={-12} width={9} height={22} rx={4.5} fill={L.hand} stroke={L.line} strokeWidth={3.5} transform={`rotate(${tSide * 18} ${tSide * -10} 6)`} /> : null}
+            <rect x={-12} y={-3} width={24} height={24} rx={9} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
             <path d="M -6 13 L -6 19 M 0 14 L 0 20 M 6 13 L 6 19" stroke={L.line} strokeWidth={2} opacity={0.5} strokeLinecap="round" />
           </g>
         ) : kind === 'palm' ? (
           <g>
             {/* an open palm shown flat: four fingers and the thumb apart */}
             {[-9, -3, 3, 9].map((x) => <rect key={x} x={x - 2.8} y={14} width={5.6} height={15 - Math.abs(x) * 0.35} rx={2.8} fill={L.hand} stroke={L.line} strokeWidth={3} />)}
-            <ellipse cx={side * 13} cy={7} rx={4.5} ry={9} transform={`rotate(${side * -40} ${side * 13} 7)`} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
-            <rect x={-12} y={-3} width={24} height={22} rx={8} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            <ellipse cx={tSide * 13} cy={7} rx={4.5} ry={9} transform={`rotate(${tSide * -40} ${tSide * 13} 7)`} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
+            <rect x={-12} y={-3} width={24} height={22} rx={8} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
           </g>
         ) : kind === 'point' ? (
           <g>
-            <rect x={-4} y={10} width={8} height={24} rx={4} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
-            <path d="M -11 -2 Q -14 14 -6 18 L 7 18 Q 14 14 11 -2 Z" fill={L.hand} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
-            <ellipse cx={side * 10} cy={6} rx={4.5} ry={7} fill={L.hand} stroke={L.line} strokeWidth={3.5} />
+            <rect x={-4} y={10} width={8} height={24} rx={4} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
+            <path d="M -11 -2 Q -14 14 -6 18 L 7 18 Q 14 14 11 -2 Z" fill={L.hand} stroke={L.line} strokeWidth={3.8} strokeLinejoin="round" />
+            <ellipse cx={tSide * 10} cy={6} rx={4.5} ry={7} fill={L.hand} stroke={L.line} strokeWidth={3.4} />
           </g>
         ) : (
           <g>
-            <ellipse cx={side * 10} cy={3} rx={5.5} ry={9} transform={`rotate(${side * -28} ${side * 10} 3)`} fill={L.hand} stroke={L.line} strokeWidth={4} />
-            <ellipse cx={0} cy={10} rx={11} ry={15} fill={L.hand} stroke={L.line} strokeWidth={4} />
+            <ellipse cx={tSide * 10} cy={3} rx={5.5} ry={9} transform={`rotate(${tSide * -28} ${tSide * 10} 3)`} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
+            <ellipse cx={0} cy={10} rx={11} ry={15} fill={L.hand} stroke={L.line} strokeWidth={3.8} />
             <path d="M -4 17 L -4 23 M 3 18 L 3 24" stroke={L.line} strokeWidth={2} opacity={0.45} strokeLinecap="round" />
           </g>
         )}

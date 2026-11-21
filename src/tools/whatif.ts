@@ -945,6 +945,13 @@ export function shotsAudit(
 
     errors.push(...phoneKeyErrors(id, body, sh.key));
 
+    // Forbid blind raw limb-angle literals inside shot() `pose:` overrides (use named `act:` gestures or `reach:` targets instead).
+    if (/\bshot\s*\(\s*\{/.test(body) && /\bpose\s*:[\s\S]{0,220}\b(?:arm[LR]|leg[LR])\s*:\s*\{\s*a\s*:/.test(body)) {
+      errors.push(
+        `${id} writes raw limb angles (\`armL/armR/legL/legR: { a, b }\`) inside \`pose:\`: never hand-code blind joint angles in a shot — use a named \`act:\` gesture (point, hold, give, handshake, hand-over, lean, slam, open-arms, hands-hips, crouch, lying, …) or \`reach: { to }\` instead.`,
+      );
+    }
+
     // Catch keyframes scheduled past the shot's length `len` (e.g. faceAt(t, [[90, 'happy']]) or t={t - 90} in a 55-frame shot)
     const lateFrames: number[] = [];
     for (const fm of body.matchAll(/\{\s*f\s*:\s*(\d+(?:\.\d+)?)\s*,/g)) {

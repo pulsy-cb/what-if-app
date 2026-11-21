@@ -6,7 +6,7 @@
 // the ground by themselves on a stage, so a clip only says what the limbs do (and `lift` when both feet leave the floor).
 // Pure numbers, no drawing: nothing here depends on the rig.
 
-type Limb = { a: number; b: number };
+type Limb = { a: number; b: number; lat?: number; screen?: boolean };
 export type ActBits = {
   armL?: Limb; armR?: Limb; legL?: Limb; legR?: Limb; tilt?: number; headTilt?: number; squash?: number; look?: number; blink?: number;
   expr?: string; talk?: number; handL?: string; handR?: string; sway?: number; yaw?: number;
@@ -83,32 +83,32 @@ const GESTURE_TABLE = {
   talk: (w: number, m: number) => ({ armR: { a: 48 + w * 14, b: 42 + w * 10 }, armL: { a: 16, b: 10 }, headTilt: w * 3, talk: m }),
   explain: (w: number, m: number) => ({ armR: { a: 62 + w * 12, b: 36 }, armL: { a: 44 - w * 10, b: 32 }, headTilt: 3 + w * 2, talk: m }),
   question: (w: number, m: number) => ({ armR: { a: 68 + w * 10, b: 54 }, armL: { a: 28, b: 24 }, headTilt: 6, talk: m }),
-  shrug: () => ({ armL: { a: 42, b: 78 }, armR: { a: 42, b: 78 }, headTilt: -8 }),
-  think: (w: number) => ({ armR: { a: 118, b: 108 }, armL: { a: 12, b: 10 }, headTilt: 7 + w }),
-  point: (w: number) => ({ armR: { a: 68 + w * 6, b: 34 }, armL: { a: 16, b: 14 }, handR: 'point', headTilt: 2 }),
-  hold: (w: number) => ({ armR: { a: 38 + w * 4, b: 58 }, armL: { a: 28, b: 48 } }),
-  phone: (w: number) => ({ armR: { a: 40 + w * 2, b: 96 }, armL: { a: 34 + w * 2, b: 92 }, headTilt: 10 }),
-  'cross-arms': (w: number) => ({ armL: { a: -12, b: -70 }, armR: { a: -12, b: -68 }, headTilt: -2 + w, armsFront: true }),
-  'hands-hips': (w: number) => ({ armL: { a: 19, b: -55 }, armR: { a: 19, b: -55 }, headTilt: w, armsFront: true }),
+  shrug: () => ({ armL: { a: 42, b: 78, lat: 0.92 }, armR: { a: 42, b: 78, lat: 0.92 }, headTilt: -8 }),
+  think: (w: number) => ({ armR: { a: 118, b: 108, lat: 0.25 }, armL: { a: 12, b: 10 }, headTilt: 7 + w }),
+  point: (w: number) => ({ armR: { a: 68 + w * 6, b: 34, lat: 0.22 }, armL: { a: 16, b: 14 }, handR: 'point', headTilt: 2 }),
+  hold: (w: number) => ({ armR: { a: 38 + w * 4, b: 58, lat: 0.25 }, armL: { a: 28, b: 48, lat: 0.25 } }),
+  phone: (w: number) => ({ armR: { a: 40 + w * 2, b: 96, lat: 0.2 }, armL: { a: 34 + w * 2, b: 92, lat: 0.2 }, headTilt: 10 }),
+  'cross-arms': (w: number) => ({ armL: { a: -12, b: -70, lat: 0.9 }, armR: { a: -12, b: -68, lat: 0.9 }, headTilt: -2 + w, armsFront: true }),
+  'hands-hips': (w: number) => ({ armL: { a: 19, b: -55, lat: 0.95 }, armR: { a: 19, b: -55, lat: 0.95 }, headTilt: w, armsFront: true }),
   // the phone at the ear (hold: 'phone' puts it in that hand); `phone` is looking at the screen
-  call: (w: number, m: number) => ({ armR: { a: 100 + w * 2, b: 102 }, armL: { a: 14, b: 12 }, headTilt: 5, talk: m }),
-  pockets: (w: number) => ({ armL: { a: 8, b: -24 }, armR: { a: 8, b: -24 }, headTilt: w }),
-  cheer: (w: number) => ({ armL: { a: 142 + w * 8, b: 18 }, armR: { a: 142 - w * 8, b: 18 }, squash: -0.04 + w * 0.02 }),
-  wave: (w: number, _m: number, w2: number) => ({ armR: { a: 132 + w * 14, b: 42 + w2 * 18 }, armL: { a: 16, b: 12 }, headTilt: 4 }),
-  type: (w: number) => ({ armL: { a: 36 + w * 5, b: 62 - w * 6 }, armR: { a: 36 - w * 5, b: 62 + w * 6 }, headTilt: 6 }),
-  eat: (w: number) => ({ armR: { a: 76 + w * 28, b: 84 + w * 22 }, armL: { a: 28, b: 48 }, headTilt: w * 4 }),
-  facepalm: (w: number) => ({ armR: { a: 122 + w * 2, b: 120 }, armL: { a: 12, b: 10 }, headTilt: 12, armsOver: true }),
+  call: (w: number, m: number) => ({ armR: { a: 100 + w * 2, b: 102, lat: 0.25 }, armL: { a: 14, b: 12 }, headTilt: 5, talk: m }),
+  pockets: (w: number) => ({ armL: { a: 8, b: -24, lat: 0.9 }, armR: { a: 8, b: -24, lat: 0.9 }, headTilt: w }),
+  cheer: (w: number) => ({ armL: { a: 142 + w * 8, b: 18, lat: 0.92 }, armR: { a: 142 - w * 8, b: 18, lat: 0.92 }, squash: -0.04 + w * 0.02 }),
+  wave: (w: number, _m: number, w2: number) => ({ armR: { a: 132 + w * 14, b: 42 + w2 * 18, lat: 0.65 }, armL: { a: 16, b: 12 }, headTilt: 4 }),
+  type: (w: number) => ({ armL: { a: 36 + w * 5, b: 62 - w * 6, lat: 0.2 }, armR: { a: 36 - w * 5, b: 62 + w * 6, lat: 0.2 }, headTilt: 6 }),
+  eat: (w: number) => ({ armR: { a: 76 + w * 28, b: 84 + w * 22, lat: 0.2 }, armL: { a: 28, b: 48 }, headTilt: w * 4 }),
+  facepalm: (w: number) => ({ armR: { a: 122 + w * 2, b: 120, lat: 0.2 }, armL: { a: 12, b: 10 }, headTilt: 12, armsOver: true }),
   // 2026-11-16: hands that say something (fist, palm, thumb), and both hands at work
-  'cover-mouth': (w: number) => ({ armR: { a: 80 + w, b: 150 }, armL: { a: 14, b: 12 }, headTilt: 3, armsOver: true }),
-  'hands-head': (w: number) => ({ armL: { a: 158 + w, b: 62 }, armR: { a: 158 - w, b: 62 }, headTilt: 8, armsFront: true, armsOver: true }),
-  'thumbs-up': (w: number) => ({ armR: { a: 58 + w * 3, b: 74 }, armL: { a: 14, b: 12 }, handR: 'thumb', headTilt: 2 }),
-  stop: (w: number) => ({ armR: { a: 82 + w * 2, b: 12 }, armL: { a: 14, b: 12 }, handR: 'palm', headTilt: -2 }),
-  fist: (w: number) => ({ armR: { a: 64 + w * 6, b: 108 }, armL: { a: 16, b: 14 }, handR: 'fist', handL: 'fist', headTilt: -3 }),
-  clap: (w: number) => ({ armL: { a: 58, b: 62 + w * 16 }, armR: { a: 58, b: 62 + w * 16 }, handL: 'palm', handR: 'palm', armsFront: true }),
+  'cover-mouth': (w: number) => ({ armR: { a: 80 + w, b: 150, lat: 0.2 }, armL: { a: 14, b: 12 }, headTilt: 3, armsOver: true }),
+  'hands-head': (w: number) => ({ armL: { a: 158 + w, b: 62, lat: 0.95 }, armR: { a: 158 - w, b: 62, lat: 0.95 }, headTilt: 8, armsFront: true, armsOver: true }),
+  'thumbs-up': (w: number) => ({ armR: { a: 58 + w * 3, b: 74, lat: 0.25 }, armL: { a: 14, b: 12 }, handR: 'thumb', headTilt: 2 }),
+  stop: (w: number) => ({ armR: { a: 82 + w * 2, b: 12, lat: 0.2 }, armL: { a: 14, b: 12 }, handR: 'palm', headTilt: -2 }),
+  fist: (w: number) => ({ armR: { a: 64 + w * 6, b: 108, lat: 0.25 }, armL: { a: 16, b: 14 }, handR: 'fist', handL: 'fist', headTilt: -3 }),
+  clap: (w: number) => ({ armL: { a: 58, b: 62 + w * 16, lat: 0.25 }, armR: { a: 58, b: 62 + w * 16, lat: 0.25 }, handL: 'palm', handR: 'palm', armsFront: true }),
   // both arms open: a welcome, a "what do you want me to do", a plea
-  'open-arms': (w: number) => ({ armL: { a: 84 + w * 3, b: 52 }, armR: { a: 84 + w * 3, b: 56 }, headTilt: 6, armsFront: true }),
-  shout: (w: number, m: number) => ({ armR: { a: 104 + w * 10, b: 52 }, armL: { a: 98 - w * 10, b: 50 }, headTilt: -4, talk: Math.min(1, m * 1.4) }),
-  push: (w: number) => ({ armR: { a: 72 + w * 5, b: 8 }, armL: { a: 68 - w * 5, b: 10 }, squash: 0.02 }),
+  'open-arms': (w: number) => ({ armL: { a: 84 + w * 3, b: 52, lat: 0.92 }, armR: { a: 84 + w * 3, b: 56, lat: 0.92 }, headTilt: 6, armsFront: true }),
+  shout: (w: number, m: number) => ({ armR: { a: 104 + w * 10, b: 52, lat: 0.7 }, armL: { a: 98 - w * 10, b: 50, lat: 0.7 }, headTilt: -4, talk: Math.min(1, m * 1.4) }),
+  push: (w: number) => ({ armR: { a: 72 + w * 5, b: 8, lat: 0.2 }, armL: { a: 68 - w * 5, b: 10, lat: 0.2 }, squash: 0.02 }),
   nod: (_w: number, _m: number, _w2: number, t = 0) => ({ headTilt: Math.sin(t * 0.55) * 7, armL: { a: 16, b: 14 }, armR: { a: 18, b: 16 } }),
   shake: (_w: number, _m: number, _w2: number, t = 0) => ({ look: Math.sin(t * 0.7) * 0.9, headTilt: Math.sin(t * 0.7) * 3, armL: { a: 16, b: 14 }, armR: { a: 18, b: 16 } }),
 } satisfies Record<string, (w: number, m: number, w2: number, t?: number) => ActBits>;
@@ -117,9 +117,9 @@ export const GESTURES = Object.keys(GESTURE_TABLE) as Gesture[];
 
 /** Shapes that fold the arm across the body from the front mean something else from the side: the same idea, side-on. */
 const SIDE_ON: Partial<Record<Gesture, ActBits>> = {
-  'cross-arms': { armL: { a: 14, b: 96 }, armR: { a: 10, b: 100 } },
-  'hands-hips': { armL: { a: -24, b: 44 }, armR: { a: -24, b: 44 } },
-  pockets: { armL: { a: -8, b: 18 }, armR: { a: -8, b: 18 } },
+  'cross-arms': { armL: { a: 14, b: 96, lat: 0.15 }, armR: { a: 10, b: 100, lat: 0.15 } },
+  'hands-hips': { armL: { a: -24, b: 44, lat: 0.15 }, armR: { a: -24, b: 44, lat: 0.15 } },
+  pockets: { armL: { a: -8, b: 18, lat: 0.15 }, armR: { a: -8, b: 18, lat: 0.15 } },
 };
 
 /** A head tilt is a rotation on screen: a person facing the other way tips it the other way. */
@@ -138,7 +138,7 @@ export const gesture = (name: Gesture, t: number, ctx: Ctx = {}): ActBits => {
   const w2 = Math.cos(t * tempo * 0.35) * amp;
   const yaw = ctx.yaw ?? 0;
   const drawn: ActBits = GESTURE_TABLE[name](w, mouth(t), w2, t * tempo);
-  const bits = foldYaw(yaw) >= 0.4 && SIDE_ON[name] ? { ...drawn, ...SIDE_ON[name] } : drawn;
+  const bits = foldYaw(yaw) >= 0.72 && SIDE_ON[name] ? { ...drawn, ...SIDE_ON[name] } : drawn;
   return mirrorHead(yaw < 0 ? swapArms(bits) : bits, yaw);
 };
 
