@@ -13,7 +13,6 @@ import {
 import { detectEpisodeLanguage, directorSizeMismatches, timedChanges } from '../tools/whatif.js';
 import { shotWordFrames } from './context.js';
 import { formatStageCards, shotCoded } from '../tools/staging.js';
-import { packSubmittedSig, readScriptState, recordScriptReview, recordScriptReviewFailure, scriptFiles } from '../tools/script-check.js';
 
 export { extractShotIds as extractReviewShotIds };
 
@@ -1425,71 +1424,6 @@ export async function reviewStageCards(provider: Provider, projectRoot: string, 
     `[REVIEWER — LECTURE DES FICHES, avant le code] ${issues.length} fiche(s) donneraient une image faible. Corrige-les avec stage_shots (seulement ces plans) AVANT de coder ; c'est un conseil, rien n'est bloqué :`,
     ...issues.map((i) => `- [${i.shot}] ${i.problem}${i.fix ? `\n  → ${i.fix}` : ''}`),
   ].join('\n');
-}
-
-export const SCRIPT_REVIEW_SYSTEM = `Tu es relecteur de scripts pour des vidéos courtes racontées par une seule voix. On te donne le texte d'origine, le texte proposé pour la voix et la fiche de lecture de l'auteur des corrections. Tu vérifies deux choses, rien d'autre.
-
-1. MÊME HISTOIRE. Aucun fait, personnage ou réplique inventé qui change l'histoire. La chute est la même. Même narrateur (« je » ou « il/elle »), même langue. Aucun fait retiré dont la suite dépend.
-
-2. CONTRAT.
-- ouverture : la première phrase est un acte précis et anormal d'une personne, qu'on peut dessiner. Pas une règle, un décor, une date, un résumé ni une morale.
-- enjeu : ce que la personne risque apparaît dans les trois premières phrases.
-- voix : on sait toujours qui parle ; pas de style télégraphique qu'on ne peut pas suivre à l'oreille.
-- chute : elle arrive dans les quatre dernières phrases. Après elle : un geste ou une conséquence. Jamais une morale, une explication de ce qu'on vient de voir, ou la phrase d'ouverture recollée.
-- balises : les indications entre crochets correspondent à ce qui est dit ; pas de balise lente sur la chute.
-
-Ne juge pas le style et ne demande aucune réécriture de goût. Si le texte d'origine respectait déjà le contrat et qu'il n'a pas été abîmé, accepte. Si la fiche déclare le texte « good » alors qu'il viole le contrat, refuse et dis quoi corriger.
-
-Réponds UNIQUEMENT par un objet JSON : {"pass": true|false, "sameStory": true|false, "issues": [{"rule": "histoire|ouverture|enjeu|voix|chute|balises", "quote": "<phrase citée>", "problem": "<le défaut>", "fix": "<la correction>"}]}. Le booléen "sameStory" est OBLIGATOIRE dans chaque réponse (sans "sameStory": true, le script n'est jamais validé). "pass" est faux si "sameStory" est faux ou si une règle du contrat est violée. Cinq défauts au plus, les plus graves.`;
-
-/**
- * The second reading of the narration, before the voice (text only). Accepted: the text is approved. Refused: the agent
- * corrects, twice at most, then the story is dropped. An answer that cannot be read is never an acceptance: it counts as
- * "no verdict", and after two of those the text goes on with the agent's reading only (Pulsy, 2026-11-19).
- */
-export async function reviewScript(provider: Provider, projectRoot: string, slug: string, signal?: AbortSignal): Promise<string | null> {
-  const state = readScriptState(projectRoot, slug);
-  if (!state || state.status !== 'review') return null;
-  const expectedSig = typeof state.submittedSig === 'string' && state.submittedSig.trim() ? state.submittedSig.trim() : null;
-  const pack = readText(path.join(projectRoot, 'out', slug), 'script-pack.md', 200_000) ?? (fs.existsSync(scriptFiles(projectRoot, slug).pack) ? fs.readFileSync(scriptFiles(projectRoot, slug).pack, 'utf8') : '');
-  const submittedSig = pack.trim() ? packSubmittedSig(pack) : null;
-  if (!expectedSig || !submittedSig || submittedSig !== expectedSig) {
-    return recordScriptReview(projectRoot, slug, {
-      pass: false,
-      sameStory: false,
-      sig: expectedSig ?? 'missing-submitted-sig',
-      model: provider.model,
-    }).summary;
-  }
-  let text = '';
-  try {
-    text = await chatWithin(provider, [{ role: 'system', content: SCRIPT_REVIEW_SYSTEM }, { role: 'user', content: pack.slice(0, 60_000) }], signal);
-  } catch (err) {
-    if (signal?.aborted) return null;
-    return recordScriptReviewFailure(
-      projectRoot,
-      slug,
-      err instanceof ReviewTimeout ? err.message : `reviewer error: ${String((err as Error)?.message ?? err).slice(0, 120)}`,
-      submittedSig,
-    ).summary;
-  }
-  let parsed: any = null;
-  try {
-    const m = text.match(/\{[\s\S]*\}/);
-    parsed = m ? JSON.parse(m[0]) : null;
-  } catch {
-    parsed = null;
-  }
-  if (!parsed || typeof parsed.pass !== 'boolean') {
-    return recordScriptReviewFailure(projectRoot, slug, 'the reviewer answer is not a verdict', submittedSig).summary;
-  }
-  return recordScriptReview(projectRoot, slug, {
-    pass: parsed.pass,
-    sameStory: typeof parsed.sameStory === 'boolean' ? parsed.sameStory : undefined,
-    sig: submittedSig,
-    issues: parsed.issues,
-    model: provider.model,
-  }).summary;
 }
 
 export const MAX_STRIKES = 3;

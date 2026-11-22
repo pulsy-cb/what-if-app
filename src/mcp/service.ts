@@ -7,7 +7,6 @@ import type { JsonSchema, ToolContext, ToolRegistry } from '../tools/index.js';
 import { readText } from '../tools/paths.js';
 import { extractShotIds, readEpisodeShots, sortShotIds } from '../tools/episode-source.js';
 import { formatStageCards } from '../tools/staging.js';
-import { readScriptState, recordScriptReview } from '../tools/script-check.js';
 import { detectEpisodeLanguage, directorSizeMismatches } from '../tools/whatif.js';
 import { episodePin, shotWordFrames } from '../orchestrator/context.js';
 import { engineDigest } from '../orchestrator/engine-digest.js';
@@ -254,37 +253,6 @@ export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
       },
     },
     {
-      name: 'whatif_save_script_review',
-      description:
-        'Record the verdict of the Independent Reviewer subagent on the NARRATION, before the voice: it read out/<episode>/script-pack.md (original text, proposed script, reading card, contract). `pass: true` approves the script and opens `voice`; `pass: false` sends the issues back to the author, and a second refusal drops the story.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          episode: { type: 'string' },
-          project: { type: 'string' },
-          pass: { type: 'boolean' },
-          sameStory: { type: 'boolean', description: 'Mandatory fidelity verdict: true if the story/facts/payoff/narrator are preserved, false when invented, changed or lost.' },
-          sig: { type: 'string', description: 'Mandatory Submitted-Sig token read from out/<episode>/script-pack.md.' },
-          issues: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                rule: { type: 'string', enum: ['histoire', 'ouverture', 'enjeu', 'voix', 'chute', 'balises'] },
-                quote: { type: 'string' },
-                problem: { type: 'string' },
-                fix: { type: 'string' },
-              },
-              required: ['problem'],
-            },
-          },
-          reviewerModel: { type: 'string' },
-        },
-        required: ['episode', 'pass', 'sameStory', 'sig'],
-        additionalProperties: false,
-      },
-    },
-    {
       name: 'whatif_status',
       description: 'Check completion state of an episode (script, voice, words, timeline, director, stills, board, review, sfx, render, final, LUFS report).',
       inputSchema: {
@@ -498,19 +466,10 @@ async function runMcpTool(
         /* optional cost tracking */
       }
     }
-    // The second reading of the narration is a sub-agent's, as for the storyboard: the author of the corrections does not grade them
-    const scriptNeedsReview = step === 'script' && res.ok && Boolean((res.data as { needsReview?: boolean } | undefined)?.needsReview);
     return {
       ok: res.ok,
       projectRoot,
-      summary: scriptNeedsReview
-        ? `${res.summary}\n` +
-          `NEXT, before any voice:\n` +
-          `1. Launch a read-only Reviewer subagent (define_subagent / invoke_subagent) that did not write the corrections,\n` +
-          `2. Have it read out/${episode}/script-pack.md with whatif_read_file and judge two things only: same story (no invented, changed or lost fact, same payoff, same narrator), and the contract written in the pack,\n` +
-          `3. Have it save its verdict with whatif_save_script_review({ episode: "${episode}", pass, sameStory, sig, issues }) (passing the mandatory Submitted-Sig token read from script-pack.md and explicit boolean sameStory),\n` +
-          `4. Accepted: run whatif_run({ episode: "${episode}", step: "voice" }). Refused: correct episode.json.script and script-card.json, run step "script" again.`
-        : res.summary,
+      summary: res.summary,
       data: res.data,
       artifacts: res.artifacts,
     };
@@ -794,43 +753,6 @@ async function runMcpTool(
         },
       },
     };
-  }
-
-  if (name === 'whatif_save_script_review') {
-    const slug = String(rawArgs.episode ?? projectId).trim();
-    const state = readScriptState(projectRoot, slug);
-    if (!state || state.status !== 'review') {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `no script is waiting for a review on "${slug}" (state: ${state?.status ?? 'none'}): run whatif_run({ episode: "${slug}", step: "script" }) first.`,
-      };
-    }
-    const explicitSig = typeof rawArgs.sig === 'string' && rawArgs.sig.trim() ? rawArgs.sig.trim() : '';
-    if (!explicitSig) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `[REVIEWER — TEXTE] Non validé : le paramètre obligatoire "sig" (Submitted-Sig lu dans out/${slug}/script-pack.md) est manquant.`,
-        data: state,
-      };
-    }
-    if (typeof rawArgs.pass !== 'boolean') {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `[REVIEWER — TEXTE] Non validé : le booléen "pass" est obligatoire.`,
-        data: state,
-      };
-    }
-    const rec = recordScriptReview(projectRoot, slug, {
-      pass: rawArgs.pass,
-      sameStory: typeof rawArgs.sameStory === 'boolean' ? rawArgs.sameStory : undefined,
-      sig: explicitSig,
-      issues: Array.isArray(rawArgs.issues) ? (rawArgs.issues as { rule?: string; quote?: string; problem?: string; fix?: string }[]) : [],
-      model: String(rawArgs.reviewerModel ?? 'agy-subagent-reviewer'),
-    });
-    return { ok: rec.state.status === 'approved', projectRoot, summary: rec.summary, data: rec.state };
   }
 
   if (name === 'whatif_save_review') {

@@ -292,7 +292,7 @@ def main(argv: List[str]) -> int:
                 if raw_v == "upload":
                     print(
                         f"[source] existing uploaded audio found on :8005 ({tts_chk.get('path')}, "
-                        f"duration={tts_chk.get('duration_seconds')}s) — voice step will reuse it only if script stays unchanged and transcript matches",
+                        f"duration={tts_chk.get('duration_seconds')}s) — voice step will reuse it automatically",
                         flush=True,
                     )
                 elif srv_vid and srv_vid != voice_det["voiceId"]:

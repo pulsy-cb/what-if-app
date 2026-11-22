@@ -12,7 +12,6 @@ import type { Artifact, Tool, ToolResult } from './types.js';
 import { kindOf, mimeOf, relOf, safeJoin } from './paths.js';
 import { readEpisodeShots, syncShotsBarrel } from './episode-source.js';
 import { applyCardAngles, missingCards, stagingCodeProblems, usesStaging } from './staging.js';
-import { readScriptState, runScriptStep, scriptGate } from './script-check.js';
 
 /** Relative luminance of a #RRGGBB hex colour (0 = black, 1 = white). */
 function hexLuminance(hex: string): number | null {
@@ -1304,11 +1303,6 @@ function prerequisite(projectRoot: string, slug: string, step: string): string |
     const epErr = episodeAudit(episode, slug);
     if (epErr) return epErr;
   }
-  // The voice is the first credit spent on an episode: its text is read, corrected or dropped before (step "script").
-  if (step === 'voice') {
-    const gate = scriptGate(projectRoot, slug);
-    if (gate) return gate;
-  }
   if (step === 'shotlist' || step === 'plan') {
     if (!words?.length) return `src/episodes/${slug}/words.json is missing: run whatif_run { step: "voice" } first, it is what the plan times itself on`;
     if (!voiced) return `public/${slug}/voice.wav is missing: run whatif_run { step: "voice" } first`;
@@ -1390,7 +1384,6 @@ const STEPS: Record<string, { py?: string; node?: string; own?: boolean; timeout
     timeoutMs: 1_200_000,
     desc: 'nouveau video id -> English transcript -> French narration proposals (needs a video id)',
   },
-  script: { desc: 'read the narration against the contract before the voice: reading card, bounds of the correction, then the Reviewer; drops a story with no payoff' },
   voice: { py: 'voice_fish.py', own: true, timeoutMs: 900_000, desc: 'ElevenLabs TTS (default: eleven_v4, Hugo/Léa) or Fish Audio through :8005 + Deepgram word timings' },
   shotlist: {
     py: 'shotlist.py',
@@ -1530,7 +1523,7 @@ const newProject: Tool = {
     if (!fs.existsSync(memory)) {
       fs.writeFileSync(
         memory,
-        `# Project\n\n- skill: ${ctx.skillDir}\n- episode: ${slug}\n- aspect: ${aspect} (${aspect === '9:16' ? '1080x1920 vertical' : '1920x1080 landscape'})\n${input.video ? `- source video (nouveau): ${input.video}\n` : ''}- pipeline: source -> script -> voice -> plan -> stills -> board -> sfx -> render -> master (unattended)\n- voice: ElevenLabs TTS (default: eleven_v4, voice Hugo 3Tp5mYhT9wrfnry9pzvV or Léa KSyQzmsYhFbuOhqj1Xxv) through the local :8005 API\n- render: Modal (out/<slug>/<slug>-raw.mp4), then master.py --skip-render\n\n## Decisions\n\n- (the agent appends decisions here)\n`,
+        `# Project\n\n- skill: ${ctx.skillDir}\n- episode: ${slug}\n- aspect: ${aspect} (${aspect === '9:16' ? '1080x1920 vertical' : '1920x1080 landscape'})\n${input.video ? `- source video (nouveau): ${input.video}\n` : ''}- pipeline: source -> voice -> plan -> stills -> board -> sfx -> render -> master (unattended)\n- voice: ElevenLabs TTS (default: eleven_v4, voice Hugo 3Tp5mYhT9wrfnry9pzvV or Léa KSyQzmsYhFbuOhqj1Xxv) through the local :8005 API\n- render: Modal (out/<slug>/<slug>-raw.mp4), then master.py --skip-render\n\n## Decisions\n\n- (the agent appends decisions here)\n`,
       );
     }
     return {
@@ -1544,7 +1537,7 @@ const newProject: Tool = {
 const runStep: Tool = {
   name: 'whatif_run',
   description:
-    'Run one pipeline step on an episode: source (import a nouveau video id), script (read and correct the narration before the voice; args ["--keep","<reason>"] is the user\'s override), voice (ElevenLabs v4 TTS by default through the local :8005 API), shotlist (auto shot list from the measured words), plan, stills (Modal), board, sfx (ElevenLabs or cached studio library/sfx), mixcheck, motiongrid, master, render (Modal) or install. Returns the new artifacts (board stills, sheets, videos) you can look at.',
+    'Run one pipeline step on an episode: source (import a nouveau video id), voice (ElevenLabs v4 TTS by default through the local :8005 API), shotlist (auto shot list from the measured words), plan, stills (Modal), board, sfx (ElevenLabs or cached studio library/sfx), mixcheck, motiongrid, master, render (Modal) or install. Returns the new artifacts (board stills, sheets, videos) you can look at.',
   policy: 'ask',
   schema: {
     type: 'object',
@@ -1552,7 +1545,7 @@ const runStep: Tool = {
       episode: { type: 'string' },
       step: {
         type: 'string',
-        enum: ['install', 'source', 'script', 'voice', 'shotlist', 'plan', 'stills', 'board', 'sfx', 'mixcheck', 'motiongrid', 'master', 'render'],
+        enum: ['install', 'source', 'voice', 'shotlist', 'plan', 'stills', 'board', 'sfx', 'mixcheck', 'motiongrid', 'master', 'render'],
       },
       args: { type: 'array', items: { type: 'string' }, description: 'Extra argv, e.g. ["--pick","hook"] or ["S2","S5"].' },
     },
@@ -1589,14 +1582,6 @@ const runStep: Tool = {
     }
     const blocked = prerequisite(ctx.projectRoot, slug, input.step);
     if (blocked) throw new Error(`cannot run ${input.step} yet — ${blocked}`);
-    if (input.step === 'script') {
-      // no process to run: the bounds are checked here, the judgment is the agent's card and the Reviewer's verdict
-      const r = runScriptStep(ctx.projectRoot, slug, extra);
-      const files = ['script-check.json', 'script-card.json', 'script-pack.md', 'source.fit.md']
-        .filter((f) => fs.existsSync(path.join(ctx.projectRoot, 'out', slug, f)))
-        .map((f) => ({ kind: 'file' as const, path: `out/${slug}/${f}`, mime: f.endsWith('.json') ? 'application/json' : 'text/markdown' }));
-      return { ok: r.ok, summary: r.summary, data: { ...(r.state ?? {}), needsReview: r.needsReview }, artifacts: files };
-    }
     const before = snapshot(ctx.projectRoot);
     const renderMode = (process.env.WHATIF_RENDER ?? 'modal').toLowerCase();
     const rawMp4 = `out/${slug}/${slug}-raw.mp4`;
@@ -1889,7 +1874,6 @@ const status: Tool = {
     const stills = has(boardDir) ? fs.readdirSync(boardDir).filter((f) => f.endsWith('.png')) : [];
     const steps = {
       script: Boolean(ep && !JSON.stringify(ep.script ?? '').includes('TODO')),
-      scriptCheck: readScriptState(ctx.projectRoot, input.episode)?.status ?? null,
       words: has(path.join(dir, 'words.json')),
       timeline: Boolean(tl && (tl.segments?.length ?? 0) > 0 && (tl.shots?.length ?? 0) > 0),
       voice: has(path.join(pub, 'voice.wav')) || has(path.join(pub, 'voice.mp3')),
