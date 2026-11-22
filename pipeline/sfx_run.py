@@ -345,7 +345,12 @@ def build_subtitles(words: list[dict], fps: int, total: int, max_words: int = 2,
         text = re.sub(r"\[[^\]]*\]", "", str(w.get("w") or "")).strip()
         if not text or text.startswith("[") or text.endswith("]"):
             continue
-        p = str(w.get("p") or "")
+        p = str(w.get("p") or "").strip()
+        # Strip French guillemets glued directly to punctuation (`dit:«`, `cacher.»`, `téléphone:«`) for clean subtitle typography
+        p = p.replace("«", "").replace("»", "").strip()
+        text = text.replace("«", "").replace("»", "").strip()
+        if not text:
+            continue
         if p and not text.endswith(p):
             text += p
         toks.append({"w": text, "s": float(w.get("s") or 0.0), "e": float(w.get("e") or 0.0)})
@@ -757,7 +762,9 @@ def main(argv: list[str]) -> int:
             continue
         align = str(ev[3]) if len(ev) > 3 and ev[3] else "onset"
         until = cue_fn(ev[4]) if len(ev) > 4 and ev[4] else None
-        put(sfx, cue_fn(c), clips[name], gain, fps, align, until)
+        # Lot 9 mix punch: keep continuous room/location ambiences subtle while boosting spot SFX (+5 dB) so they cut cleanly next to voice
+        eff_gain = gain * 0.72 if until is not None else min(0.54, gain * 1.75)
+        put(sfx, cue_fn(c), clips[name], eff_gain, fps, align, until)
 
     for r in S.get("repeats") or []:
         cname = str(r.get("clip") or "")
@@ -794,7 +801,8 @@ def main(argv: list[str]) -> int:
             end = min(len(music), int(cue_fn(M["until"]) / fps * SR)) if M.get("until") else len(music)
             if end > m0:
                 span = tile_crossfade(m, end - m0)
-                span = duck_under_words(np.concatenate([np.zeros(m0), span]), words)[m0:]
+                duck_db = float(M.get("duck_db", -4.2))
+                span = duck_under_words(np.concatenate([np.zeros(m0), span]), words, depth_db=duck_db)[m0:]
                 fo = min(len(span), int(0.08 * SR))
                 if fo > 0:
                     span[-fo:] *= np.linspace(1.0, 0.0, fo)
@@ -805,6 +813,10 @@ def main(argv: list[str]) -> int:
     # One scale for every episode: a gain of 0.52 (the title impact) is full scale. The whole track used to be brought to
     # its own peak, so the same room tone came out 3.7 dB louder in an episode without a title impact.
     sfx = sfx * (0.98 / 0.52)
+    # Gentle soft-clipper above 0.85 so overlapping impacts stay punchy instead of pulling down the entire SFX track
+    over = np.abs(sfx) > 0.85
+    if np.any(over):
+        sfx[over] = np.sign(sfx[over]) * (0.85 + 0.13 * np.tanh((np.abs(sfx[over]) - 0.85) / 0.18))
     peak = float(np.abs(sfx).max()) if len(sfx) else 0.0
     if peak > 0.98:
         sfx = sfx * (0.98 / peak)
@@ -816,7 +828,7 @@ def main(argv: list[str]) -> int:
         music_wav_path.unlink()
 
     voice_file = next((pub / f"voice.{ext}" for ext in ("wav", "mp3") if (pub / f"voice.{ext}").is_file()), None)
-    L = {"sfx_lu": -4.5, "music_lu": -11.0}
+    L = {"sfx_lu": -4.5, "music_lu": -9.5, "sfx_db": 1.5}
     L.update(S.get("levels") or {})
     v_lufs, v_peak = loudness(voice_file) if voice_file else (-16.0, -1.0)
     if not np.isfinite(v_lufs):

@@ -1234,7 +1234,7 @@ def build_default_sound(
         "events": events,
         "repeats": [],
         "music": music_spec,
-        "levels": {"sfx_lu": -4.5, "music_lu": -13.5},
+        "levels": {"sfx_lu": -4.5, "music_lu": -9.5, "sfx_db": 1.5},
         # built by the studio: sfx_run.py rebuilds it from the code of the shots at every run. Your own sounds go in
         # "extra": [["S4+12", "clink", 0.24]], which is kept.
         "auto": True,

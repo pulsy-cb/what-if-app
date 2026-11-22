@@ -7515,7 +7515,7 @@ test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowi
     assert.equal(tooLong.ok, false, 'overlong shot must be rejected');
     assert.match(tooLong.summary, /too long|too slow/i);
 
-    // Valid Agent-directed plan_shots call with mood, time, music + cutBefore, look, fx & custom ElevenLabs sfx prompt
+    // Valid Agent-directed plan_shots call with mood, time, music + cutBefore, look, fx, varied moves & custom ElevenLabs sfx prompt
     // 7 shots over ~13.3s = ~27 cuts/min (>= 24 cuts/min for <=30s short clip)
     const starts = [0, 5, 10, 16, 21, 24, 30];
     const okPlan = await reg.run('plan_shots', {
@@ -7526,13 +7526,13 @@ test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowi
       cutBefore: 'S7',
       defaultSet: 'bedroom',
       shots: [
-        { fromWord: starts[0], set: 'living', size: 'medium', sfx: ['whoosh_fast'] },
-        { fromWord: starts[1], set: 'bedroom', size: 'insert', look: 'memory', sfx: [{ at: '+6', clip: 'diary_flip', prompt: 'soft paper diary page flipping in a quiet bedroom', secs: 0.9, vol: 0.22 }] },
+        { fromWord: starts[0], set: 'living', size: 'medium', move: 'snap', fx: 'punch', sfx: ['whoosh_fast'] },
+        { fromWord: starts[1], set: 'bedroom', size: 'insert', look: 'memory', sfx: [{ at: '+6', clip: 'diary_flip', prompt: 'soft paper diary page flipping in a quiet bedroom', secs: 0.9, vol: 0.34 }] },
         { fromWord: starts[2], set: 'bedroom', size: 'wide', move: 'pan', sfx: [] },
-        { fromWord: starts[3], set: 'closet', size: 'close', look: 'tension', fx: 'vignette_pulse', sfx: ['heartbeat_loop'] },
-        { fromWord: starts[4], set: 'closet', size: 'close', sfx: [] },
-        { fromWord: starts[5], set: 'closet', size: 'medium, low angle', fx: { kind: 'shake', at: '+4', len: 10, amp: 9 }, sfx: ['door_creak'] },
-        { fromWord: starts[6], set: 'bedroom', size: 'close', look: 'revelation', fx: 'punch', sfx: ['ding'] },
+        { fromWord: starts[3], set: 'closet', size: 'close', move: 'still', look: 'tension', fx: 'vignette_pulse', sfx: ['heartbeat_loop'] },
+        { fromWord: starts[4], set: 'closet', size: 'close', move: 'pull', sfx: [] },
+        { fromWord: starts[5], set: 'closet', size: 'medium, low angle', move: 'whip', fx: { kind: 'shake', at: '+4', len: 10, amp: 9 }, sfx: ['door_creak'] },
+        { fromWord: starts[6], set: 'bedroom', size: 'close', move: 'still', look: 'revelation', fx: 'punch', sfx: ['ding'] },
       ],
     }, ctx);
     assert.equal(okPlan.ok, true, okPlan.summary);
@@ -7550,7 +7550,7 @@ test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowi
     assert.ok(epAfter.sound.directorShots.includes('S3'), 'explicit sfx: [] recorded in directorShots for silence');
     assert.equal(tlAfter.shots.length, 7);
     assert.equal(tlAfter.segments[1].look, 'memory');
-    assert.equal(tlAfter.fx.length, 3);
+    assert.equal(tlAfter.fx.length, 4);
 
     // 2. stage_shots narrative overrides (set, size, look, fx, sfx, mood) cleanly stripped from shot.stage and synced to episode.json + timeline.json
     const staged = await reg.run('stage_shots', {
@@ -7603,9 +7603,17 @@ test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowi
     for (let i = 1; i < longWords.length; i++) {
       if (/[.?!]$/.test(String(longWords[i - 1].p ?? ''))) sentenceStarts.push(i);
     }
+    const moveCycle = ['snap', 'still', 'pan', 'pull', 'track', 'whip', 'push'];
     const w1Shots = sentenceStarts
       .filter((fw) => fw <= w1End)
-      .map((fw, idx) => ({ fromWord: fw, set: 'forest', size: idx % 2 === 0 ? 'wide' : 'medium' }));
+      .map((fw, idx) => ({
+        fromWord: fw,
+        set: 'forest',
+        size: idx % 3 === 0 ? 'wide' : idx % 3 === 1 ? 'medium' : 'close',
+        move: moveCycle[idx % moveCycle.length],
+        ...(idx === 0 ? { fx: 'punch' } : idx === 10 ? { fx: 'vignette_pulse' } : {}),
+        ...(idx % 2 === 0 ? { sfx: ['step'] } : {}),
+      }));
     const batch1 = await reg.run('plan_shots', {
       episode: longSlug,
       mood: 'mystery',
@@ -7621,7 +7629,14 @@ test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowi
 
     const w2Shots = sentenceStarts
       .filter((fw) => fw > w1End)
-      .map((fw) => ({ fromWord: fw, set: 'forest', size: 'close' }));
+      .map((fw, idx) => ({
+        fromWord: fw,
+        set: 'forest',
+        size: idx % 2 === 0 ? 'close' : 'medium',
+        move: moveCycle[(w1Shots.length + idx) % moveCycle.length],
+        ...(idx === 0 ? { fx: 'whip-left' } : idx === 8 ? { fx: 'shake' } : {}),
+        ...(idx % 2 === 0 ? { sfx: ['whoosh_fast'] } : {}),
+      }));
     const batch2 = await reg.run('plan_shots', {
       episode: longSlug,
       append: true,
@@ -7670,6 +7685,137 @@ assert "directorEvents" in snd and "directorClips" in snd, "director metadata pr
 print("LOT8_SFX_OK")
 `], { encoding: 'utf8' });
     assert.match(pySfxOut, /LOT8_SFX_OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Lot 9 — punchy SFX/music mix, move:"snap", anti-push & anti-center-standing guards, home-bathroom, clean closet, diary layout & FR subtitles', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { defaultRegistry } = await import('../dist/tools/index.js');
+  const { stagingCodeProblems, applyCardAngles } = await import('../dist/tools/staging.js');
+
+  // 1. Engine upgrades: shot.tsx move:'snap', rooms.tsx home-bathroom + clean closet (no center desk), actions.ts asymmetric dress, accents.tsx diary layout
+  const shotSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/shot.tsx'), 'utf8');
+  assert.match(shotSrc, /'whip' \| 'snap'/);
+  assert.match(shotSrc, /move === 'snap' \? 1 \+ 0\.11 \* snapK/);
+
+  const roomsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/rooms.tsx'), 'utf8');
+  assert.match(roomsSrc, /'home-bathroom':/);
+  assert.match(roomsSrc, /bathtub:\s*\{/);
+  const closetBlock = roomsSrc.slice(roomsSrc.indexOf('closet: {'), roomsSrc.indexOf("'home-bathroom':"));
+  assert.doesNotMatch(closetBlock, /w:\s*0\.44/, 'closet must not place a center desk at w:0.44 slicing across characters');
+
+  const actionsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/actions.ts'), 'utf8');
+  const dressBlock = actionsSrc.slice(actionsSrc.indexOf("defineAction('dress'"), actionsSrc.indexOf("defineAction('hide'"));
+  assert.match(dressBlock, /armR:\s*\{\s*a:\s*\[\[0,\s*96\]/, 'dress action uses asymmetric collar/hem gesture');
+
+  const accentsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/accents.tsx'), 'utf8');
+  assert.match(accentsSrc, /const edgeFlip = Math\.abs\(coverScaleX\) < 0\.14/);
+  assert.match(accentsSrc, /const isBookLike = .*'diary'.*'book'/);
+
+  // 2. plan_shots rejects monotonous slow push + empty fx + empty sfx (the exact zeqhrkq02lg-v3 weakness!)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot9-'));
+  try {
+    const slug = 'punch-ep';
+    const epDir = path.join(dir, 'src', 'episodes', slug);
+    fs.mkdirSync(path.join(epDir, 'shots'), { recursive: true });
+    const phrases = [
+      'Ses parents retirent sa porte.',
+      'Il se change dans la salle.',
+      'Ils lui imposent leurs règles.',
+      'Il révise dans le placard.',
+      'Sa mère prend son téléphone.',
+      'Il ouvre enfin le journal.',
+      'Salut maman pourquoi tu lis.',
+    ];
+    const words = [];
+    let t = 0;
+    for (const ph of phrases) {
+      for (const tok of ph.split(/\s+/)) {
+        const m = /^(.+?)([.,?!]+)$/.exec(tok);
+        words.push({ w: m ? m[1] : tok, p: m ? m[2] : '', s: Number(t.toFixed(2)), e: Number((t + 0.28).toFixed(2)) });
+        t += 0.32;
+      }
+      t += 0.1;
+    }
+    fs.writeFileSync(path.join(epDir, 'episode.json'), JSON.stringify({
+      id: 'PunchEp', slug, aspect: '9:16',
+      script: [{ beat: '1', text: phrases.join(' ') }],
+      shots: [{ id: 'S1', note: 'PLACEHOLDER' }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify(words));
+    const ctx = { projectId: 'p', projectRoot: dir, dataRoot: dir, skillDir: null, log: () => {} };
+    const starts = [0, 5, 11, 16, 21, 26, 31];
+
+    const flatRes = await defaultRegistry().run('plan_shots', {
+      episode: slug,
+      mood: 'quirky',
+      time: 'day',
+      music: 'bed_quirky',
+      shots: starts.map((fw, i) => ({ fromWord: fw, set: i === 1 ? 'home-bathroom' : 'bedroom', size: 'medium' })),
+    }, ctx);
+    assert.equal(flatRes.ok, false, 'flat plan with 100% push, 0 fx and 0 sfx must be rejected');
+    assert.match(flatRes.summary, /Camera move 'push' is used on/);
+    assert.match(flatRes.summary, /Too few episode FX/);
+    assert.match(flatRes.summary, /Too few directed SFX/);
+
+    // applyCardAngles injects move: 'snap' cleanly
+    fs.writeFileSync(path.join(epDir, 'shots', 'S1.tsx'), `export const S1 = shot({ place: ROOM, cam: 'medium', people: [{ who: BOY, act: 'reach' }] });`);
+    applyCardAngles(epDir, [{ id: 'S1', move: 'snap', stage: { angle: 'level' } }]);
+    assert.match(fs.readFileSync(path.join(epDir, 'shots', 'S1.tsx'), 'utf8'), /move: 'snap'/);
+
+    // 3. stagingCodeProblems catches dead-center { u:0.5, w:0.5 } monotony, implicit 100% push, 0 low/high angle, 0 depth & <2 micro-VFX on Agent-planned episodes
+    const mkCard = (n) => ({
+      see: `Plan ${n} dans la chambre avec une mise en scène détaillée et claire`,
+      subject: `sujet ${n}`,
+      people: [{ who: 'BOY', where: 'chambre', does: `effectue un geste concret ${n}` }],
+      objects: [],
+      change: `changement ${n}`,
+    });
+    const agentShots = Array.from({ length: 8 }, (_, i) => ({ id: `S${i + 1}`, fromWord: i * 5, size: 'medium', stage: mkCard(i + 1) }));
+    const centerBodies = Object.fromEntries(
+      agentShots.map((s, i) => [
+        s.id,
+        `export const ${s.id} = shot({ place: ROOM, cam: '${i % 2 === 0 ? 'medium' : 'close'}', view: '${i % 2 === 0 ? '3/4-left' : '3/4-right'}', people: [{ who: BOY, at: { u: 0.5, w: 0.5 }, act: 'shrug' }] });`,
+      ]),
+    );
+    const centerErr = stagingCodeProblems(agentShots, centerBodies, true, '9:16').join('\n');
+    assert.match(centerErr, /move: 'push' is used in 8\/8 character shots/, 'catches omitted move defaulting 100% to push');
+    assert.match(centerErr, /stand dead-center at \{ u: ~0\.5, w: ~0\.5 \}/, 'catches dead-center standing monotony');
+    assert.match(centerErr, /0\/8 character shots use angle: 'low' or 'high'/);
+    assert.match(centerErr, /0\/8 character shots use depth framing/);
+    assert.match(centerErr, /Only 0\/8 shots use visual accents or camera beats/);
+
+    // Varied blocking, moves, angle, depth & micro-VFX passes cleanly with 0 errors
+    const variedMoves = ['snap', 'still', 'pan', 'pull', 'still', 'whip', 'track', 'push'];
+    const variedBodies = Object.fromEntries(
+      agentShots.map((s, i) => [
+        s.id,
+        `export const ${s.id} = shot({ place: ROOM, cam: '${i === 0 ? 'deep' : i % 2 === 0 ? 'medium' : 'close'}', view: '${i % 2 === 0 ? '3/4-left' : '3/4-right'}', move: '${variedMoves[i]}', ${i === 3 ? "angle: 'low', " : ''}${i === 1 ? "burst: { at: 10 }, " : ''}${i === 5 ? "handheld: true, " : ''}people: [{ who: BOY, ${i % 2 === 0 ? "at: { u: 0.34, w: 0.62 }" : "on: 'seat'"}, act: 'point' }] });`,
+      ]),
+    );
+    assert.deepEqual(stagingCodeProblems(agentShots, variedBodies, true, '9:16'), []);
+
+    // 4. sfx_run.py: French guillemets cleaned in build_subtitles + punchier SFX/music mix settings
+    const pyOut = execFileSync('python3', ['-c', `
+import sys
+sys.path.insert(0, "pipeline")
+import sfx_run
+subs = sfx_run.build_subtitles([
+  {"w": "dit", "p": ":«", "s": 0.0, "e": 0.3},
+  {"w": "cacher", "p": ".»", "s": 0.4, "e": 0.8},
+], 30, 60)
+texts = [w["w"] for c in subs for w in c["words"]]
+assert all("«" not in t and "»" not in t for t in texts), f"guillemets leaked in subtitles: {texts}"
+assert texts == ["dit:", "cacher."], texts
+src = open("pipeline/sfx_run.py", encoding="utf-8").read()
+assert "eff_gain = gain * 0.72 if until is not None else min(0.54, gain * 1.75)" in src
+assert 'duck_db = float(M.get("duck_db", -4.2))' in src
+assert '"music_lu": -9.5' in src
+print("LOT9_PY_OK")
+`], { encoding: 'utf8' });
+    assert.match(pyOut, /LOT9_PY_OK/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

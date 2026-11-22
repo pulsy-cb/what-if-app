@@ -108,7 +108,7 @@ export type ShotSpec = {
   place: Placed;
   /** how close: establishing, wide, medium, close; or a literal camera */ cam?: CamSpec;
   /** which person the camera is on: index in `people`, default the first */ on?: number;
-  /** slow move during the shot; default a gentle push-in */ move?: 'push' | 'pull' | 'still' | 'pan' | 'track' | 'whip';
+  /** camera motion during the shot: 'still' (locked), 'snap' (snappy 6f punch-in), 'push', 'pull', 'pan', 'track', or 'whip' */ move?: 'push' | 'pull' | 'still' | 'pan' | 'track' | 'whip' | 'snap';
   /** depth kept sharp; the rest softens. Close-ups do it on their own (soft background), medium shots a little */ focus?: number;
   /** 'sharp' keeps the room sharp in a close-up (to read a board, a screen) */ background?: 'soft' | 'sharp';
   /** camera perspective in the room: 'front' | 'reverse' | 'left' | 'right' | '3/4-left' | '3/4-right' */
@@ -642,7 +642,7 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       const size = typeof camNow.cam === 'string' ? camNow.cam : null;
       if (!size || size === 'ots' || size === 'pov' || size === 'establishing' || !people[camNow.on]) return c;
       const halfW = FRAME.w / (2 * c.zoom);
-      const drift = (move === 'track' ? 0.075 : move === 'pan' ? 0.045 : 0) * (FRAME.w / c.zoom);
+      const drift = (move === 'track' ? 0.09 : move === 'pan' ? 0.065 : 0) * (FRAME.w / c.zoom);
       const box = (i: number) => { const fp = personFramePoint(i); return { lo: fp.x - 60 * fp.scale, hi: fp.x + 60 * fp.scale }; };
       const room = halfW - drift;
       const s = box(camNow.on);
@@ -667,12 +667,14 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     };
     const base = keepHeads(blended);
     const ek = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const snapK = ease01(t / 6);
     const zoom = base.zoom * (
-      move === 'push' ? 1 + 0.1 * ek :
-      move === 'pull' ? 1.1 - 0.1 * ek :
-      move === 'pan' ? 1 + 0.02 * ek :
-      move === 'track' ? 1 + 0.025 * ek :
-      move === 'whip' ? 1 + 0.03 * (1 - ease01(t / 9)) :
+      move === 'push' ? 1 + 0.075 * ek :
+      move === 'pull' ? 1.12 - 0.12 * ek :
+      move === 'snap' ? 1 + 0.11 * snapK + 0.015 * ek :
+      move === 'pan' ? 1 + 0.01 * ek :
+      move === 'track' ? 1 + 0.015 * ek :
+      move === 'whip' ? 1 + 0.04 * (1 - ease01(t / 7)) :
       1
     );
     const size = typeof camNow.cam === 'string' ? camNow.cam : null;
@@ -680,9 +682,9 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     const povOwner = isPov && people.length > 0 ? clamp(camNow.on < 0 ? 0 : camNow.on, 0, people.length - 1) : -1;
     const otsActive = size === 'ots' ? otsPair(camNow.on) : null;
     const panX = (
-      move === 'pan' ? (ek - 0.5) * (FRAME.w / zoom) * 0.09 :
-      move === 'track' ? (ek - 0.5) * (FRAME.w / zoom) * 0.15 :
-      move === 'whip' ? (1 - ease01(t / 9)) * (FRAME.w / zoom) * 0.26 :
+      move === 'pan' ? (ek - 0.5) * (FRAME.w / zoom) * 0.13 :
+      move === 'track' ? (ek - 0.5) * (FRAME.w / zoom) * 0.18 :
+      move === 'whip' ? (1 - ease01(t / 7)) * (FRAME.w / zoom) * 0.3 :
       0
     ) + (isPov ? Math.sin(t / 14) * (6 / zoom) : spec.handheld ? Math.sin(t / 11) * (3.2 / zoom) : 0);
     const panY = isPov ? Math.cos(t / 19) * (4 / zoom) : spec.handheld ? Math.cos(t / 15) * (2.4 / zoom) : 0;

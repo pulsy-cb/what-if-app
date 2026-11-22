@@ -192,7 +192,7 @@ export function applyCardAngles(episodeDir: string, shots: any[]): string[] {
       fields.push(`foreground: '${wantFg}'`);
     }
     const wantMove = s?.move;
-    if ((wantMove === 'pull' || wantMove === 'pan' || wantMove === 'still' || wantMove === 'track' || wantMove === 'whip') && !/\bmove\s*:/.test(src)) {
+    if ((wantMove === 'pull' || wantMove === 'pan' || wantMove === 'still' || wantMove === 'track' || wantMove === 'whip' || wantMove === 'snap') && !/\bmove\s*:/.test(src)) {
       fields.push(`move: '${wantMove}'`);
     }
     if (!fields.length) continue;
@@ -343,14 +343,67 @@ export function stagingCodeProblems(shots: any[], bodies: Record<string, string>
     flushFlatRun();
 
     const shotEntries = povs.filter((p) => p.isShot);
+    const isAgentPlanned = shots.some((s) => typeof s?.fromWord === 'number');
     const hasMoveSignals = shotEntries.filter((p) => p.explicitMove !== '').length >= 6 || shots.some((s) => Boolean(s?.move));
-    if (hasMoveSignals && shotEntries.length >= 8) {
+    if ((hasMoveSignals || isAgentPlanned) && shotEntries.length >= 8) {
       const moveCounts = new Map<string, number>();
       for (const p of shotEntries) moveCounts.set(p.resolvedMove, (moveCounts.get(p.resolvedMove) ?? 0) + 1);
       const topMove = [...moveCounts.entries()].sort((x, y) => y[1] - x[1])[0];
-      if (topMove && topMove[1] > Math.ceil(shotEntries.length * 0.7)) {
+      const maxRatio = isAgentPlanned ? 0.55 : 0.7;
+      if (topMove && topMove[1] > Math.ceil(shotEntries.length * maxRatio)) {
         out.push(
-          `move: '${topMove[0]}' is used in ${topMove[1]}/${shotEntries.length} character shots (> 70%): vary camera motion across 'push', 'pull', 'pan', 'track', 'whip', and 'still'`,
+          `move: '${topMove[0]}' is used in ${topMove[1]}/${shotEntries.length} character shots (> ${Math.round(maxRatio * 100)}%): vary camera motion across 'still', 'snap', 'pull', 'pan', 'track', 'whip', and 'push'`,
+        );
+      }
+    }
+
+    // Lot 9 visual variety & blocking guards on Agent-planned episodes (>= 8 shots):
+    // Prevent dead-center standing monotony ({ u: 0.5, w: 0.5 }), all-level angles, zero depth, and zero kinetic micro-VFX
+    if (isAgentPlanned && shotEntries.length >= 8) {
+      const deadCenter: string[] = [];
+      let hasDramaticAngle = false;
+      let hasDepthDevice = false;
+      for (const p of shotEntries) {
+        const body = bodies[p.id] ?? '';
+        if (p.angle === 'low' || p.angle === 'high' || /\bangle\s*:\s*['"](?:low|high)['"]/.test(body)) hasDramaticAngle = true;
+        if (p.cam === 'ots' || p.cam === 'pov' || p.cam === 'deep' || /\bforeground\s*:\s*['"](?!none)[\w-]+['"]/.test(body)) hasDepthDevice = true;
+        const usesNonCenterBlocking =
+          /\bon\s*:\s*['"]/.test(body) ||
+          /\bstance\s*:\s*['"](?:sit|floor|lie|kneel|crouch)['"]/.test(body) ||
+          /\bwalkTo\s*:/.test(body) ||
+          /\bduo\s*:/.test(body) ||
+          p.cam === 'ots' ||
+          p.cam === 'pov' ||
+          p.cam === 'deep';
+        if (!usesNonCenterBlocking) {
+          const ats = [...body.matchAll(/\bat\s*:\s*\{\s*u\s*:\s*(\d*\.?\d+)\s*,\s*w\s*:\s*(\d*\.?\d+)/g)];
+          if (ats.length > 0 && ats.every((m) => Number(m[1]) >= 0.45 && Number(m[1]) <= 0.55 && Number(m[2]) >= 0.44 && Number(m[2]) <= 0.56)) {
+            deadCenter.push(p.id);
+          }
+        }
+      }
+      if (deadCenter.length >= Math.max(5, Math.ceil(shotEntries.length * 0.5))) {
+        out.push(
+          `${deadCenter.length}/${shotEntries.length} character shots (${deadCenter.slice(0, 6).join(', ')}) stand dead-center at { u: ~0.5, w: ~0.5 }: break identical framing with rule-of-thirds blocking (u: 0.30..0.38 or 0.62..0.72), seated on:'bed'|'sofa'|'seat', stance:'floor', walkTo, or cam:'ots'|'deep'`,
+        );
+      }
+      if (!hasDramaticAngle) {
+        out.push(
+          `0/${shotEntries.length} character shots use angle: 'low' or 'high': add at least 1 low-angle (authority/threat) or high-angle (vulnerability/isolation) shot so every frame is not locked at eye level`,
+        );
+      }
+      if (!hasDepthDevice) {
+        out.push(
+          `0/${shotEntries.length} character shots use depth framing (cam: 'ots' | 'pov' | 'deep' or foreground: 'auto' | 'plant' | 'doorframe'): add foreground/OTS/deep depth on at least 1 shot`,
+        );
+      }
+      const kineticCount = shots.filter((s) => {
+        const body = bodies[String(s.id)] ?? '';
+        return /\b(?:vfx|burst|speedlines|spotlight|stamp|tag|particles|handheld)\s*:|\bbeats\s*:\s*\[[^[\]]*?(?:\bcam\s*:|\bshake\s*:|\bcut\s*:\s*true|\bangle\s*:)/.test(body);
+      }).length;
+      if (kineticCount < 2) {
+        out.push(
+          `Only ${kineticCount}/${shots.length} shots use visual accents or camera beats (need >= 2): add vfx (shock/anger/sweat/question/sparkle), burst, speedlines, stamp, tag, handheld, or camera beats ({ at, cam: 'close', cut: true, shake: 5 }) so the video feels alive`,
         );
       }
     }

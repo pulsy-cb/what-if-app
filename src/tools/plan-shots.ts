@@ -32,7 +32,7 @@ export const VALID_BEDS = ['bed_tension', 'bed_mystery', 'bed_warm', 'bed_quirky
 export type MusicBed = (typeof VALID_BEDS)[number];
 
 export const VALID_VIEWS = ['front', 'reverse', 'left', 'right', '3/4-left', '3/4-right'] as const;
-export const VALID_MOVES = ['push', 'pull', 'pan', 'track', 'whip', 'still'] as const;
+export const VALID_MOVES = ['push', 'pull', 'pan', 'track', 'whip', 'snap', 'still'] as const;
 
 export const FX_DEFAULTS: Record<string, { len: number; amp?: number; o?: number; color?: string }> = {
   flash: { len: 6, o: 0.72 },
@@ -120,7 +120,14 @@ function joinWordsClause(words: WordToken[], start: number, endExclusive: number
     if (!rawW) continue;
     parts.push(rawP && !rawW.endsWith(rawP) ? `${rawW}${rawP}` : rawW);
   }
-  return cleanFrenchSpacing(parts.join(' ').replace(/\s+/g, ' ').trim());
+  return cleanFrenchSpacing(
+    parts
+      .join(' ')
+      .replace(/:\s*«/g, ' : « ')
+      .replace(/([.!?…])»/g, '$1 »')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
 }
 
 /** Local copy of paceTarget so plan-shots.ts has zero circular imports with whatif.ts (exact same thresholds). */
@@ -289,9 +296,11 @@ export function formatIndexedWordsWindow(
       : `Call plan_shots({ episode, mood, time, music, cutBefore?, defaultSet, shots: [{ fromWord: 0, set, size, look?, fx?, sfx? }, ...] }) to direct the cut, atmosphere & sound in one shot!`;
 
   const catalogLine =
-    `Catalog hints — mood: horror|tension|warm|quirky|mystery · time: day|dusk|night · music: bed_tension|bed_mystery|bed_warm|bed_quirky|none · ` +
-    `look: memory|tension|revelation|nightmare · fx: punch|flash|shake|glitch|vignette_pulse|freeze|blackout|whip-left|whip-right|fade · ` +
-    `sfx: any cached clip (whoosh_fast, boom_impact, sub_drop, slap_hit, door_creak, door_slam, phone_notif, phone_vibrate, camera_shutter, cash_beep, gavel_hit, car_brake, siren_distant, gasp, crowd_gasp, clock_back, soft_thud, paper_land, clink, shatter, step, riser_tension, heartbeat_loop, vinyl_stop, ding, sparkle, buzzer, chair_scrape) OR custom { clip, prompt, secs, vol }.`;
+    `Catalog hints — mood: horror|tension|warm|quirky|mystery (pick quirky for ironic/funny stories, NOT tension!) · time: day|dusk|night · ` +
+    `music: bed_tension|bed_mystery|bed_warm|bed_quirky|none · sets: bedroom, home-bathroom (family tub/vanity), bathroom (public/school stalls), closet, living, kitchen, corridor, street, school/classroom, hospital, supermarket, restaurant, bus, car, subway, hotel, forest, beach, desert, pool, blank · ` +
+    `move: still|snap|pull|pan|track|whip|push (VARY actively — max 55% same move, never 3 identical in a row, stop defaulting everything to slow push!) · ` +
+    `look: memory|tension|revelation|nightmare · fx (min 2-3 per episode, include 1 in S1..S3 hook!): punch|flash|shake|glitch|vignette_pulse|freeze|blackout|whip-left|whip-right|fade · ` +
+    `sfx (min 40% of shots!): cached clips (whoosh_fast, boom_impact, sub_drop, slap_hit, door_creak, door_slam, phone_notif, phone_vibrate, camera_shutter, cash_beep, gavel_hit, car_brake, siren_distant, gasp, crowd_gasp, clock_back, soft_thud, paper_land, clink, shatter, step, riser_tension, heartbeat_loop, vinyl_stop, ding, sparkle, buzzer, chair_scrape) OR custom { at, clip, prompt, secs, vol }.`;
 
   return {
     text: `${header}\n${rhythmLine}\n${nextHint}\n${catalogLine}\n\n${lines.join('\n')}`,
@@ -367,14 +376,14 @@ export function normalizeShotSfx(
     if (typeof item === 'string') {
       const clip = item.trim();
       if (!clip) continue;
-      events.push([`${sid}+4`, clip, 0.24]);
+      events.push([`${sid}+4`, clip, 0.34]);
       continue;
     }
     if (item && typeof item === 'object') {
       const clip = String(item.clip ?? '').trim();
       if (!clip) continue;
       const cue = resolveRelativeCue(sid, item.at, '+4');
-      const vol = typeof item.vol === 'number' && item.vol > 0 ? Math.min(0.65, Math.max(0.05, Number(item.vol.toFixed(3)))) : 0.24;
+      const vol = typeof item.vol === 'number' && item.vol > 0 ? Math.min(0.85, Math.max(0.08, Number(item.vol.toFixed(3)))) : 0.34;
       const ev: unknown[] = [cue, clip, vol];
       if (item.align === 'peak' || item.until) {
         ev.push(item.align === 'peak' ? 'peak' : 'onset');
@@ -824,6 +833,98 @@ export const planShots: Tool = {
       })),
     ];
 
+    // Lot 9 creative direction & anti-monotony guardrails (when finalizing an episode >= 6 shots)
+    const combinedFx = isAppend ? [...existingFx, ...parsedNewFx] : parsedNewFx;
+    const prevDirectorEvents: unknown[][] = isAppend && Array.isArray(existingSound.directorEvents) ? existingSound.directorEvents : [];
+    const prevDirectorShots: string[] = isAppend && Array.isArray(existingSound.directorShots) ? existingSound.directorShots : [];
+    const prevDirectorClips: Record<string, [string, number]> =
+      isAppend && existingSound.directorClips && typeof existingSound.directorClips === 'object' ? existingSound.directorClips : {};
+    const combinedDirEvents = [...prevDirectorEvents, ...parsedNewEvents];
+    const combinedDirShots = [...new Set([...prevDirectorShots, ...parsedNewDirectorShots])];
+    const combinedDirClips = { ...prevDirectorClips, ...parsedNewClips };
+
+    if (shouldFinalize && allMeta.length >= 6) {
+      const creativeErrors: string[] = [];
+      // 1. Hook S1 must grab fast on shorts / 9:16
+      if ((aspect === '9:16' || totalDurSec <= 90) && startTimes.length >= 2) {
+        const s1Dur = startTimes[1]! - startTimes[0]!;
+        if (s1Dur > 2.45) {
+          creativeErrors.push(
+            `S1 hook is too slow (${s1Dur.toFixed(2)}s > 2.45s): make the opening cut snappier (0.9–1.9s) so the first 3 seconds immediately grab attention.`,
+          );
+        }
+      }
+      // 2. Camera movement variety (stop defaulting every single shot to the same slow 'push' zoom!)
+      const nonInsert = allMeta
+        .map((m, idx) => ({ sid: `S${idx + 1}`, size: m.size.toLowerCase(), move: m.move || 'push' }))
+        .filter((x) => !x.size.includes('insert'));
+      if (nonInsert.length >= 6) {
+        const moveCounts = new Map<string, number>();
+        for (const x of nonInsert) moveCounts.set(x.move, (moveCounts.get(x.move) ?? 0) + 1);
+        const top = [...moveCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+        const maxSame = Math.ceil(nonInsert.length * 0.55);
+        if (top && top[1] > maxSame) {
+          creativeErrors.push(
+            `Camera move '${top[0]}' is used on ${top[1]}/${nonInsert.length} shots (> 55%, including omitted moves which default to 'push'): explicitly set varied \`move\` across 'still', 'snap', 'pull', 'pan', 'track', 'whip', and 'push'.`,
+          );
+        }
+        for (let i = 2; i < nonInsert.length; i++) {
+          if (nonInsert[i]!.move === nonInsert[i - 1]!.move && nonInsert[i]!.move === nonInsert[i - 2]!.move) {
+            creativeErrors.push(
+              `${nonInsert[i - 2]!.sid}..${nonInsert[i]!.sid} repeat the exact same camera move '${nonInsert[i]!.move}' 3 times in a row: alternate 'still', 'snap', 'pull', 'pan', 'track', 'whip', 'push'.`,
+            );
+            break;
+          }
+        }
+      }
+      // 3. Episode VFX transitions/impacts (never ship fx: []!) + kinetic opening hook in S1..S3
+      const minFx = allMeta.length >= 12 ? 3 : 2;
+      if (combinedFx.length < minFx) {
+        creativeErrors.push(
+          `Too few episode FX (${combinedFx.length}, need at least ${minFx}): add cinematic transitions/impacts like S1 fx:"punch", scene-switch fx:"whip-left"|"whip-right", climax fx:"shake"|"vignette_pulse"|"glitch".`,
+        );
+      }
+      const hasHookKinetic =
+        combinedFx.some((f: any) => /^S[123](?:[+-]\d+)?$/i.test(String(f?.at ?? ''))) ||
+        allMeta.slice(0, 3).some((m) => m.move === 'snap' || m.move === 'whip');
+      if (!hasHookKinetic) {
+        creativeErrors.push(
+          `Opening hook (S1..S3) has no kinetic punch: add an opening fx ("punch" or "shake" on S1..S3) or move: "snap" / "whip" so the first 3 seconds hit harder.`,
+        );
+      }
+      // 4. Explicit SFX sound design (never leave episodes silent on Python fallback!)
+      const minSfxShots = Math.max(3, Math.ceil(allMeta.length * 0.4));
+      const minSfxEvents = Math.max(3, Math.floor(allMeta.length * 0.35));
+      if (combinedDirShots.length < minSfxShots || combinedDirEvents.length < minSfxEvents) {
+        creativeErrors.push(
+          `Too few directed SFX (${combinedDirEvents.length} sound(s) across ${combinedDirShots.length}/${allMeta.length} shots; need explicit \`sfx\` on >= ${minSfxShots} shots and >= ${minSfxEvents} sound events): place punchy Storytime SFX ("whoosh_fast", "door_creak", "door_slam", "boom_impact", "sub_drop", "phone_notif", "ding", "gasp", "soft_thud", or custom { clip, prompt, secs }) on key beats.`,
+        );
+      }
+      // 5. Framing size variety on >= 8 shots
+      if (allMeta.length >= 8) {
+        const buckets = new Set<string>();
+        for (const m of allMeta) {
+          const s = m.size.toLowerCase();
+          if (s.includes('angle')) buckets.add('angle');
+          else if (s.includes('insert')) buckets.add('insert');
+          else if (s.includes('close')) buckets.add('close');
+          else if (s.includes('wide') || s.includes('establish')) buckets.add('wide');
+          else buckets.add('medium');
+        }
+        if (buckets.size < 3) {
+          creativeErrors.push(
+            `Framing sizes are too monotonous (only ${[...buckets].join(', ')} across ${allMeta.length} shots): mix at least 3 distinct framings ('wide', 'medium', 'close', 'insert', 'medium, low angle' / 'high angle').`,
+          );
+        }
+      }
+      if (creativeErrors.length) {
+        return {
+          ok: false,
+          summary: `plan_shots rejected by visual/audio punch guardrails:\n- ${creativeErrors.join('\n- ')}`,
+        };
+      }
+    }
+
     const finalShots: any[] = [];
     const finalEdit: any[] = [];
     let prevStartFrame = 0;
@@ -886,22 +987,18 @@ export const planShots: Tool = {
 
     ep.shots = finalShots;
     ep.edit = finalEdit;
-    ep.fx = isAppend ? [...existingFx, ...parsedNewFx] : parsedNewFx;
+    ep.fx = combinedFx;
 
     // Sound direction (Agent-First: sfx_run.py preserves & prioritizes directorEvents / directorClips / music)
     const moodNow = String(ep.mood || 'mystery').toLowerCase();
-    const prevDirectorEvents: unknown[][] = isAppend && Array.isArray(existingSound.directorEvents) ? existingSound.directorEvents : [];
-    const prevDirectorShots: string[] = isAppend && Array.isArray(existingSound.directorShots) ? existingSound.directorShots : [];
-    const prevDirectorClips: Record<string, [string, number]> =
-      isAppend && existingSound.directorClips && typeof existingSound.directorClips === 'object' ? existingSound.directorClips : {};
 
     const soundObj: Record<string, any> = {
       ...(isAppend ? existingSound : {}),
       auto: true,
-      directorEvents: [...prevDirectorEvents, ...parsedNewEvents],
-      directorShots: [...new Set([...prevDirectorShots, ...parsedNewDirectorShots])],
-      directorClips: { ...prevDirectorClips, ...parsedNewClips },
-      levels: existingSound.levels ?? { sfx_lu: -4.5, music_lu: -13.5 },
+      directorEvents: combinedDirEvents,
+      directorShots: combinedDirShots,
+      directorClips: combinedDirClips,
+      levels: existingSound.levels ?? { sfx_lu: -4.5, music_lu: -9.5, sfx_db: 1.5 },
     };
 
     if (input.music === false || input.music === 'none') {

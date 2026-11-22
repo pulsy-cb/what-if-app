@@ -669,8 +669,11 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
       const coverScaleX = 1 - 2 * openP;
       const titleText = it.label ?? (it.kind === 'diary' ? 'JOURNAL' : 'LIVRE');
       const subText = it.sub ?? it.stamp;
-      const titleLines = wrapLines(titleText, 16, 2);
-      const subLines = subText ? wrapLines(subText, 18, 3) : [];
+      const titleLines = wrapLines(titleText, 14, 2);
+      const subLines = subText ? wrapLines(subText, 14, 3) : [];
+      const titleSize = titleLines.some((l) => l.length > 11) ? 23 : 26;
+      const subSize = subLines.length > 1 || (subLines[0]?.length ?? 0) > 12 ? 19 : 21;
+      const edgeFlip = Math.abs(coverScaleX) < 0.14;
       return (
         <g>
           {/* Drop shadow grows as double-page spread opens */}
@@ -678,51 +681,58 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
           {/* Back cover + right cream pages (always underneath) */}
           <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
           <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#FBF6EA" stroke="#D8CEBC" strokeWidth={2.5} />
-          {/* Ruled lines & revealed text on right page */}
-          {[-110, -70, -30, 10, 50, 90, 125].map((ly) => (
+          {/* Ruled lines & revealed text on right page (kept cleanly in upper/mid area so lower margin holds hands) */}
+          {[-110, -74, -38, -2, 34, 70, 106].map((ly) => (
             <line key={ly} x1={-96} y1={ly} x2={98} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
           ))}
           {isOpen ? (
             <g opacity={clamp01((openP - 0.35) / 0.45)}>
               {titleLines.map((ln, i) => (
-                <text key={i} x={0} y={-76 + i * 38} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={800} fontSize={28} fill={INK}>{ln}</text>
+                <text key={i} x={0} y={-82 + i * 32} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={800} fontSize={titleSize} fill={INK}>{ln}</text>
               ))}
               {subLines.map((ln, i) => (
-                <text key={`s${i}`} x={0} y={18 + i * 34} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={600} fontSize={23} fill="#8E283B">{ln}</text>
+                <text key={`s${i}`} x={0} y={-2 + i * 28} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={700} fontSize={subSize} fill="#8E283B">{ln}</text>
               ))}
             </g>
           ) : null}
           {/* Red ribbon bookmark */}
           <polygon points="74,160 94,160 94,202 84,188 74,202" fill="#D9424B" stroke={INK} strokeWidth={2} />
-          {/* Hinged front cover flipping around left spine x = -124 */}
-          <g transform={`translate(-124 0) scale(${coverScaleX} 1) translate(124 0)`}>
-            {coverScaleX >= 0 ? (
-              <g>
-                <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
-                <rect x={-136} y={-172} width={30} height={344} rx={6} fill={spine} opacity={0.45} />
-                <rect x={-86} y={-112} width={184} height={82} rx={8} fill="#F5EBDC" stroke="#D4AF5A" strokeWidth={3} />
-                <text x={6} y={-62} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={24} fill={INK}>
-                  {titleText.slice(0, 14).toUpperCase()}
-                </text>
-                {/* Brass lock strap for diary */}
-                {it.kind === 'diary' ? (
-                  <g>
-                    <rect x={106} y={-22} width={36} height={44} rx={8} fill="#D4AF5A" stroke={INK} strokeWidth={3} />
-                    <circle cx={124} cy={0} r={6} fill={INK} />
-                  </g>
-                ) : null}
-              </g>
-            ) : (
-              <g>
-                {/* Inside of left page once flipped past 90 degrees */}
-                <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
-                <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#F3ECE0" stroke="#D8CEBC" strokeWidth={2.5} />
-                {[-90, -50, -10, 30, 70].map((ly) => (
-                  <line key={ly} x1={-96} y1={ly} x2={96} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
-                ))}
-              </g>
-            )}
-          </g>
+          {/* Hinged front cover flipping around left spine x = -124 (visible spine thickness even near 90 deg!) */}
+          {edgeFlip ? (
+            <g>
+              <rect x={-136} y={-176} width={26} height={352} rx={7} fill={cover} stroke={INK} strokeWidth={4} />
+              <rect x={-114} y={-166} width={10} height={332} rx={3} fill="#F5EBDC" stroke={INK} strokeWidth={2} />
+            </g>
+          ) : (
+            <g transform={`translate(-124 0) scale(${coverScaleX} 1) translate(124 0)`}>
+              {coverScaleX >= 0 ? (
+                <g>
+                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+                  <rect x={-136} y={-172} width={30} height={344} rx={6} fill={spine} opacity={0.45} />
+                  <rect x={-86} y={-112} width={184} height={82} rx={8} fill="#F5EBDC" stroke="#D4AF5A" strokeWidth={3} />
+                  <text x={6} y={-62} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={24} fill={INK}>
+                    {titleText.slice(0, 14).toUpperCase()}
+                  </text>
+                  {/* Brass lock strap for diary */}
+                  {it.kind === 'diary' ? (
+                    <g>
+                      <rect x={106} y={-22} width={36} height={44} rx={8} fill="#D4AF5A" stroke={INK} strokeWidth={3} />
+                      <circle cx={124} cy={0} r={6} fill={INK} />
+                    </g>
+                  ) : null}
+                </g>
+              ) : (
+                <g>
+                  {/* Inside of left page once flipped past 90 degrees */}
+                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+                  <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#F3ECE0" stroke="#D8CEBC" strokeWidth={2.5} />
+                  {[-90, -50, -10, 30, 70].map((ly) => (
+                    <line key={ly} x1={-96} y1={ly} x2={96} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
+                  ))}
+                </g>
+              )}
+            </g>
+          )}
         </g>
       );
     }
@@ -1063,10 +1073,11 @@ export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: num
             const skin = h.skin ?? h.who?.skin ?? '#E9BE9A';
             const sleeve = h.sleeve ?? h.who?.cast?.over?.color ?? h.who?.cast?.top?.color ?? h.who?.jacket ?? '#2F3D5C';
 
-            const startX = side === 'left' ? VB.x - 140 : side === 'right' ? VB.x + VB.w + 140 : tx + 40;
+            const isBookLike = (target as TabletopItemSpec)?.kind === 'diary' || (target as TabletopItemSpec)?.kind === 'book';
+            const startX = side === 'left' ? VB.x - 140 : side === 'right' ? VB.x + VB.w + 140 : tx + (isBookLike ? 68 : 40);
             const startY = side === 'bottom' ? VB.y + VB.h + 150 : ty + 60;
-            const stopX = side === 'left' ? tx - 95 : side === 'right' ? tx + 95 : tx + 24;
-            const stopY = side === 'bottom' ? ty + 115 : ty + 20;
+            const stopX = side === 'left' ? tx - (isBookLike ? 135 : 95) : side === 'right' ? tx + (isBookLike ? 135 : 95) : tx + (isBookLike ? 52 : 24);
+            const stopY = side === 'bottom' ? ty + (isBookLike ? 205 : 115) : ty + (isBookLike ? 90 : 20);
             const hx = startX + (stopX - startX) * travel + tremble;
             const hy = startY + (stopY - startY) * travel;
             const ang = (Math.atan2(ty - hy, tx - hx) * 180) / Math.PI + 90;

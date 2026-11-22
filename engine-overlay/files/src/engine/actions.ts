@@ -489,13 +489,14 @@ defineAction('knock', {
   handR: 'fist',
   tilt: [[0, 0], [0.36, 6], [0.68, 6], [1, 2]],
 });
-/** adjusts or pulls up a sweater/hoodie hem with both hands */
+/** adjusts or pulls on a shirt/hoodie asymmetrically (one hand up near collar/shoulder, other pulling hem) */
 defineAction('dress', {
-  dur: 26,
-  armL: { a: [[0, 18], [0.35, 38], [0.68, 66], [1, 24]], b: [[0, 20], [0.35, 78], [0.68, 96], [1, 36]] },
-  armR: { a: [[0, 18], [0.35, 38], [0.68, 66], [1, 24]], b: [[0, 20], [0.35, 78], [0.68, 96], [1, 36]] },
+  dur: 28,
+  armL: { a: [[0, 22], [0.4, 38], [0.75, 28], [1, 22]], b: [[0, 62], [0.4, 92], [0.75, 76], [1, 62]] },
+  armR: { a: [[0, 96], [0.38, 126], [0.72, 110], [1, 96]], b: [[0, 112], [0.38, 128], [0.72, 118], [1, 112]] },
   armsFront: true,
-  headTilt: [[0, 4], [0.5, -4], [1, 2]],
+  tilt: [[0, -3], [0.45, 5], [1, -3]],
+  headTilt: [[0, 6], [0.5, -6], [1, 6]],
   squash: [[0, 0], [0.5, -0.03], [1, 0]],
 });
 /** curls inward protectively while hiding or crouching */

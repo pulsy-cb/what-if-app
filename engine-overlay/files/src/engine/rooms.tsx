@@ -1219,6 +1219,25 @@ Object.assign(PIECES, {
         </g>
       );
     } },
+  bathtub: { kind: 'floor', len: 0.42, deep: 0.2, top: 0.62,
+    draw: (c: DrawCtx) => {
+      const w = solid('#F6F4EF', '#E7E3DA', '#D4CFC4');
+      const cur = tone(c.color ?? '#87C2BE', c.T.fabric);
+      const b0 = c.r.P(c.u, 0.2, c.w);
+      const b1 = c.r.P(c.u + c.len, 0.2, c.w);
+      const t0 = c.r.P(c.u, 0.62, c.w);
+      const t1 = c.r.P(c.u + c.len, 0.62, c.w);
+      return (
+        <g>
+          {shadow(c)}
+          <line x1={b0.x} y1={b0.y} x2={b1.x} y2={b1.y} stroke="#B8C2CC" strokeWidth={5} />
+          <path d={`M ${b0.x} ${b0.y} L ${b0.x + (b1.x - b0.x) * 0.34} ${b0.y} L ${t0.x + (t1.x - t0.x) * 0.3} ${t0.y + 12} L ${t0.x} ${t0.y + 12} Z`} fill={cur.front} stroke="#231D1A" strokeWidth={2.5} opacity={0.92} />
+          <path d={`M ${b1.x - 24} ${b1.y + 30} L ${b1.x - 42} ${b1.y + 42}`} stroke="#AEB8C4" strokeWidth={5} strokeLinecap="round" />
+          {box(c, [c.u, c.u + c.len], [0.62, 1], [c.w, c.w + c.deep], w, true)}
+          {box(c, [c.u + 0.02, c.u + c.len - 0.02], [0.63, 0.66], [c.w + 0.02, c.w + c.deep - 0.02], solid('#C7E5EE', '#A7D3E0', '#8EC0D0'), false)}
+        </g>
+      );
+    } },
   'closet-rail': { kind: 'wall', len: 0.76, deep: 0,
     draw: (c: DrawCtx) => {
       const { x0, x1 } = back(c);
@@ -1502,12 +1521,23 @@ Object.assign(PLACES, {
   closet: { mood: 'dusk', floor: 'boards', wallStyle: 'panels', palette: { wall: '#9A7C62', side: '#7E634C', ceiling: '#6E5540', floor: '#5C4432', floorLine: '#443224', trim: '#3D2B1E', wood: solid('#B4865C', '#946A44', '#6E4C2E') }, lights: [{ u: 0.5, w: 0.32 }],
     pieces: [
       { p: 'closet-rail', id: 'rail', at: { u: 0.12 }, len: 0.76 },
-      { p: 'desk', id: 'shelf', at: { u: 0.24, w: 0.44 }, len: 0.52, deep: 0.14, color: '#A47850' },
-      { p: 'bin', at: { u: 0.84, w: 0.26 }, color: '#7D6852' },
+      { p: 'bench', id: 'seat', at: { u: 0.68, w: 0.14 }, len: 0.24, color: '#A47850' },
+      { p: 'bin', at: { u: 0.14, w: 0.14 }, color: '#7D6852' },
     ],
     front: [{ p: 'door', at: { u: 0.42 } }],
     leftWall: [{ p: 'wall-shelf', at: { u: 0.24 }, len: 0.48 }],
     rightWall: [{ p: 'wall-shelf', at: { u: 0.24 }, len: 0.48 }] },
+  'home-bathroom': { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#E3ECEA', side: '#CDDCD9', ceiling: '#F6F9F8', floor: '#C2D0CE', floorLine: '#AABBB8', wood: solid('#C59A6C', '#A67D52', '#825F3C'), fabric: '#7FB9B5' }, lights: [{ u: 0.48, w: 0.32 }],
+    pieces: [
+      { p: 'mirror', id: 'mirror', at: { u: 0.12 }, len: 0.18 },
+      { p: 'sink', id: 'vanity', at: { u: 0.1, w: 0.02 }, len: 0.22 },
+      { p: 'bathtub', id: 'tub', at: { u: 0.44, w: 0.04 }, len: 0.44, deep: 0.2 },
+      { p: 'rug', id: 'bathmat', at: { u: 0.46, w: 0.34 }, len: 0.28, deep: 0.14, color: '#7FB9B5' },
+      { p: 'plant', at: { u: 0.9, w: 0.12 } },
+    ],
+    front: [{ p: 'door', at: { u: 0.44 } }, { p: 'wall-shelf', at: { u: 0.12 }, len: 0.22 }],
+    leftWall: [{ p: 'window', at: { u: 0.35 }, len: 0.22, opt: { curtains: false } }],
+    rightWall: [{ p: 'door', at: { u: 0.45 } }] },
 });
 // the reverse views of the first recipes: what was behind the camera
 Object.assign(PLACES.classroom!, { front: [{ p: 'door', at: { u: 0.12 } }, { p: 'pinboard', at: { u: 0.34 } }, { p: 'window', at: { u: 0.62 }, len: 0.26 }] });
