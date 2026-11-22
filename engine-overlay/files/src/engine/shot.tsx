@@ -12,7 +12,7 @@ import { actionName, ownStance, stanceOfAction } from './actions';
 export { defineAction } from './actions';
 import { faceAt } from './rig';
 import type { Expr } from './rig';
-import { HeadVfx, HookTitle, ShockBurst, StampCard, ValueTag } from './accents';
+import { AmbientParticles, HeadVfx, HookTitle, ShockBurst, SpeedLines, SpotlightOverlay, StampCard, ValueTag } from './accents';
 import { held, heldBottom, HELD_LEVEL } from './objects';
 import type { Carry } from './stage';
 import { animalHead, worn, wornOnTorso } from './worn';
@@ -23,7 +23,7 @@ export { held, HELD_NAMES } from './objects';
 export { HeldProp, heldProp, GRIP_PROP_NAMES } from './objects';
 export type { GripPropName, HeldPropProps } from './objects';
 export type { Carry } from './stage';
-import type { BurstSpec, HookTitleSpec, PersonVfxKind, PersonVfxSpec, StampSpec, ValueTagSpec } from './accents';
+import type { BurstSpec, HookTitleSpec, ParticleKind, PersonVfxKind, PersonVfxSpec, SpeedLinesSpec, SpotlightSpec, StampSpec, ValueTagSpec } from './accents';
 
 // A shot described instead of drawn. `shot({ ... })` gives the component a timeline expects: the place, who is there,
 // what they do, how it is framed. The camera follows from the person it is on, in 16:9 and in 9:16. Every field has a
@@ -133,6 +133,14 @@ export type ShotSpec = {
   tag?: ValueTagSpec;
   /** screen-space radial impact lines on a twist or reveal */
   burst?: BurstSpec;
+  /** kinetic animated radial action/manga speed lines around edges */
+  speedlines?: SpeedLinesSpec | boolean;
+  /** dramatic spotlight / flashlight focus cone dimming perimeter */
+  spotlight?: SpotlightSpec | boolean;
+  /** subtle atmospheric particles ('dust' | 'rain' | 'snow' | 'embers' | 'sparkles') */
+  particles?: ParticleKind;
+  /** organic subtle handheld camera drift on tense close-ups */
+  handheld?: boolean;
   /** opening hook / premise title card in screen space */
   title?: HookTitleSpec;
   /** custom screen-space SVG overlay rendered above the camera (16:9 & 9:16 viewBox coordinates) */
@@ -676,8 +684,8 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       move === 'track' ? (ek - 0.5) * (FRAME.w / zoom) * 0.15 :
       move === 'whip' ? (1 - ease01(t / 9)) * (FRAME.w / zoom) * 0.26 :
       0
-    ) + (isPov ? Math.sin(t / 14) * (6 / zoom) : 0);
-    const panY = isPov ? Math.cos(t / 19) * (4 / zoom) : 0;
+    ) + (isPov ? Math.sin(t / 14) * (6 / zoom) : spec.handheld ? Math.sin(t / 11) * (3.2 / zoom) : 0);
+    const panY = isPov ? Math.cos(t / 19) * (4 / zoom) : spec.handheld ? Math.cos(t / 15) * (2.4 / zoom) : 0;
     // a close-up or OTS separates the face from the room: the room goes soft, people at another depth too
     const focusSubjectIdx = otsActive ? otsActive.targetIdx : isPov ? povTargetOf(camNow.on) : camNow.on;
     // What the checker reads (nothing listens during a render): is the head of the person this shot is on inside the
@@ -906,6 +914,9 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       {spec.foreground && spec.foreground !== 'none' ? <ForegroundAmorce spec={spec.foreground} tokens={pl.tokens} sideHint={fgSideHint} parallaxX={parallaxX} zoomK={fgZoomK} seed={fgSeed} /> : null}
       {otsActive && people[otsActive.otherIdx] ? <OtsAmorce who={people[otsActive.otherIdx]!.who} side={otsActive.side} shiftX={parallaxX * 0.4} t={t} /> : null}
       {isPov ? <PovHands who={povOwner >= 0 ? people[povOwner]?.who : undefined} heldNode={povHeldNode} shiftX={parallaxX * 0.3} t={t} /> : null}
+      {spec.particles ? <AmbientParticles kind={spec.particles} t={t} /> : null}
+      {spec.spotlight ? <SpotlightOverlay {...(spec.spotlight === true ? {} : spec.spotlight)} t={t} /> : null}
+      {spec.speedlines ? <SpeedLines {...(spec.speedlines === true ? {} : spec.speedlines)} t={t} /> : null}
       {spec.burst ? <ShockBurst {...spec.burst} t={t} /> : null}
       {spec.stamp ? <StampCard {...spec.stamp} t={t} /> : null}
       {spec.tag ? <ValueTag {...spec.tag} t={t} /> : null}
@@ -1085,14 +1096,17 @@ const PhoneScreenUI: React.FC<{ spec: PhoneSpec; t: number; W: number; H: number
   };
   const heightOf = (l: ReturnType<typeof layout>) => l.blocks.reduce((sum, b) => sum + b.h + l.gap, 0);
   const plain = layout(fs);
-  const grown = layout(fs * clamp((room * 0.55) / Math.max(1, heightOf(plain)), 1, 1.6));
-  const L = heightOf(grown) <= room * 0.8 ? grown : plain;
+  const grown = layout(fs * clamp((room * 0.58) / Math.max(1, heightOf(plain)), 1, 1.85));
+  const L = heightOf(grown) <= room * 0.82 ? grown : plain;
   const cf = L.cf;
   const lineH = L.lineH;
   const gap = L.gap;
   const blocks = L.blocks.filter((b) => t >= b.m.at);
   const total = blocks.reduce((sum, b) => sum + b.h + gap, 0);
-  let y = headerH + fs * 0.6 + (room - total);
+  // Short 1-2 bubble chats sit centred in the upper-middle screen (readable + clears lower-third subtitles, no huge black void!)
+  let y = blocks.length <= 2 && total < room * 0.48
+    ? headerH + fs * 0.6 + (room - total) * 0.36
+    : headerH + fs * 0.6 + Math.max(0, room - total);
   const typed = spec.typing ? spec.typing.text.slice(0, Math.floor(spec.typing.text.length * clamp((t - spec.typing.at) / (spec.typing.dur ?? 30), 0, 1))) : '';
   return (
     <g>
@@ -1404,7 +1418,7 @@ export const exchange = (giver: FaceOffSide, receiver: FaceOffSide, opts: Exchan
         hold: G.hold ?? opts.item,
         act: G.act ?? 'hand-over',
         from: G.from ?? from,
-        beats: [...(G.beats ?? []), { at: handAt, hold: null, act: 'idle' }].sort((a, b) => a.at - b.at),
+        beats: [...(G.beats ?? []), { at: handAt, hold: null, act: 'idle' as const }].sort((a, b) => a.at - b.at),
       }
     : {
         ...G,
@@ -1418,8 +1432,8 @@ export const exchange = (giver: FaceOffSide, receiver: FaceOffSide, opts: Exchan
         act: R.act ?? 'idle',
         beats: [
           ...(R.beats ?? []),
-          { at: Math.max(0, handAt - 8), reach: { to: giverIdx, part: 'hand' } },
-          { at: handAt, hold: opts.item, act: 'hold', reach: null },
+          { at: Math.max(0, handAt - 8), reach: { to: giverIdx, part: 'hand' as const } },
+          { at: handAt, hold: opts.item, act: 'hold' as const, reach: null },
         ].sort((a, b) => a.at - b.at),
       }
     : {

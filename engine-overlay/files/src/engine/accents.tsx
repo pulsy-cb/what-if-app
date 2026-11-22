@@ -1064,8 +1064,16 @@ export const EPISODE_LOOKS: Record<string, NarrativeLookDef> = {
 
   /** Cold eerie nightmare / lie / betrayal tone */
   nightmare: {
-    grade: (lv) => `saturate(${1 - 0.35 * lv}) hue-rotate(${-24 * lv}deg) contrast(${1 + 0.2 * lv}) brightness(${1 - 0.08 * lv})`,
-    jitter: 3.5,
+    grade: (lv) => `saturate(${1 - 0.35 * lv}) hue-rotate(${-24 * lv}deg) contrast(${1 + 0.22 * lv}) brightness(${1 - 0.14 * lv})`,
+    jitter: 2.8,
+    Overlay: ({ f }) => {
+      const pulse = 0.22 + 0.08 * Math.sin(f * 0.18);
+      return (
+        <g pointerEvents="none">
+          <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} fill="none" stroke="#081326" strokeWidth={90} opacity={pulse} />
+        </g>
+      );
+    },
   },
 
   /** VHS time-bend / rewind look */
@@ -1386,6 +1394,136 @@ export const counterShot = (spec: CounterShotSpec): React.FC<{ t: number; len: n
   return CounterComp;
 };
 
+export type SpeedLinesSpec = {
+  at?: number;
+  dur?: number;
+  color?: string;
+  intensity?: number;
+};
+
+/** Kinetic animated manga/action radial speed lines around the frame edges (never obscures faces at center). */
+export const SpeedLines: React.FC<SpeedLinesSpec & { t: number }> = ({ at = 0, dur, color = '#FFF5E0', intensity = 0.65, t }) => {
+  const dt = t - at;
+  if (dt < 0) return null;
+  if (dur !== undefined && dt > dur) return null;
+  const fade = dur !== undefined && dt > dur - 5 ? clamp01((dur - dt) / 5) : clamp01((dt + 1) / 3);
+  const cx = VB.x + VB.w / 2;
+  const cy = VB.y + VB.h / 2;
+  const rays = 32;
+  const jitterSeed = Math.floor(t / 2);
+  return (
+    <g opacity={intensity * fade} pointerEvents="none">
+      {Array.from({ length: rays }, (_, i) => {
+        const a = (i / rays) * Math.PI * 2 + (((i * 19 + jitterSeed * 7) % 9) - 4) * 0.008;
+        const innerK = 0.36 + (((i * 23 + jitterSeed * 13) % 10) / 10) * 0.14;
+        const spread = i % 3 === 0 ? 0.022 : 0.011;
+        const x0 = cx + Math.cos(a) * VB.w * innerK;
+        const y0 = cy + Math.sin(a) * VB.h * innerK;
+        const x1 = cx + Math.cos(a - spread) * VB.w * 0.78;
+        const y1 = cy + Math.sin(a - spread) * VB.h * 0.78;
+        const x2 = cx + Math.cos(a + spread) * VB.w * 0.78;
+        const y2 = cy + Math.sin(a + spread) * VB.h * 0.78;
+        return <polygon key={i} points={`${x0},${y0} ${x1},${y1} ${x2},${y2}`} fill={color} />;
+      })}
+    </g>
+  );
+};
+
+export type SpotlightSpec = {
+  /** Center X in screen space (default frame center 960) */
+  x?: number;
+  /** Center Y in screen space (default 540) */
+  y?: number;
+  /** Radius of lit center (default 360) */
+  r?: number;
+  /** Outside darkness opacity 0..0.92 (default 0.68) */
+  darkness?: number;
+  color?: string;
+  at?: number;
+};
+
+/** Dramatic spotlight / flashlight focus cone dimming the edges to isolate a character, secret door, or reveal. */
+export const SpotlightOverlay: React.FC<SpotlightSpec & { t: number }> = ({
+  x = VB.x + VB.w / 2,
+  y = VB.y + VB.h * 0.48,
+  r = PORTRAIT ? 340 : 420,
+  darkness = 0.68,
+  color = '#070914',
+  at = 0,
+  t,
+}) => {
+  const dt = t - at;
+  if (dt < 0) return null;
+  const enter = easeOut3(dt / 8);
+  const id = makeInsertId('spot', `${Math.round(x)}_${Math.round(y)}`);
+  const rx = ((x - VB.x) / VB.w) * 100;
+  const ry = ((y - VB.y) / VB.h) * 100;
+  const rPct = Math.round((r / Math.min(VB.w, VB.h)) * 95);
+  return (
+    <g opacity={enter} pointerEvents="none">
+      <defs>
+        <radialGradient id={id} cx={`${rx}%`} cy={`${ry}%`} r={`${Math.max(24, rPct)}%`}>
+          <stop offset="0%" stopColor={color} stopOpacity={0} />
+          <stop offset="65%" stopColor={color} stopOpacity={darkness * 0.35} />
+          <stop offset="100%" stopColor={color} stopOpacity={darkness} />
+        </radialGradient>
+      </defs>
+      <rect x={VB.x - 40} y={VB.y - 40} width={VB.w + 80} height={VB.h + 80} fill={`url(#${id})`} />
+    </g>
+  );
+};
+
+export type ParticleKind = 'dust' | 'rain' | 'snow' | 'embers' | 'sparkles';
+
+/** Subtle deterministic atmospheric particles in screen space (zero jitter, seamless across frames). */
+export const AmbientParticles: React.FC<{ kind: ParticleKind; t: number }> = ({ kind, t }) => {
+  const count = kind === 'rain' ? 28 : kind === 'dust' ? 14 : 18;
+  return (
+    <g pointerEvents="none">
+      {Array.from({ length: count }, (_, i) => {
+        const seed = i * 137 + 29;
+        if (kind === 'rain') {
+          const x = VB.x + ((seed * 73 - t * 9) % VB.w + VB.w) % VB.w;
+          const y = VB.y + ((seed * 41 + t * 38) % VB.h + VB.h) % VB.h;
+          return <line key={i} x1={x} y1={y} x2={x - 7} y2={y + 32} stroke="#BFD8F5" strokeWidth={2.2} opacity={0.34} strokeLinecap="round" />;
+        }
+        if (kind === 'embers') {
+          const x = VB.x + ((seed * 61 + Math.sin(t * 0.1 + i) * 28) % VB.w + VB.w) % VB.w;
+          const y = VB.y + ((seed * 89 - t * 6) % VB.h + VB.h) % VB.h;
+          const r = 2.5 + (i % 3) * 1.4;
+          return <circle key={i} cx={x} cy={y} r={r} fill={i % 2 === 0 ? '#FF8A3D' : '#FFE27A'} opacity={0.55} />;
+        }
+        if (kind === 'sparkles') {
+          const x = VB.x + ((seed * 53) % VB.w);
+          const y = VB.y + ((seed * 97 - t * 2.5) % VB.h + VB.h) % VB.h;
+          const tw = 0.25 + 0.65 * Math.abs(Math.sin(t * 0.16 + i * 1.3));
+          const s = 0.22 + (i % 3) * 0.1;
+          return (
+            <path
+              key={i}
+              transform={`translate(${x} ${y}) scale(${s})`}
+              d="M 0 -24 Q 4 -4 24 0 Q 4 4 0 24 Q -4 4 -24 0 Q -4 -4 0 -24 Z"
+              fill="#FFE89E"
+              opacity={tw}
+            />
+          );
+        }
+        if (kind === 'snow') {
+          const x = VB.x + ((seed * 47 + Math.sin(t * 0.07 + i) * 24) % VB.w + VB.w) % VB.w;
+          const y = VB.y + ((seed * 83 + t * 5) % VB.h + VB.h) % VB.h;
+          return <circle key={i} cx={x} cy={y} r={3 + (i % 3) * 1.6} fill="#FFFFFF" opacity={0.55} />;
+        }
+        // dust
+        const x = VB.x + ((seed * 67 + Math.sin(t * 0.04 + i) * 22) % VB.w + VB.w) % VB.w;
+        const y = VB.y + ((seed * 43 + Math.cos(t * 0.03 + i) * 18) % VB.h + VB.h) % VB.h;
+        return <circle key={i} cx={x} cy={y} r={2.2 + (i % 3) * 1.1} fill="#FFF3DC" opacity={0.22} />;
+      })}
+    </g>
+  );
+};
+
+export type PolaroidSubject = 'sleeping' | 'door' | 'couple' | 'family' | 'evidence' | 'silhouette';
+
 export type PolaroidShotSpec = {
   /** Readable caption printed beneath the Polaroid photo */
   caption: string;
@@ -1395,8 +1533,157 @@ export type PolaroidShotSpec = {
   tilt?: number;
   /** Backdrop surface colour (default '#2B2233') */
   bg?: string;
+  /** Built-in illustrated Polaroid photo subject (used when `children` is omitted) */
+  subject?: PolaroidSubject;
   /** Optional custom SVG inside the photo window (centered at 0, 0 in ~520x460 local coords) */
   children?: React.ReactNode | ((t: number, len: number) => React.ReactNode);
+};
+
+function renderPolaroidSubject(subject: PolaroidSubject, w: number, h: number): React.ReactNode {
+  switch (subject) {
+    case 'sleeping':
+      return (
+        <g>
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} fill="#141B30" />
+          <rect x={-w * 0.44} y={h * 0.08} width={w * 0.88} height={h * 0.44} rx={18} fill="#36486E" />
+          <ellipse cx={-w * 0.16} cy={h * 0.06} rx={88} ry={34} fill="#E6E1D6" />
+          <circle cx={-w * 0.14} cy={h * 0.02} r={44} fill="#E5B793" stroke={INK} strokeWidth={4} />
+          <path d={`M ${-w * 0.14 - 42} ${h * 0.02 - 8} Q ${-w * 0.14} ${h * 0.02 - 58} ${-w * 0.14 + 42} ${h * 0.02 - 4} Z`} fill="#3E2A20" />
+          <path d={`M ${-w * 0.14 - 18} ${h * 0.02 + 4} Q ${-w * 0.14 - 10} ${h * 0.02 + 10} ${-w * 0.14 - 2} ${h * 0.02 + 4}`} fill="none" stroke={INK} strokeWidth={3.5} strokeLinecap="round" />
+          <path d={`M ${-w * 0.14 + 6} ${h * 0.02 + 4} Q ${-w * 0.14 + 14} ${h * 0.02 + 10} ${-w * 0.14 + 22} ${h * 0.02 + 4}`} fill="none" stroke={INK} strokeWidth={3.5} strokeLinecap="round" />
+          <rect x={-w * 0.48} y={-h * 0.48} width={w * 0.96} height={h * 0.96} fill="none" stroke="#FF5A4A" strokeWidth={3} strokeDasharray="16 14" opacity={0.45} />
+        </g>
+      );
+    case 'door':
+      return (
+        <g>
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} fill="#1E2433" />
+          <rect x={-96} y={-150} width={192} height={320} rx={6} fill="#090B12" stroke="#4D576E" strokeWidth={8} />
+          <polygon points="-96,-150 48,-132 48,154 -96,170" fill="#5A667D" stroke={INK} strokeWidth={4} />
+          <circle cx={26} cy={14} r={10} fill="#E5C07B" stroke={INK} strokeWidth={3} />
+          <circle cx={72} cy={-16} r={5} fill="#FFE27A" opacity={0.85} />
+          <circle cx={84} cy={-16} r={5} fill="#FFE27A" opacity={0.85} />
+        </g>
+      );
+    case 'couple':
+    case 'family':
+      return (
+        <g>
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} fill="#8DB6D2" />
+          <rect x={-w / 2} y={h * 0.16} width={w} height={h * 0.36} fill="#6E9E62" />
+          <circle cx={w * 0.28} cy={-h * 0.24} r={38} fill="#FFE699" opacity={0.9} />
+          {(subject === 'family' ? [-110, 0, 110] : [-72, 72]).map((px, i) => {
+            const sc = subject === 'family' && i === 1 ? 0.72 : 1;
+            const py = subject === 'family' && i === 1 ? 56 : 24;
+            return (
+              <g key={i} transform={`translate(${px} ${py}) scale(${sc})`}>
+                <path d="M -56 150 Q -52 34 0 32 Q 52 34 56 150 Z" fill={['#3F6A9A', '#D97B59', '#6B8E68'][i % 3]} stroke={INK} strokeWidth={4} />
+                <circle cx={0} cy={-18} r={42} fill={['#E8BD98', '#DFB089', '#E6B994'][i % 3]} stroke={INK} strokeWidth={4} />
+                <path d="M -44 -20 Q -42 -68 0 -68 Q 42 -68 44 -20 Q 10 -44 -44 -20 Z" fill={['#2E221D', '#543828', '#3B2B22'][i % 3]} />
+                <circle cx={-13} cy={-20} r={4.5} fill={INK} />
+                <circle cx={13} cy={-20} r={4.5} fill={INK} />
+                <path d="M -12 -4 Q 0 10 12 -4" fill="none" stroke={INK} strokeWidth={3.5} strokeLinecap="round" />
+              </g>
+            );
+          })}
+        </g>
+      );
+    case 'evidence':
+      return (
+        <g>
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} fill="#252A36" />
+          <rect x={-120} y={-140} width={240} height={280} rx={10} fill="#F5EFE0" stroke={INK} strokeWidth={4} transform="rotate(-6)" />
+          <rect x={-90} y={-105} width={180} height={28} rx={4} fill="#D94848" transform="rotate(-6)" />
+          {[-45, -15, 15, 45, 75].map((ly, i) => (
+            <rect key={i} x={-90} y={ly} width={i % 2 === 0 ? 175 : 130} height={10} rx={5} fill="#8D887E" transform="rotate(-6)" />
+          ))}
+          <circle cx={72} cy={70} r={48} fill="none" stroke="#FFE27A" strokeWidth={8} />
+          <line x1={106} y1={104} x2={156} y2={154} stroke="#FFE27A" strokeWidth={12} strokeLinecap="round" />
+        </g>
+      );
+    case 'silhouette':
+      return (
+        <g>
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} fill="#101524" />
+          <ellipse cx={0} cy={-20} rx={165} ry={175} fill="#29395C" opacity={0.55} />
+          <path d="M -110 220 Q -98 56 0 48 Q 98 56 110 220 Z" fill="#070910" />
+          <circle cx={0} cy={-30} r={62} fill="#070910" />
+          <circle cx={-18} cy={-36} r={5.5} fill="#FFE27A" opacity={0.9} />
+          <circle cx={18} cy={-36} r={5.5} fill="#FFE27A" opacity={0.9} />
+        </g>
+      );
+  }
+}
+
+export type ObjectHeroShotSpec = {
+  /** Built-in tabletop item kind (`'bill'`, `'keys'`, `'ring'`, `'box'`, `'document'`, `'badge'`, `'photo'`, `'glass'`, `'mug'`, `'cash'`, `'pills'`, `'clock'`) */
+  item?: TabletopItemKind;
+  /** Custom hero SVG centered around (0, 0) — rendered over rich radial studio lighting & shadow instead of a bare flat rect */
+  node?: React.ReactNode | ((t: number, len: number) => React.ReactNode);
+  /** Optional short label pill below or above the object */
+  label?: string;
+  /** Optional highlighted value / sub text */
+  sub?: string;
+  /** Visual tone ('dramatic' | 'warm' | 'danger' | 'mystery' | 'clean') */
+  mood?: 'dramatic' | 'warm' | 'danger' | 'mystery' | 'clean';
+  /** Optional impact burst at frame (default false) */
+  burst?: boolean | number;
+  /** Optional stamp or tag */
+  stamp?: StampSpec;
+  tag?: ValueTagSpec;
+  /** Optional color override for built-in item */
+  color?: string;
+};
+
+const HERO_BG: Record<NonNullable<ObjectHeroShotSpec['mood']>, { c0: string; c1: string; accent: string; rays: string }> = {
+  dramatic: { c0: '#2E2547', c1: '#0E0B1A', accent: '#FFE27A', rays: '#FFF3DC' },
+  warm: { c0: '#6E4735', c1: '#231614', accent: '#FFBE6B', rays: '#FFE8C2' },
+  danger: { c0: '#5C1E28', c1: '#17080D', accent: '#FF5A4A', rays: '#FF8A80' },
+  mystery: { c0: '#1D334A', c1: '#09111D', accent: '#7FD4FF', rays: '#BEE8FF' },
+  clean: { c0: '#495874', c1: '#1C2230', accent: '#FFE27A', rays: '#FFFFFF' },
+};
+
+/** High-contrast kinetic hero insert for any key object (replaces bare flat-colour evocation frames). Set `"size": "insert"` in episode.json. */
+export const objectHeroShot = (spec: ObjectHeroShotSpec): React.FC<{ t: number; len: number; f?: number }> => {
+  const pal = HERO_BG[spec.mood ?? 'dramatic'];
+  const bgId = makeInsertId('objBg', `${spec.item ?? 'custom'}:${spec.label ?? ''}`);
+
+  const HeroComp: React.FC<{ t: number; len: number; f?: number }> = ({ t, len }) => {
+    const enter = backOut3(t / 10);
+    const k = len > 0 ? clamp01(t / len) : 0;
+    const zoom = 1 + 0.08 * easeOut3(k);
+    const bob = Math.sin(t / 14) * 6;
+    const cx = 960;
+    const cy = PORTRAIT ? 480 : 520;
+    const content = typeof spec.node === 'function' ? spec.node(t, len) : spec.node;
+    const burstAt = typeof spec.burst === 'number' ? spec.burst : spec.burst ? 2 : null;
+
+    return (
+      <g>
+        <defs>
+          <radialGradient id={bgId} cx="50%" cy="46%" r="62%">
+            <stop offset="0%" stopColor={pal.c0} />
+            <stop offset="100%" stopColor={pal.c1} />
+          </radialGradient>
+        </defs>
+        <rect x={VB.x - 160} y={VB.y - 160} width={VB.w + 320} height={VB.h + 320} fill={`url(#${bgId})`} />
+        <AmbientParticles kind={spec.mood === 'danger' ? 'embers' : spec.mood === 'warm' ? 'sparkles' : 'dust'} t={t} />
+        {burstAt !== null ? <ShockBurst at={burstAt} dur={16} color={pal.rays} t={t} /> : null}
+        {/* Subtle studio pedestal shadow */}
+        <ellipse cx={cx} cy={cy + 190} rx={180 * enter} ry={32 * enter} fill="#000000" opacity={0.42} />
+        {/* Hero object with spring pop + gentle zoom & hover */}
+        <g transform={`translate(${cx} ${cy + bob}) scale(${(0.76 + 0.24 * enter) * zoom})`}>
+          {content ? content : spec.item ? renderTabletopItem({ kind: spec.item, color: spec.color, label: spec.label, sub: spec.sub }, t, len) : null}
+        </g>
+        {spec.label && !spec.item ? (
+          <ValueTag text={spec.label} sub={spec.sub} at={4} pos="top-center" accent={pal.accent} t={t} />
+        ) : null}
+        {spec.stamp ? <StampCard {...spec.stamp} t={t} /> : null}
+        {spec.tag ? <ValueTag {...spec.tag} t={t} /> : null}
+      </g>
+    );
+  };
+  return HeroComp;
 };
 
 /** Tilted Polaroid / press-clipping insert dropping gently into frame (16:9 & 9:16 safe). Set `"size": "insert"` in episode.json. */
@@ -1474,6 +1761,8 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
             <rect x={-photoW / 2} y={photoTop} width={photoW} height={photoH} fill={`url(#${photoId})`} />
             {inner ? (
               <g transform={`translate(0 ${photoCy})`}>{inner}</g>
+            ) : spec.subject ? (
+              <g transform={`translate(0 ${photoCy})`}>{renderPolaroidSubject(spec.subject, photoW, photoH)}</g>
             ) : (
               <g transform={`translate(0 ${photoCy})`}>
                 <circle cx={photoW * 0.22} cy={-photoH * 0.16} r={54} fill="#FFE8B6" opacity={0.75} />

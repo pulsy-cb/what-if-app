@@ -77,9 +77,18 @@ def resolve_cue(cue: Any, words: list[dict], fps: int, segments: list[dict], sho
 
 
 PLACE_ALIASES = {"study": "office", "school": "classroom", "class": "classroom", "road": "street", "yard": "garden"}
-QUIET_FOLEY = {"pop", "paper_land", "clink", "counter_tick", "gasp", "sparkle", "step"}
+QUIET_FOLEY = {"pop", "paper_land", "soft_thud", "clink", "counter_tick", "gasp", "sparkle", "step", "phone_notif", "whoosh_fast"}
 GLASSY = {"glass", "bottle", "mug", "cup", "keys", "key", "plate", "tray", "bucket", "ring", "pills"}
-VFX_CLIP = {"shock": ("gasp", 0.22), "focus": ("sparkle", 0.18), "question": ("pop", 0.14), "anger": ("crack", 0.16), "idea": ("ding", 0.16)}
+PAPER_PROPS = {"paper", "crumpled", "book", "folder", "letter", "bill", "envelope", "document", "card", "cash"}
+VFX_CLIP = {
+    "shock": ("gasp", 0.22),
+    "focus": ("whoosh_fast", 0.16),
+    "question": ("pop", 0.14),
+    "anger": ("crack", 0.18),
+    "sweat": ("gasp", 0.14),
+    "idea": ("ding", 0.18),
+    "sparkle": ("sparkle", 0.16),
+}
 
 
 def _iter_shot_sources(ep_dir: Path) -> list[tuple[str, str]]:
@@ -167,26 +176,57 @@ def code_events(ep_dir: Path, lens: dict[str, int]) -> dict[str, list[list]]:
             if at and kind and kind[2] in VFX_CLIP:
                 add(int(at[1]), VFX_CLIP[kind[2]][0], VFX_CLIP[kind[2]][1])
             if at and re.search(r"\bact:\s*(['\"])(slam|bang)\1", obj):
-                add(int(at[1]) + 6, "land", 0.22)
-        if re.search(r"^\s*\{?[^\n]*\bact:\s*(['\"])(slam|bang)\1", code, re.M) and not any(e[1] == "land" for e in evs):
-            add(6, "land", 0.22)
+                add(int(at[1]) + 6, "door_slam", 0.24)
+            if at and re.search(r"\bact:\s*(['\"])(slap|punch|push)\1", obj):
+                add(int(at[1]) + 5, "slap_hit", 0.28)
+            if at and re.search(r"\bshake:\s*[1-9]", obj):
+                add(int(at[1]), "boom_impact", 0.24)
+            if at and re.search(r"\bcut:\s*true\b", obj):
+                add(int(at[1]), "whoosh_fast", 0.16)
+        if re.search(r"^\s*\{?[^\n]*\bact:\s*(['\"])(slam|bang)\1", code, re.M) and not any(e[1] == "door_slam" for e in evs):
+            add(6, "door_slam", 0.24)
+        if re.search(r"^\s*\{?[^\n]*\bact:\s*(['\"])(slap|punch|push)\1", code, re.M) and not any(e[1] == "slap_hit" for e in evs):
+            add(6, "slap_hit", 0.28)
+        if re.search(r"\bmove:\s*(['\"])whip\1", code):
+            add(1, "whoosh_fast", 0.18)
         what = re.search(r"\bhold:\s*(?:\{\s*what:\s*)?(['\"])([\w-]+)\1", code)
-        glassy = bool(what and what[2] in GLASSY)
+        held_name = what[2] if what else ""
+        glassy = held_name in GLASSY
+        papery = held_name in PAPER_PROPS
         m = re.search(r"\brelease:\s*\{([^{}]*)\}", code)
         if m:
             at = re.search(r"\bat:\s*(\d+)", m[1])
             thrown = re.search(r"how:\s*(['\"])(throw|drop)\1", m[1])
             dur = re.search(r"\bdur:\s*(\d+)", m[1])
             land_at = (int(at[1]) if at else 20) + (int(dur[1]) if dur else 14 if thrown else 0)
-            add(land_at, "shatter" if glassy and thrown else "clink" if glassy else "paper_land", 0.24)
+            clip_land = "shatter" if (glassy and thrown) else "clink" if glassy else "paper_land" if papery else "soft_thud"
+            add(land_at, clip_land, 0.24)
         if re.search(r"\bwalkTo:", code):
             for k in (3, 16):
                 if k < n - 6:
                     add(k, "step", 0.16)
         if "phoneShot(" in code:
-            add(6, "pop", 0.22)
+            msg_ats = [int(x) for x in re.findall(r"\bfrom:\s*['\"]?(?:in|out|other|me|them)['\"]?[^{}]*?\bat:\s*(\d+)", code)]
+            if msg_ats:
+                for ma in msg_ats[:2]:
+                    add(ma, "phone_notif", 0.22)
+            elif re.search(r"\bnotif|alert|banner|notification", code, re.I):
+                add(4, "phone_vibrate", 0.24)
+            else:
+                add(6, "phone_notif", 0.22)
+        if "polaroidShot(" in code:
+            add(5, "camera_shutter", 0.24)
+        if "screenShot(" in code:
+            add(2, "alarm_beep" if re.search(r"alert|alerte|warning|danger", code, re.I) else "cctv_static", 0.20)
+        if "objectHeroShot(" in code:
+            add(2, "whoosh_fast", 0.20)
         if "tabletopShot(" in code:
-            add(3, "clink" if re.search(r"kind:\s*(['\"])(mug|glass|keys|ring|pills)\1", code) else "paper_land", 0.22)
+            if re.search(r"kind:\s*(['\"])(mug|glass|keys|ring|pills)\1", code):
+                add(3, "clink", 0.22)
+            elif re.search(r"kind:\s*(['\"])(document|bill|envelope|cash|card|badge|photo)\1", code):
+                add(3, "paper_land", 0.20)
+            else:
+                add(3, "soft_thud", 0.20)
         if evs:
             # A short shot carries one sound, the one that matters most; under three seconds, two. Short formats ran at
             # 32 to 39 sounds a minute, one every 1.7 s (2026-11-17), and the ear stops telling them apart.
@@ -200,7 +240,8 @@ def auto_sound(ep: dict, tl: dict, ep_dir: Path, shots: list[dict], title_idx: i
     """The studio's own sound: ambience by the real place of each shot, then the sounds the code of the shots asks for."""
     places = real_places(ep_dir)
     located = [{**s, "set": places.get(str(s.get("id")), s.get("set", ""))} for s in shots]
-    snd = build_default_sound(located, title_idx, ep.get("edit") or [], ep.get("fx") or [])
+    mood = str(ep.get("mood") or "mystery").lower()
+    snd = build_default_sound(located, title_idx, ep.get("edit") or [], ep.get("fx") or [], mood=mood)
     lens = {str(s.get("shot")): int(s.get("b", 0)) - int(s.get("a", 0)) for s in (tl.get("segments") or []) if s.get("shot")}
     for s in tl.get("shots") or []:
         lens.setdefault(str(s.get("id")), int(s.get("len") or 60))
@@ -211,6 +252,8 @@ def auto_sound(ep: dict, tl: dict, ep_dir: Path, shots: list[dict], title_idx: i
     for e in added:
         if e[1] in LIBRARY_CLIPS:
             snd["clips"][e[1]] = LIBRARY_CLIPS[e[1]]
+    if ep.get("music") is not True:
+        snd.pop("music", None)
     return snd
 
 
@@ -257,7 +300,7 @@ def build_subtitles(words: list[dict], fps: int, total: int, max_words: int = 2,
     return out
 
 
-def duck_under_words(x: np.ndarray, words: list[dict], depth_db: float = -5.0) -> np.ndarray:
+def duck_under_words(x: np.ndarray, words: list[dict], depth_db: float = -7.5) -> np.ndarray:
     """A music bed goes down while someone speaks and comes back in the silences (0.35 s and more)."""
     if not len(x) or not words:
         return x
@@ -322,28 +365,76 @@ def loudness(path: Path) -> tuple[float, float]:
     return f(i), f(p)
 
 
+def _candidate_lib_dirs(lib_dir: Path) -> list[Path]:
+    dirs = [lib_dir]
+    skill_env = os.environ.get("WHATIF_SKILL_DIR")
+    if skill_env:
+        dirs.append(Path(skill_env) / "studio" / "library" / "sfx")
+    shared_host = Path("/home/azy/Musique/2d/what-if-animation/studio/library/sfx")
+    if shared_host not in dirs:
+        dirs.append(shared_host)
+    return [d for d in dirs if d.is_dir()]
+
+
 def find_library_clip(lib_dir: Path, name: str, prompt: str, secs: float, allow_fuzzy: bool = True) -> Path | None:
+    search_dirs = _candidate_lib_dirs(lib_dir)
     h = hashlib.sha1(f"{prompt}|{secs}".encode()).hexdigest()[:8]
-    exact = lib_dir / f"{name}-{h}.mp3"
-    if exact.is_file():
-        return exact
+    for d in search_dirs:
+        exact = d / f"{name}-{h}.mp3"
+        if exact.is_file():
+            return exact
     # Prefix match on clip name ONLY when prompt is empty or matches the built-in LIBRARY_CLIPS prompt
     builtin = LIBRARY_CLIPS.get(name)
     if not prompt or (builtin and prompt.strip() == str(builtin[0]).strip()):
-        prefix_matches = sorted(lib_dir.glob(f"{name}-*.mp3"))
-        if prefix_matches:
-            return prefix_matches[0]
+        for d in search_dirs:
+            prefix_matches = sorted(d.glob(f"{name}-*.mp3"))
+            if prefix_matches:
+                return prefix_matches[0]
     if not allow_fuzzy:
         return None
     # Keyword match against cached library names (offline fallback when ElevenLabs is unavailable)
     lower = f"{name} {prompt}".lower()
     synonyms = {
+        "bed_tension": ["bed_tension", "suspense", "horror underscore"],
+        "bed_mystery": ["bed_mystery", "mystery underscore"],
+        "bed_warm": ["bed_warm", "warm underscore", "felt piano"],
+        "bed_quirky": ["bed_quirky", "quirky underscore"],
         "music": ["music", "bed", "loop", "bgm"],
-        "room_tone": ["room", "ambient", "tone", "indoor", "study", "hospital", "corridor"],
+        "amb_restaurant": ["amb_restaurant", "restaurant", "cutlery", "cafeteria"],
+        "amb_supermarket": ["amb_supermarket", "supermarket", "grocery", "store"],
+        "amb_vehicle": ["amb_vehicle", "bus", "vehicle", "cabin", "engine"],
+        "amb_hospital": ["amb_hospital", "hospital"],
+        "amb_night_tension": ["amb_night_tension", "night room", "eerie"],
+        "amb_street": ["amb_street", "sidewalk", "traffic"],
+        "room_tone": ["room", "ambient", "tone", "indoor", "study", "corridor"],
         "class_murmur": ["class", "school", "murmur", "whisper", "crowd"],
         "roof_wind": ["wind", "roof", "breeze", "city", "outdoor", "street", "park"],
+        "sub_drop": ["sub_drop", "sub-bass", "drop impact"],
+        "boom_impact": ["boom_impact", "punchy", "zoom impact"],
         "title_boom": ["title", "boom", "impact"],
-        "fall_whoosh": ["whoosh", "swoosh", "fall", "swipe"],
+        "whoosh_fast": ["whoosh_fast", "whoosh", "swoosh", "swipe", "transition"],
+        "whoosh_heavy": ["whoosh_heavy", "heavy whoosh"],
+        "riser_tension": ["riser", "swell", "crescendo"],
+        "fall_whoosh": ["fall", "drop whoosh"],
+        "slap_hit": ["slap", "hit", "punch"],
+        "vinyl_stop": ["vinyl", "scratch", "record"],
+        "heartbeat_loop": ["heartbeat", "heart beat"],
+        "phone_vibrate": ["vibrate", "buzz"],
+        "phone_notif": ["phone_notif", "notification", "notif", "ping"],
+        "msg_sent": ["msg_sent", "outgoing"],
+        "camera_shutter": ["shutter", "polaroid", "camera", "photo"],
+        "cctv_static": ["cctv", "static", "surveillance"],
+        "cash_beep": ["cash", "barcode", "scanner", "register"],
+        "heart_monitor": ["ecg", "heart_monitor"],
+        "alarm_beep": ["alarm", "warning beep"],
+        "door_creak": ["creak", "wardrobe", "closet"],
+        "door_slam": ["door_slam", "slam", "bang"],
+        "soft_thud": ["soft_thud", "thud", "apple", "drop"],
+        "car_brake": ["brake", "tire", "screech"],
+        "siren_distant": ["siren", "police"],
+        "crowd_gasp": ["crowd_gasp"],
+        "gavel_hit": ["gavel", "courtroom", "judge"],
+        "chair_scrape": ["chair", "scrape"],
         "paper_land": ["paper", "sheet", "page", "card", "cut", "rustle", "letter", "dossier", "envelope"],
         "select_draw": ["draw", "write", "pen", "line", "select", "chalk"],
         "copy_click": ["click", "tap", "button", "keyboard"],
@@ -351,26 +442,30 @@ def find_library_clip(lib_dir: Path, name: str, prompt: str, secs: float, allow_
         "counter_tick": ["tick", "count", "number", "calc"],
         "clock_back": ["clock", "flashback", "memory", "time"],
         "power_hum": ["hum", "drone", "energy", "monitor"],
-        "drone_hit": ["dark", "turn", "ominous", "sting", "hit", "tension"],
+        "drone_hit": ["dark", "turn", "ominous", "sting", "tension"],
         "switch_off": ["switch", "off", "end", "stop", "door"],
         "clink": ["clink", "mug", "cup", "glass", "key", "ring", "coin"],
         "shatter": ["shatter", "smash", "break"],
-        "crack": ["crack", "snap", "slap"],
+        "crack": ["crack", "snap"],
         "gasp": ["gasp", "breath", "shock", "startle"],
         "laugh": ["laugh", "giggle"],
         "step": ["step", "footstep", "walk", "shoe"],
-        "buzzer": ["buzzer", "wrong", "alarm", "error"],
+        "buzzer": ["buzzer", "wrong", "error"],
         "ding": ["ding", "bell", "correct", "check"],
         "sparkle": ["sparkle", "magic", "chime", "shine"],
         "pop": ["pop", "bubble", "notify", "message"],
     }
     for lib_name, words_list in synonyms.items():
         if any(w in lower for w in words_list):
-            cands = sorted(lib_dir.glob(f"{lib_name}-*.mp3"))
-            if cands:
-                return cands[0]
-    cands = sorted(lib_dir.glob("pop-*.mp3"))
-    return cands[0] if cands else None
+            for d in search_dirs:
+                cands = sorted(d.glob(f"{lib_name}-*.mp3"))
+                if cands:
+                    return cands[0]
+    for d in search_dirs:
+        cands = sorted(d.glob("pop-*.mp3"))
+        if cands:
+            return cands[0]
+    return None
 
 
 def generate_missing_elevenlabs_clip(lib_dir: Path, name: str, prompt: str, secs: float, api_key: str) -> Path | None:
@@ -548,18 +643,13 @@ def main(argv: list[str]) -> int:
     for name, spec in (S.get("clips") or {}).items():
         prompt = str(spec[0]) if isinstance(spec, list) and spec else str(name)
         secs = float(spec[1]) if isinstance(spec, list) and len(spec) > 1 else 1.0
-        h = hashlib.sha1(f"{prompt}|{secs}".encode()).hexdigest()[:8]
-        exact = lib_dir / f"{name}-{h}.mp3"
-        builtin_spec = LIBRARY_CLIPS.get(name)
-        is_builtin_prompt = not prompt or (builtin_spec is not None and prompt.strip() == str(builtin_spec[0]).strip())
-        direct_prefix = sorted(lib_dir.glob(f"{name}-*.mp3")) if is_builtin_prompt else []
-        p: Path | None = exact if exact.is_file() else (direct_prefix[0] if direct_prefix else None)
+        p = find_library_clip(lib_dir, name, prompt, secs, allow_fuzzy=False)
         if p is None and api_key and not dry:
             p = generate_missing_elevenlabs_clip(lib_dir, name, prompt, secs, api_key)
             if p is not None:
                 generated_count += 1
         if p is None:
-            p = find_library_clip(lib_dir, name, prompt, secs)
+            p = find_library_clip(lib_dir, name, prompt, secs, allow_fuzzy=True)
             if p is not None:
                 swapped = p.name.rsplit("-", 1)[0]
                 print(f"[sfx] '{name}' is not in the library and was not generated: '{swapped}' plays in its place")
@@ -607,8 +697,11 @@ def main(argv: list[str]) -> int:
     has_music = False
     if isinstance(M, dict) and M.get("clip"):
         m_clip_name = str(M.get("clip"))
-        if m_clip_name not in clips and "music" in LIBRARY_CLIPS:
-            p = find_library_clip(lib_dir, m_clip_name, LIBRARY_CLIPS["music"][0], LIBRARY_CLIPS["music"][1], allow_fuzzy=False)
+        if m_clip_name not in clips:
+            m_spec = LIBRARY_CLIPS.get(m_clip_name) or LIBRARY_CLIPS.get("music")
+            p = find_library_clip(lib_dir, m_clip_name, m_spec[0], m_spec[1], allow_fuzzy=False) if m_spec else None
+            if p is None and m_clip_name != "music" and "music" in LIBRARY_CLIPS:
+                p = find_library_clip(lib_dir, "music", LIBRARY_CLIPS["music"][0], LIBRARY_CLIPS["music"][1], allow_fuzzy=False)
             if p is not None:
                 x = decode(p)
                 clips[m_clip_name] = x / max(1e-9, float(np.abs(x).max()))

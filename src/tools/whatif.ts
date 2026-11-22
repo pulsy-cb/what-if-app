@@ -467,7 +467,7 @@ export function portraitFramingErrors(
   const usesCamT = /\bcamT\s*\(/.test(shotsSource);
   for (const id of ids) {
     const body = checkBodies[id] ?? '';
-    if (!body || /\b(?:shot|phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(body)) continue;
+    if (!body || /\b(?:shot|phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(body)) continue;
     const size = String(epShots[id]?.size ?? '').toLowerCase();
     if (size.includes('establishing') || size.includes('title')) continue;
     let badZoom: { y: number; z: number } | null = null;
@@ -673,7 +673,7 @@ export function openingErrors(
   const shows = (id: string): boolean => {
     const body = bodies[id] ?? '';
     const size = String(epShots[id]?.size ?? '').toLowerCase();
-    if (size.includes('insert') || size.includes('macro') || /\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(body)) return true;
+    if (size.includes('insert') || size.includes('macro') || /\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(body)) return true;
     if (/\b(?:actPose|poseAt|grabAt|walkPose|handRProp|throwAt)\s*\(|<Duo\b|\bduo\s*:/.test(body)) return true;
     const acts = [...body.matchAll(/\bact\s*:\s*['"]([\w-]+)['"]/g)].map((m) => m[1]!.toLowerCase());
     return acts.some((a) => !OPENING_PASSIVE_ACTS.has(a)) || /\bact\s*:\s*\{/.test(body);
@@ -878,7 +878,7 @@ export function shotsAudit(
     const size = String(epShot.size ?? sh.size ?? '').toLowerCase();
     const note = String(epShot.note ?? '');
     const isTitle = size.includes('title') || /<(?:TitleCard|HookTitle)\b|\btitle\s*:\s*\{/.test(body);
-    const isPhoneOrTabletop = /\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(body);
+    const isPhoneOrTabletop = /\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(body);
     const isInsert = size.includes('insert') || size.includes('macro') || isPhoneOrTabletop;
     // an establishing wide or an empty-room beat may hold no character: the line is about the place, not a person
     const isEstablishing = size.includes('establishing') || size.includes('empty') || size.includes('detail');
@@ -931,7 +931,7 @@ export function shotsAudit(
       /\bturnAt\b|\bact\s*[:=]|<Duo\b|\bduo\s*:/.test(body) ||
       // shot(), phoneShot(), and tabletopShot() push in slowly unless told to hold
       ((/\bshot\s*\(/.test(body) || /<(?:Shot|shot)\b/.test(body)) && !/\bmove\s*[=:]\s*['"]still['"]/.test(body)) ||
-      (/\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(body) && (!/\bpush\s*:\s*false\b/.test(body) || /\b(messages|notify|typing|hands|items|tag|stamp|amount|from|to|caption)\s*:/.test(body)));
+      (/\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(body) && (!/\bpush\s*:\s*false\b/.test(body) || /\b(messages|notify|typing|hands|items|item|node|tag|stamp|amount|from|to|caption)\s*:/.test(body)));
     if (!hasMotion) {
       errors.push(`${id} is static: give someone an act, let shot() move the camera (no move: 'still'), or animate with kf(t, ...), poseAt(t, ...), faceAt(t, ...) or DrawOn`);
     }
@@ -1012,9 +1012,30 @@ export function shotsAudit(
     if (x640 >= 2 && x960 === 0) {
       errors.push(`${id} centres its elements at x≈640–660 on a 1920x1080 canvas (leaving the right half empty): centre around x=960`);
     }
+    // Lot 5 pre-render coherence checks: emotion mismatch on trauma/shock beats & 9:16 off-screen floor props
+    const shotNote = String(epShots[id]?.note ?? '').toLowerCase();
+    const isTraumaBeat = /\b(?:gifl[ée]|effondr[ée]|cardiaque|terreur|horreur|pleur|hurlait|hurle|panique|slapped|screamed|collapsed|terrified)\b/.test(shotNote);
+    if (isTraumaBeat && /\bface\s*:\s*['"]happy['"]/.test(body) && !/\bbeats\s*:/.test(body)) {
+      errors.push(`${id} sets face: 'happy' on a shock/distress beat ("${String(epShots[id]?.note ?? '').slice(0, 60)}"): match the character's face to the scene ('shock', 'scared', 'sad', 'angry', 'worried').`);
+    }
+    if (projectAspect(projectRoot, episode) === '9:16' && /\bprops\s*:\s*\[/.test(body)) {
+      for (const pm of body.matchAll(/\bprops\s*:\s*\[[^\]]*?\bat\s*:\s*\{\s*u\s*:\s*(-?\d*\.?\d+)/g)) {
+        const pu = Number(pm[1]);
+        if (pu < 0.1 || pu > 0.9) {
+          errors.push(`${id} places a floor prop at u=${pu} in 9:16 (outside the visible 0.12..0.88 portrait crop): pull it inside u 0.2..0.8 so the key object is never cut off the edge.`);
+        }
+      }
+    }
   }
 
-  // Fast isolated child-process SSR smoke test (catches runtime TypeErrors/ReferenceErrors without ever running untrusted code inside the server process)
+  // Night-mood coherence: a story marked time="night" must set mood/time: 'night' or 'dusk' on at least one place()
+  if (String(episode?.time ?? '').toLowerCase() === 'night' && /\bplace\s*\(/.test(shotsSource)) {
+    if (!/\b(?:mood|time)\s*:\s*['"](?:night|dusk)['"]/.test(shotsSource)) {
+      errors.push(
+        `episode.json.time is "night" but none of the place(...) calls use { time: 'night' } (or { mood: 'night' }): pass { time: 'night' } on night rooms so windows show night sky & lamps instead of bright daylight.`,
+      );
+    }
+  }
   try {
     const nm = path.join(projectRoot, 'node_modules');
     if (fs.existsSync(path.join(nm, 'typescript')) && fs.existsSync(path.join(nm, 'react-dom'))) {
@@ -1195,9 +1216,9 @@ process.stdout.write(JSON.stringify({ errors, framing }));
   // reading of who is on screen (telephone-salon, 2026-11-10: 0 shot() in 36 shots). Inserts may stay hand-made.
   if (fs.existsSync(path.join(projectRoot, 'src', 'engine', 'shot.tsx'))) {
     const framed = wanted.filter(
-      (id) => bodies[id] && !/^(insert|establishing)$/.test(String(epShots[id]?.size ?? '')) && !/\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(bodies[id]!),
+      (id) => bodies[id] && !/^(insert|establishing)$/.test(String(epShots[id]?.size ?? '')) && !/\b(?:phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(bodies[id]!),
     );
-    const byHand = framed.filter((id) => !/\b(?:shot|phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot)\s*\(/.test(bodies[id]!));
+    const byHand = framed.filter((id) => !/\b(?:shot|phoneShot|tabletopShot|screenShot|notifShot|counterShot|polaroidShot|objectHeroShot)\s*\(/.test(bodies[id]!));
     if (framed.length >= 6 && byHand.length > Math.floor(framed.length / 2)) {
       errors.push(
         `${byHand.length}/${framed.length} shots with people are written by hand instead of shot({...}) (${byHand.slice(0, 10).join(', ')}): rewrite them as export const Sx = shot({ place, people, cam, beats }) — shot() frames 9:16 correctly, seats people on real chairs and lets the audit and the reviewer see who is on screen. Keep hand-written code for what shot() cannot draw (a phone screen, a diagram), at most half the shots.`,

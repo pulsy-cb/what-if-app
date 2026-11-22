@@ -22,26 +22,6 @@ type PatchGroup = { file: string; marker: string; ops: Op[]; optional?: boolean 
 
 const PATCHES: PatchGroup[] = [
   {
-    // an older engine draws every shot in a 1920 x 1080 viewBox: a 9:16 episode would fill only the top of its frame
-    file: 'src/engine/episode.tsx',
-    marker: 'IS_PORTRAIT',
-    ops: [
-      {
-        kind: 'after',
-        anchor: "from 'remotion';\n",
-        insert:
-          "import { STUDIO } from '../studio.config';\n\n" +
-          "// World space is always centred at (960, 540). A 9:16 frame shows 900 x 1600 of it, framing the room's back wall.\n" +
-          'const IS_PORTRAIT = STUDIO.height > STUDIO.width;\n' +
-          'const VB = IS_PORTRAIT ? { x: 510, y: -260, w: 900, h: 1600 } : { x: 0, y: 0, w: 1920, h: 1080 };\n' +
-          'const VIEW_BOX = `${VB.x} ${VB.y} ${VB.w} ${VB.h}`;\n',
-      },
-      { kind: 'replace', find: '<svg width={1920} height={1080} viewBox="0 0 1920 1080"', replace: '<svg width={STUDIO.width} height={STUDIO.height} viewBox={VIEW_BOX}', count: 3 },
-      { kind: 'replace', find: '<rect width="1920" height="1080" fill="url(#epVig)" />', replace: '<rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} fill="url(#epVig)" />', count: 1 },
-      { kind: 'replace', find: '<rect width="1920" height="1080" filter="url(#epGrain)" />', replace: '<rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} filter="url(#epGrain)" />', count: 1 },
-    ],
-  },
-  {
     // a tall 9:16 frame reaches below the room's near plane: keep the floor darkening there (no light band)
     file: 'src/engine/furnish.tsx',
     marker: 'below the near plane (only a tall 9:16 frame reaches it)',
@@ -120,37 +100,9 @@ const PATCHES: PatchGroup[] = [
     ops: [{ kind: 'after', anchor: "export * from './furnish';\n", insert: "export * from './shot';\n" }],
   },
   {
-    // built-in narrative episode looks (memory, tension, revelation, nightmare, rewind) work out of the box when timeline segments set `look`
-    file: 'src/engine/episode.tsx',
-    marker: 'EPISODE_LOOKS',
-    ops: [
-      { kind: 'after', anchor: "import { SetDefs } from './light';\n", insert: "import { EPISODE_LOOKS } from './accents';\n" },
-      {
-        kind: 'replace',
-        find: 'const def = run ? looks[run.look] : undefined;',
-        replace: 'const def = run ? (looks[run.look] ?? EPISODE_LOOKS[run.look]) : undefined;',
-        count: 1,
-      },
-    ],
-  },
-  {
     file: 'src/engine/index.ts',
     marker: "export * from './accents';",
     ops: [{ kind: 'after', anchor: "export * from './furnish';\n", insert: "export * from './accents';\n" }],
-  },
-  {
-    // narration subtitles drawn over the whole episode from timeline.json `subtitles` (written by pipeline/sfx_run.py)
-    file: 'src/engine/episode.tsx',
-    marker: '<Subtitles tl={tl} f={f} />',
-    ops: [
-      { kind: 'after', anchor: "from 'remotion';\n", insert: "import { Subtitles } from './subtitles';\n" },
-      {
-        kind: 'replace',
-        find: '      {A.voice ? <Audio',
-        replace: '      <Subtitles tl={tl} f={f} />\n      {A.voice ? <Audio',
-        count: 1,
-      },
-    ],
   },
   {
     file: 'src/engine/index.ts',
@@ -161,59 +113,6 @@ const PATCHES: PatchGroup[] = [
     file: 'src/engine/index.ts',
     marker: "export * from './views';",
     ops: [{ kind: 'after', anchor: "export * from './rig';\n", insert: "export * from './views';\n" }],
-  },
-  {
-    // lighten the heavy 55% black vignette and eliminate the 6% white haze grain in Grade so episodes stay crisp and vivid
-    file: 'src/engine/episode.tsx',
-    marker: '0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.015 0',
-    optional: true,
-    ops: [
-      {
-        kind: 'replace',
-        find: '<stop offset="100%" stopColor="#000" stopOpacity={0.55} />',
-        replace: '<stop offset="100%" stopColor="#000" stopOpacity={0.2} />',
-        count: 1,
-      },
-      {
-        kind: 'replace',
-        find: 'values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.06 0"',
-        replace: 'values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.015 0"',
-        count: 1,
-      },
-    ],
-  },
-  {
-    // support short scene-cut dip-to-dark fade transitions in timeline fx (`kind: 'fade'`, default 6 frames centered on `e.f`)
-    file: 'src/engine/episode.tsx',
-    marker: "kind: 'flash' | 'shake' | 'fade'",
-    optional: true,
-    ops: [
-      {
-        kind: 'replace',
-        find: "export type Fx = { f: number; kind: 'flash' | 'shake'; color?: string; o?: number; len?: number; amp?: number };",
-        replace: "export type Fx = { f: number; kind: 'flash' | 'shake' | 'fade'; color?: string; o?: number; len?: number; amp?: number };",
-        count: 1,
-      },
-      {
-        kind: 'replace',
-        find: '        x += Math.sin(f * 2.9) * k;\n        y += Math.cos(f * 3.7) * k * 0.7;\n      }\n    }\n  }',
-        replace:
-          '        x += Math.sin(f * 2.9) * k;\n' +
-          '        y += Math.cos(f * 3.7) * k * 0.7;\n' +
-          '      }\n' +
-          "    } else if (e.kind === 'fade') {\n" +
-          '      const len = Math.max(2, e.len ?? 6);\n' +
-          '      const half = len / 2;\n' +
-          '      const d = Math.abs(f - e.f);\n' +
-          '      if (d < half) {\n' +
-          '        const o = (e.o ?? 0.92) * (1 - d / half);\n' +
-          "        if (!flash || o > flash.o) flash = { color: e.color ?? '#0E0C1E', o };\n" +
-          '      }\n' +
-          '    }\n' +
-          '  }',
-        count: 1,
-      },
-    ],
   },
 ];
 

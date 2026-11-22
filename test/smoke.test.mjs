@@ -585,12 +585,15 @@ test('engine overlay: adds the template classroom and the character views, patch
     assert.match(overlaySummary(dry, false), /would be added/);
 
     const first = applyEngineOverlay(dir);
-    assert.deepEqual(first.patched.sort(), ['src/engine/episode.tsx', 'src/engine/furnish.tsx', 'src/engine/index.ts', 'src/engine/rig.tsx']);
+    assert.deepEqual(first.patched.sort(), ['src/engine/furnish.tsx', 'src/engine/index.ts', 'src/engine/rig.tsx']);
+    assert.ok(first.replaced.includes('src/engine/episode.tsx'), 'episode.tsx is now an owned full overlay file');
     const framed = read(dir, 'src/engine/episode.tsx');
-    assert.equal(framed.split('viewBox={VIEW_BOX}').length - 1, 3, 'every svg of an older engine follows the 9:16 frame');
+    assert.ok(framed.split('viewBox={VIEW_BOX}').length - 1 >= 2, 'episode.tsx svgs follow the 9:16/16:9 VIEW_BOX frame');
     assert.doesNotMatch(framed, /viewBox="0 0 1920 1080"|width="1920"/);
-    assert.match(framed, /^import \{ AbsoluteFill \} from 'remotion';\nimport \{ Subtitles \} from '\.\/subtitles';\nimport \{ STUDIO \} from '\.\.\/studio\.config';\n/);
-    assert.match(framed, /<Subtitles tl=\{tl\} f=\{f\} \/>\n      \{A\.voice \? <Audio/);
+    assert.match(framed, /import \{ Subtitles \} from '\.\/subtitles';/);
+    assert.match(framed, /import \{ STUDIO \} from '\.\.\/studio\.config';/);
+    assert.match(framed, /<Subtitles tl=\{tl\} f=\{f\} \/>/);
+    assert.match(framed, /'whip-left'[\s\S]*'glitch'[\s\S]*'punch'/);
     assert.match(read(dir, 'src/engine/sets/classroom.tsx'), /export const CLASS_DEFAULT/);
     assert.match(read(dir, 'src/engine/views.tsx'), /export const ViewHead/);
     assert.match(read(dir, 'src/engine/index.ts'), /export \* from '\.\/rig';\nexport \* from '\.\/views';\nexport \* from '\.\/furnish';\nexport \* from '\.\/subtitles';\nexport \* from '\.\/accents';\nexport \* from '\.\/shot';\nexport \* from '\.\/rooms';\nexport \* from '\.\/actions';\nexport \* from '\.\/cast';\nexport \* from '\.\/person';\nexport \* from '\.\/stage';\nexport \* from '\.\/pieces';\nexport \* from '\.\/ui';/);
@@ -2955,8 +2958,14 @@ test('step 3 — sfx_run.py: continuous crossfade ambience (>45s without 12.5s d
     // 2. Semantic foley & ambience — zero generic copy_click / paste_pop / select_draw UI cycle
     const usedClips = savedEp.sound.events.map((ev) => ev[1]);
     assert.ok(!usedClips.includes('copy_click') && !usedClips.includes('paste_pop') && !usedClips.includes('select_draw'), `no generic UI clicks (${usedClips.join(', ')})`);
-    assert.ok(usedClips.includes('room_tone') && usedClips.includes('roof_wind'), 'indoor/outdoor ambience beds placed per location');
-    assert.ok(usedClips.includes('paper_land') && usedClips.includes('pop') && usedClips.includes('gasp'), 'semantic prop/phone/shock foley placed');
+    assert.ok(
+      (usedClips.includes('amb_hospital') || usedClips.includes('room_tone')) && (usedClips.includes('amb_street') || usedClips.includes('roof_wind')),
+      `indoor/outdoor ambience beds placed per location (${usedClips.join(', ')})`,
+    );
+    assert.ok(
+      usedClips.includes('paper_land') && (usedClips.includes('phone_notif') || usedClips.includes('pop')) && usedClips.includes('gasp'),
+      `semantic prop/phone/shock foley placed (${usedClips.join(', ')})`,
+    );
 
     // 3. Voice-dominant mix (quiet stems boosted up to 1.4x cap without clipping)
     assert.ok(savedTl.audio.voiceVol >= 0.8 && savedTl.audio.voiceVol <= 1.4, `voiceVol (${savedTl.audio.voiceVol}) within [0.8, 1.4]`);
@@ -4946,9 +4955,12 @@ test('2D engine evolution & pipeline hardening: 6 perspectives (3/4 & side walls
     fs.writeFileSync(path.join(engTmp, 'rig.mjs'), `export const faceAt = () => ({});\n`);
     fs.writeFileSync(
       path.join(engTmp, 'accents.mjs'),
-      `export const HeadVfx = () => null;
+      `export const AmbientParticles = () => null;
+      export const HeadVfx = () => null;
       export const HookTitle = () => null;
       export const ShockBurst = () => null;
+      export const SpeedLines = () => null;
+      export const SpotlightOverlay = () => null;
       export const StampCard = () => null;
       export const ValueTag = () => null;\n`,
     );
@@ -6030,21 +6042,21 @@ ev = snd["events"]
 murmur = [e for e in ev if e[1] == "class_murmur"]
 assert [(e[0], e[4]) for e in murmur] == [("S1", "S2"), ("S3", "S4")], murmur
 assert ["S3+24", "title_boom", 0.34, "peak"] in ev, ev
-assert ["S3+20", "gasp", 0.22] in ev and ["S3+15", "land", 0.22] in ev, ev
+assert ["S3+20", "gasp", 0.22] in ev and ["S3+15", "door_slam", 0.24] in ev, ev
 assert ["S2+30", "counter_tick", 0.18] in ev, ev
 assert ["S4+22", "shatter", 0.24] in ev, ev
 assert [e[0] for e in ev if e[1] == "step"] == ["S1+3", "S1+16"], ev
 # a short shot keeps one sound, the strongest; under three seconds, two; the frames stay in order
 assert [e[1] for e in sfx.code_events(ep_dir, {"S3": 40})["S3"]] == ["title_boom"], sfx.code_events(ep_dir, {"S3": 40})
-assert [e[1] for e in sfx.code_events(ep_dir, {"S3": 60})["S3"]] == ["land", "title_boom"], sfx.code_events(ep_dir, {"S3": 60})
+assert [e[1] for e in sfx.code_events(ep_dir, {"S3": 60})["S3"]] == ["door_slam", "title_boom"], sfx.code_events(ep_dir, {"S3": 60})
 assert len(sfx.code_events(ep_dir, {"S3": 120})["S3"]) == 3
-assert snd["auto"] is True and "shatter" in snd["clips"] and "land" in snd["clips"]
+assert snd["auto"] is True and "shatter" in snd["clips"] and "door_slam" in snd["clips"]
 # a long room: the old murmur ran to the end of the ambience group
 old_style = build_default_sound([{"id": "S1", "set": "classroom"}, {"id": "S2", "set": "office"}, {"id": "S3", "set": "office"}], -1)
 assert [e[4] for e in old_style["events"] if e[1] == "class_murmur"] == ["S2"], old_style["events"]
-# music goes down under the words and comes back in a silence
+# music goes down under the words (-7.5 dB default) and comes back in a silence
 x = sfx.duck_under_words(np.ones(sfx.SR * 4), [{"w": "a", "s": 0.5, "e": 0.9}, {"w": "b", "s": 1.0, "e": 1.6}, {"w": "c", "s": 3.0, "e": 3.5}])
-assert abs(x[int(1.0 * sfx.SR)] - 10 ** (-5 / 20)) < 1e-6 and x[int(2.3 * sfx.SR)] == 1.0 and x[int(3.2 * sfx.SR)] < 0.6, (x[int(1.0 * sfx.SR)], x[int(2.3 * sfx.SR)])
+assert abs(x[int(1.0 * sfx.SR)] - 10 ** (-7.5 / 20)) < 1e-6 and x[int(2.3 * sfx.SR)] == 1.0 and x[int(3.2 * sfx.SR)] < 0.5, (x[int(1.0 * sfx.SR)], x[int(2.3 * sfx.SR)])
 print("PY_OK")
 `,
         epDir,
@@ -6076,8 +6088,8 @@ test('lot J: a curl climbs off the eye at three-quarter, a short chat fills the 
     assert.ok(free(-30 - yaw * lift) >= 7, `yaw ${yaw}: the lifted curl clears the eye, got ${free(-30 - yaw * lift).toFixed(1)}`);
   }
   const shotSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/shot.tsx'), 'utf8');
-  assert.match(shotSrc, /clamp\(\(room \* 0\.55\) \/ Math\.max\(1, heightOf\(plain\)\), 1, 1\.6\)/, 'a short conversation grows to a good half of the screen');
-  assert.match(shotSrc, /let y = headerH \+ fs \* 0\.6 \+ \(room - total\);/, 'the bubbles stand on the input bar');
+  assert.match(shotSrc, /clamp\(\(room \* 0\.58\) \/ Math\.max\(1, heightOf\(plain\)\), 1, 1\.85\)/, 'a short conversation grows generously to fill the screen');
+  assert.match(shotSrc, /blocks\.length <= 2 && total < room \* 0\.48[\s\S]*headerH \+ fs \* 0\.6 \+ Math\.max\(0, room - total\)/, 'short 1-2 bubble chats center above subtitles while longer chats stand on the input bar');
   assert.match(fs.readFileSync(path.resolve('src/orchestrator/director-guide.ts'), 'utf8'), /A gesture means something once/);
 });
 
@@ -7060,6 +7072,155 @@ export const S1 = shot({ place: R, cam: 'medium', people: [{ who: P, at: { u: 0.
     const tlObj = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
     const errText = shotsAudit(dir, slug, epObj, tlObj) ?? '';
     assert.match(errText, /raw limb angles/, `expected raw limb angles error, got: ${errText}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Lots 1-5 — Storytime SFX/mood/music, 10 episode FX, 5 new rooms + night override, objectHeroShot/polaroidShot, semantic subtitles & pre-render audits', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ts = (await import('typescript')).default;
+
+  // Lot 1: shotlist.py mood/time detection, 34 new clips, pre-twist music bed & non-paper soft_thud in sfx_run.py
+  const pyOut = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import sys, json, tempfile, pathlib
+sys.path.insert(0, "pipeline")
+import shotlist as sl
+import sfx_run as sfx
+
+# 1. Mood & time detection + Storytime SFX pack
+ep_horror = {"script": [{"text": "À minuit dans ma chambre un inconnu est sorti du placard avec un couteau."}]}
+assert sl.detect_story_mood(ep_horror, []) == "horror"
+assert sl.detect_story_time(ep_horror, []) == "night"
+ep_warm = {"script": [{"text": "Merci mon amour, je t'aime et j'ai souri toute la soirée."}]}
+assert sl.detect_story_mood(ep_warm, []) == "warm"
+
+shots = [
+    {"id": "S1", "set": "supermarket", "size": "wide", "note": "Ouverture", "beat": "Au supermarché", "accent": "hook-title"},
+    {"id": "S2", "set": "supermarket", "size": "insert", "note": "Le bip de la caisse", "beat": "Scanner le prix"},
+    {"id": "S3", "set": "bus", "size": "medium", "note": "Dans le bus", "beat": "Les freins crissent fort"},
+    {"id": "S4", "set": "courtroom", "size": "insert", "note": "Photo polaroid sur la table", "beat": "La preuve photo devant le juge"},
+    {"id": "S5", "set": "bedroom", "size": "medium", "note": "La porte du placard grince", "beat": "À minuit"},
+    {"id": "S6", "set": "bedroom", "size": "close", "note": "Le twist final", "beat": "Révélation"},
+]
+snd = sl.build_default_sound(shots, 0, [], [], mood="horror")
+used = [e[1] for e in snd["events"]]
+assert "amb_supermarket" in used and "amb_vehicle" in used and "amb_night_tension" in used, used
+assert "cash_beep" in used and "car_brake" in used and "camera_shutter" in used and "door_creak" in used, used
+assert "sub_drop" in used, used
+assert snd["music"] == {"clip": "bed_tension", "until": "S6-12"}, snd["music"]
+
+# 2. sfx_run.py code_events: non-paper release -> soft_thud (never paper_land), objectHeroShot -> whoosh_fast, polaroidShot -> camera_shutter
+with tempfile.TemporaryDirectory() as td:
+    epd = pathlib.Path(td)
+    (epd / "shots").mkdir()
+    (epd / "shots" / "S1.tsx").write_text("export const S1 = shot({ place: R, people: [{ who: A, hold: { what: 'apple', release: { at: 14, how: 'drop' } } }] });")
+    (epd / "shots" / "S2.tsx").write_text("export const S2 = objectHeroShot({ label: 'La pomme', children: null });")
+    (epd / "shots" / "S3.tsx").write_text("export const S3 = polaroidShot({ subject: 'sleeping', caption: '3h14' });")
+    ce = sfx.code_events(epd, {"S1": 90, "S2": 90, "S3": 90})
+    assert [e[1] for e in ce["S1"]] == ["soft_thud"], ce["S1"]
+    assert [e[1] for e in ce["S2"]] == ["whoosh_fast"], ce["S2"]
+    assert [e[1] for e in ce["S3"]] == ["camera_shutter"], ce["S3"]
+print("LOT1_OK")
+`,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.match(pyOut, /LOT1_OK/);
+
+  // Lot 2 & 3 & 4: engine overlay files check (episode.tsx FX, rooms.tsx 5 rooms + night override, accents.tsx objectHeroShot + polaroidShot subjects, subtitles.tsx semantic colors)
+  const engDir = path.resolve('engine-overlay/files/src/engine');
+  const epSrc = fs.readFileSync(path.join(engDir, 'episode.tsx'), 'utf8');
+  for (const fx of ['punch', 'glitch', 'vignette_pulse', 'freeze', 'blackout', 'whip-left', 'whip-right']) {
+    assert.ok(epSrc.includes(`'${fx}'`), `episode.tsx supports FxKind '${fx}'`);
+  }
+
+  const roomsSrc = fs.readFileSync(path.join(engDir, 'rooms.tsx'), 'utf8');
+  for (const rm of ['bus', 'supermarket', 'courtroom', 'airplane', 'elevator']) {
+    assert.match(roomsSrc, new RegExp(`\\n  ${rm}: \\{ mood: `), `rooms.tsx defines recipe '${rm}'`);
+  }
+  assert.match(roomsSrc, /const moodOverridden = Boolean\(explicitMood && explicitMood !== base\.mood/, 'rooms.tsx prevents daytime recipe palette from clobbering time: night');
+
+  const accentsSrc = fs.readFileSync(path.join(engDir, 'accents.tsx'), 'utf8');
+  assert.match(accentsSrc, /export const objectHeroShot\b/);
+  assert.match(accentsSrc, /export const SpeedLines\b/);
+  assert.match(accentsSrc, /export const SpotlightOverlay\b/);
+  assert.match(accentsSrc, /export const AmbientParticles\b/);
+  assert.match(accentsSrc, /export type PolaroidSubject = 'sleeping' \| 'door' \| 'couple' \| 'family' \| 'evidence' \| 'silhouette'/);
+
+  // Semantic subtitle color unit check via transpilation
+  const subSrc = fs.readFileSync(path.join(engDir, 'subtitles.tsx'), 'utf8');
+  assert.match(subSrc, /function semanticColor\(/);
+  const subJs = ts.transpileModule(subSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  assert.match(subJs, /#FF5A4A/);
+  assert.match(subJs, /#5BE08A/);
+  assert.match(subJs, /#FFE27A/);
+
+  // Lot 5: shotsAudit pre-render coherence checks (night mismatch, happy-on-trauma, off-screen 9:16 floor prop) & objectHeroShot recognized as insert
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot5-audit-'));
+  try {
+    const slug = 'lot5-ep';
+    const epDir = path.join(dir, 'src', 'episodes', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(epDir, 'episode.json'),
+      JSON.stringify({
+        id: 'Lot5',
+        slug,
+        aspect: '9:16',
+        time: 'night',
+        mood: 'horror',
+        shots: [
+          { id: 'S1', set: 'bedroom', size: 'medium', note: 'Elle hurle de terreur devant le couteau la nuit' },
+          { id: 'S2', set: 'bedroom', size: 'insert', note: 'Gros plan sur la clé' },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(epDir, 'timeline.json'),
+      JSON.stringify({
+        fps: 30,
+        total: 120,
+        segments: [
+          { shot: 'S1', a: 0, b: 60 },
+          { shot: 'S2', a: 60, b: 120 },
+        ],
+        shots: [
+          { id: 'S1', len: 60, key: 18 },
+          { id: 'S2', len: 60, key: 18 },
+        ],
+      }),
+    );
+    fs.writeFileSync(path.join(epDir, 'index.tsx'), 'export { S1, S2 } from "./shots";\n');
+    fs.writeFileSync(
+      path.join(epDir, 'shots.tsx'),
+      `
+import { cast, place, shot, objectHeroShot } from '../../engine';
+const P = cast({ seed: 'claire' });
+const R = place('bedroom');
+export const S1 = shot({
+  place: R,
+  cam: 'medium',
+  people: [{ who: P, at: { u: 0.5, w: 0.45 }, act: 'idle', face: 'happy' }],
+  props: [{ at: { u: 0.96, w: 0.4 }, node: <circle r={8} /> }],
+});
+export const S2 = objectHeroShot({ label: 'La clé', children: <circle r={30} /> });
+`,
+    );
+    const { shotsAudit } = await import('../dist/tools/whatif.js');
+    const epObj = JSON.parse(fs.readFileSync(path.join(epDir, 'episode.json'), 'utf8'));
+    const tlObj = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
+    const errText = shotsAudit(dir, slug, epObj, tlObj) ?? '';
+    assert.match(errText, /S1 sets face: 'happy' on a shock\/distress beat/, `expected happy-on-trauma error, got: ${errText}`);
+    assert.match(errText, /S1 places a floor prop at u=0\.96 in 9:16/, `expected 9:16 prop bounds error, got: ${errText}`);
+    assert.match(errText, /episode\.json\.time is "night" but none of the place/, `expected night lighting mismatch error, got: ${errText}`);
+    assert.doesNotMatch(errText, /S2.*missing|S2.*character/, `objectHeroShot S2 must pass as valid insert, got: ${errText}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

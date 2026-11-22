@@ -86,10 +86,29 @@ KEYWORDS = {
         "fired", "salary", "interview", "hr", "director", "printer",
     ],
     "shop": [
-        "magasin", "supermarche", "boutique", "caisse", "caissier", "caissiere", "rayon",
-        "client", "cliente", "panier", "caddie", "vendeur", "vendeuse", "vitrine", "achat",
-        "store", "shop", "supermarket", "grocery", "mall", "cashier", "register", "aisle",
-        "customer", "cart", "basket", "clerk",
+        "magasin", "boutique", "vendeur", "vendeuse", "vitrine", "achat",
+        "store", "shop", "mall", "clerk",
+    ],
+    "supermarket": [
+        "supermarche", "caisse", "caissier", "caissiere", "rayon", "rayons", "caddie", "panier", "surgeles",
+        "etiquette", "code-barres", "cereales", "banane", "ps5",
+        "supermarket", "grocery", "aisle", "cashier", "register", "cart", "basket", "checkout", "barcode",
+    ],
+    "bus": [
+        "bus", "autobus", "arret", "passagers", "allee", "metro", "tram",
+        "bus", "transit", "passengers", "subway",
+    ],
+    "courtroom": [
+        "tribunal", "juge", "avocat", "proces", "verdict", "barre", "marteau", "audience", "temoin",
+        "court", "courtroom", "judge", "lawyer", "lawsuit", "trial", "verdict", "gavel", "jury",
+    ],
+    "airplane": [
+        "avion", "hotesse", "hublot", "vol", "atterrissage", "cabine", "passager", "pilote",
+        "plane", "airplane", "flight", "attendant", "cabin", "landing", "marshal",
+    ],
+    "elevator": [
+        "ascenseur", "etage", "etages", "bouton", "boutons", "sous-sol",
+        "elevator", "lift", "floor", "basement",
     ],
     "salon": [
         "coiffeur", "coiffeuse", "coiffure", "manucure", "ongles", "estheticienne", "miroir", "ciseaux",
@@ -160,19 +179,24 @@ CLAUSE_LOCATION_WORDS = {
     "living": {"salon", "canape", "sejour", "living-room", "couch", "sofa"},
     "kitchen": {"cuisine", "frigo", "evier", "kitchen", "fridge", "refrigerator", "sink", "stove"},
     "bedroom": {"chambre", "lit", "oreiller", "couette", "bedroom", "bed", "pillow", "blanket"},
-    "corridor": {"couloir", "ascenseur", "palier", "hall", "vestiaire", "corridor", "hallway", "elevator", "lockers", "bathroom", "restroom", "stall"},
+    "corridor": {"couloir", "palier", "hall", "vestiaire", "corridor", "hallway", "lobby", "lockers", "bathroom", "restroom", "stall"},
+    "elevator": {"ascenseur", "elevator", "lift"},
     "stairwell": {"escalier", "escaliers", "stairs", "staircase", "stairwell"},
     "hospital": {"hopital", "urgences", "clinique", "ambulance", "civiere", "brancard", "hospital", "clinic", "stretcher", "gurney", "icu"},
     "police-office": {"commissariat", "interrogatoire", "garde-a-vue", "precinct", "interrogation"},
     "cell": {"cellule", "prison", "barreaux", "jail", "inmate"},
     "restaurant": {"restaurant", "resto", "bistrot", "brasserie", "diner"},
     "cafeteria": {"cantine", "cafeteria", "refectoire", "lunchroom", "canteen"},
-    "shop": {"magasin", "supermarche", "boutique", "caisse", "supermarket", "grocery", "mall", "cashier"},
+    "supermarket": {"supermarche", "caddie", "caisse", "rayon", "surgeles", "supermarket", "grocery", "aisle", "checkout"},
+    "shop": {"magasin", "boutique", "mall"},
+    "bus": {"bus", "autobus", "metro", "subway"},
+    "courtroom": {"tribunal", "proces", "juge", "courtroom", "trial", "judge"},
+    "airplane": {"avion", "hotesse", "cabine", "airplane", "plane", "flight"},
     "salon": {"coiffeur", "coiffeuse", "manucure", "hairdresser", "barbershop", "manicure"},
     "office": {"open-space", "reunion", "entreprise", "office", "cubicle"},
-    "auditorium": {"amphi", "amphitheatre", "tribunal", "auditorium", "assembly", "bleachers", "gym", "stage", "courtroom"},
+    "auditorium": {"amphi", "amphitheatre", "auditorium", "assembly", "bleachers", "gym", "stage"},
     "classroom": {"classe", "ecole", "lycee", "college", "classroom", "school", "high-school"},
-    "vehicle": {"voiture", "volant", "habitacle", "autoroute", "bus", "train", "metro", "taxi", "parking", "car", "highway", "freeway", "windshield"},
+    "vehicle": {"voiture", "volant", "habitacle", "autoroute", "train", "taxi", "parking", "car", "highway", "freeway", "windshield"},
     "street": {"rue", "trottoir", "ruelle", "avenue", "boulevard", "carrefour", "street", "sidewalk", "alley", "crosswalk"},
     "park": {"parc", "jardin", "foret", "banc", "pelouse", "park", "garden", "woods", "forest", "bench"},
     "rooftop": {"toit", "terrasse", "balcon", "rooftop", "balcony"},
@@ -318,6 +342,43 @@ LIBRARY_CLIPS: dict[str, list] = {
     "dizzy": ["cartoon dizzy birds tweeting in a circle after a bonk", 1.4],
     "catch": ["a hand catching a ceramic mug mid-air, soft slap and thud", 0.5],
     "land": ["a heavy body landing flat on a wooden floor, cartoon thud", 0.6],
+    # --- Lot 1 Storytime SFX pack: transitions, impacts, smartphone/UI, real-world foley, ambiances & adaptive beds ---
+    "whoosh_fast": ["a quick clean cinematic air whoosh transition, crisp and short", 0.5],
+    "whoosh_heavy": ["a deep dramatic cinematic swoosh transition with subtle low end", 0.7],
+    "riser_tension": ["a rising dark cinematic suspense swell building tension smoothly into silence", 2.2],
+    "sub_drop": ["a deep cinematic sub-bass drop impact for a sudden chilling plot twist", 1.8],
+    "boom_impact": ["a punchy short low-end cinematic hit for a sudden camera zoom or shock", 0.9],
+    "slap_hit": ["a sharp realistic hand slap impact sound, crisp and dry", 0.5],
+    "vinyl_stop": ["a quick abrupt vinyl record scratch halt for a sudden awkward freeze", 0.6],
+    "heartbeat_loop": ["a tense muffled slow human heartbeat thumping steadily in quiet suspense", 4.0],
+    "phone_vibrate": ["a short realistic smartphone vibrating twice on a wooden table", 0.8],
+    "phone_notif": ["a crisp modern smartphone text message notification chime, clean two-tone ping", 0.6],
+    "msg_sent": ["a soft clean smartphone outgoing message sent pop swoosh", 0.5],
+    "camera_shutter": ["a crisp mechanical Polaroid camera shutter click with subtle flash whine", 0.7],
+    "cctv_static": ["a faint security camera monitor static hum with subtle electronic click", 2.5],
+    "cash_beep": ["a supermarket barcode scanner beep followed by a soft cash register click", 0.7],
+    "heart_monitor": ["a hospital ECG heart rate monitor steady soft electronic beeps", 3.0],
+    "alarm_beep": ["an urgent digital warning beep alarm, short clean pulses", 1.2],
+    "door_creak": ["a slow eerie wooden door creaking open in a quiet room", 1.2],
+    "door_slam": ["a heavy indoor wooden door slamming shut firmly", 0.8],
+    "soft_thud": ["a small firm object like an apple dropping onto a classroom floor, short dull thud", 0.5],
+    "car_brake": ["car tires screeching briefly to a halt followed by soft engine idle", 1.4],
+    "siren_distant": ["a distant police siren wailing softly in a city street", 4.0],
+    "crowd_gasp": ["a small group of people gasping softly in unison in shock", 1.0],
+    "gavel_hit": ["a judge wooden gavel striking twice firmly in a quiet courtroom", 1.0],
+    "chair_scrape": ["a wooden chair scraping briefly on a floor as someone stands up", 0.7],
+    # Location-specific continuous ambiences (tiled seamlessly by sfx_run.py)
+    "amb_restaurant": ["subtle warm restaurant room ambience, faint cutlery clinks and distant hushed murmur, no clear speech", 10.0],
+    "amb_supermarket": ["quiet grocery store indoor ambience, faint refrigeration hum and soft distant cart roll, no voices", 10.0],
+    "amb_vehicle": ["inside a moving city bus or car interior cabin hum, low road rumble and gentle rattle, no voices", 10.0],
+    "amb_hospital": ["quiet hospital corridor ambience, soft ventilation hum and very faint distant monitor beep, no voices", 10.0],
+    "amb_night_tension": ["eerie quiet night bedroom ambience, subtle low dark room air and faint suspense hum, no voices", 10.0],
+    "amb_street": ["daytime urban sidewalk ambience, soft distant passing cars and light air breeze, no voices", 10.0],
+    # 4 adaptive storytime underscore music beds (subtle, ducked under narration, cut before twist)
+    "bed_tension": ["minimal dark suspense underscore music, subtle low pulsing cello and quiet atmospheric synth pad, no drums, no vocals", 18.0],
+    "bed_mystery": ["intriguing storytelling mystery underscore music, soft muted plucked bass and delicate marimba pulse, subtle, no vocals", 18.0],
+    "bed_warm": ["gentle emotional storytelling underscore music, warm soft felt piano chords, intimate heartwarming mood, no drums, no vocals", 18.0],
+    "bed_quirky": ["light modern storytelling underscore music, subtle crisp pizzicato bass and soft rhythmic pulse, upbeat clever mood, no vocals", 18.0],
 }
 
 
@@ -825,11 +886,104 @@ def infer_clause_accent(
     return accent, look, drama_score
 
 
-def _ambience_clip_for_set(set_name: str) -> str:
+MOOD_KEYWORDS: dict[str, set[str]] = {
+    "horror": {
+        "nuit", "minuit", "sombre", "noir", "ombre", "sang", "cadavre", "fantome", "effroi", "terreur",
+        "horreur", "endormi", "endormie", "armoire", "placard", "couteau", "inconnu", "intrus", "tueur",
+        "meurtrier", "cauchemar", "respirer", "photographie", "espion", "piege",
+        "night", "midnight", "dark", "shadow", "blood", "ghost", "terror", "horror", "asleep", "breathing",
+        "creepy", "stalker", "closet", "knife", "stranger", "intruder", "killer", "nightmare",
+    },
+    "tension": {
+        "police", "prison", "mensonge", "trahison", "trahi", "gifle", "gifler", "proces", "tribunal", "vole",
+        "vol", "dettes", "menace", "cancer", "urgences", "cardiaque", "effondre", "accident", "alarme", "arrestation",
+        "slap", "slapped", "lawsuit", "court", "police", "arrest", "betrayed", "lied", "steal", "stolen", "heart", "emergency", "threat",
+    },
+    "warm": {
+        "maman", "mere", "papa", "pere", "famille", "ami", "amie", "amis", "pote", "souvenir", "enfance",
+        "lecon", "pomme", "harcelement", "pardon", "merci", "sauve", "sauver", "sourire", "amour", "jumeau", "jumelle",
+        "mom", "mother", "dad", "father", "family", "friend", "memory", "lesson", "apple", "kind", "saved", "smile", "love", "twin",
+    },
+    "quirky": {
+        "banane", "ps5", "antiseche", "pouces", "tupperware", "ravioli", "raviolis", "radin", "astuce", "blague",
+        "malin", "crush", "wifi", "jeu", "jeux", "console", "mortal",
+        "banana", "cheat", "inches", "cheap", "trick", "prank", "funny", "clever", "game", "gaming",
+    },
+}
+
+NIGHT_KEYWORDS = {
+    "nuit", "minuit", "soir", "hier-soir", "3h", "3h17", "4h", "2h", "endormi", "endormie", "dormir", "reveille",
+    "reveiller", "cauchemar", "sombre", "obscurite", "lampe", "torche",
+    "night", "midnight", "evening", "tonight", "asleep", "sleeping", "3am", "4am", "2am", "nightmare", "darkness", "flashlight",
+}
+
+DUSK_KEYWORDS = {
+    "coucher", "crepuscule", "fin-d-apres-midi", "rentre", "diner", "restaurant", "resto",
+    "sunset", "dusk", "dinner", "restaurant", "late",
+}
+
+
+def detect_story_mood(ep: dict, words: list[dict]) -> str:
+    """Classify the overall narrative mood ('horror' | 'tension' | 'warm' | 'quirky' | 'mystery') from script & title."""
+    explicit = str(ep.get("mood") or "").strip().lower()
+    if explicit in {"horror", "tension", "warm", "quirky", "mystery"}:
+        return explicit
+    title = " ".join(ep.get("title") or []) if isinstance(ep.get("title"), list) else str(ep.get("title") or "")
+    script_txt = " ".join(str(b.get("text") or "") for b in (ep.get("script") or []) if isinstance(b, dict))
+    words_txt = " ".join(str(w.get("w") or "") for w in (words or []))
+    raw = f"{title} {words_txt or script_txt}"
+    tokens = [bare_ascii(t) for t in re.findall(r"[\w'-]+", raw) if bare_ascii(t)]
+    scores = {m: sum(1 for tok in tokens if tok in kws) for m, kws in MOOD_KEYWORDS.items()}
+    best_mood, best_score = max(scores.items(), key=lambda kv: kv[1])
+    if best_score >= 2:
+        return best_mood
+    return "mystery"
+
+
+def detect_story_time(ep: dict, words: list[dict]) -> str:
+    """Detect whether the story happens at night, dusk, or daytime ('night' | 'dusk' | 'day')."""
+    explicit = str(ep.get("time") or "").strip().lower()
+    if explicit in {"night", "dusk", "day"}:
+        return explicit
+    script_txt = " ".join(str(b.get("text") or "") for b in (ep.get("script") or []) if isinstance(b, dict))
+    words_txt = " ".join(str(w.get("w") or "") for w in (words or []))
+    raw = words_txt or script_txt
+    lower = raw.lower()
+    tokens = {bare_ascii(t) for t in re.findall(r"[\w'-]+", raw) if bare_ascii(t)}
+    if re.search(r"\b(?:[0-4]\s*h(?:\s*\d{2})?|2[23]\s*h|minuit|hier\s+soir)\b", lower) or len(tokens & NIGHT_KEYWORDS) >= 2:
+        return "night"
+    if len(tokens & DUSK_KEYWORDS) >= 2 or "diner" in tokens or "restaurant" in tokens or "resto" in tokens:
+        return "dusk"
+    return "day"
+
+
+def _ambience_clip_for_set(set_name: str, mood: str = "mystery") -> str:
     s = str(set_name or "").lower()
-    if s in {"outdoor", "rooftop", "street", "park", "garden", "schoolyard"}:
+    if s in {"restaurant", "cafeteria"}:
+        return "amb_restaurant"
+    if s in {"shop", "supermarket"}:
+        return "amb_supermarket"
+    if s in {"vehicle", "bus", "airplane"}:
+        return "amb_vehicle"
+    if s in {"hospital"}:
+        return "amb_hospital"
+    if s in {"street"}:
+        return "amb_street"
+    if s in {"outdoor", "rooftop", "park", "garden", "schoolyard"}:
         return "roof_wind"
+    if mood == "horror" and s in {"bedroom", "corridor", "stairwell", "cell", "living"}:
+        return "amb_night_tension"
     return "room_tone"
+
+
+def _music_bed_for_mood(mood: str) -> str:
+    return {
+        "horror": "bed_tension",
+        "tension": "bed_tension",
+        "warm": "bed_warm",
+        "quirky": "bed_quirky",
+        "mystery": "bed_mystery",
+    }.get(mood, "bed_mystery")
 
 
 def build_default_sound(
@@ -837,26 +991,25 @@ def build_default_sound(
     title_idx: int,
     edit: list[dict] | None = None,
     fx_list: list[dict] | None = None,
+    mood: str = "mystery",
 ) -> dict:
-    """Build a natural, non-repetitive sound design (continuous location ambiences + semantic foley, NO looped music bed)."""
-    used_clips = {"room_tone", "title_boom", "drone_hit", "switch_off"}
+    """Build a storytime-aware sound design: location ambiences, semantic foley, transition whooshes, mood-matched ending & underscore bed."""
+    bed_clip = _music_bed_for_mood(mood)
+    used_clips = {"room_tone", "whoosh_fast", "boom_impact", bed_clip}
     events: list[list] = []
     last_id = shots[-1]["id"]
 
     # 1. Continuous location-matched ambience beds (crossfade-tiled by sfx_run.py until each `until` cue)
     i = 0
     while i < len(shots):
-        amb = _ambience_clip_for_set(shots[i].get("set", ""))
+        amb = _ambience_clip_for_set(shots[i].get("set", ""), mood)
         j = i + 1
-        while j < len(shots) and _ambience_clip_for_set(shots[j].get("set", "")) == amb:
+        while j < len(shots) and _ambience_clip_for_set(shots[j].get("set", ""), mood) == amb:
             j += 1
         start_cue = shots[i]["id"]
         end_cue = shots[j]["id"] if j < len(shots) else "end"
         used_clips.add(amb)
         events.append([start_cue, amb, 0.13, "onset", end_cue])
-        # The murmur of a class stops when the story leaves the classroom. It used to run to the end of the ambience
-        # group, and a classroom and an office share one: a teacher alone at night in his office kept the pupils'
-        # whispers (8 of 16 murmurs in 26 episodes, 2026-11-16).
         m = i
         while m < j:
             if str(shots[m].get("set", "")) != "classroom":
@@ -871,70 +1024,138 @@ def build_default_sound(
         i = j
 
     look_by_shot = {str(e.get("shot")): str(e.get("look") or "") for e in (edit or []) if isinstance(e, dict)}
-    fx_shots = {str(f.get("at")) for f in (fx_list or []) if isinstance(f, dict) and f.get("at")}
+    fx_by_shot: dict[str, list[str]] = {}
+    for f in (fx_list or []):
+        if isinstance(f, dict) and f.get("at"):
+            base_sid = str(f["at"]).split("+")[0].split("-")[0]
+            fx_by_shot.setdefault(base_sid, []).append(str(f.get("kind") or ""))
 
-    # 2. Semantic foley & dramatic accents (no mechanical copy_click/paste_pop loop on ordinary dialogue shots)
+    # 2. Semantic foley, transition whooshes & dramatic accents (no paper_land spam or robotic switch_off)
     prev_look = ""
+    prev_set = ""
+    last_whoosh_idx = -10
     for idx, s in enumerate(shots):
         sid = s["id"]
+        cur_set = str(s.get("set") or "")
         size = str(s.get("size") or "").lower()
         accent = str(s.get("accent") or "").lower()
-        note_tokens = {bare_ascii(w) for w in re.findall(r"[\w'-]+", str(s.get("note") or ""))}
+        note_tokens = {bare_ascii(w) for w in re.findall(r"[\w'-]+", f"{s.get('note') or ''} {s.get('beat') or ''}")}
         cur_look = look_by_shot.get(sid, "")
+        shot_fxs = fx_by_shot.get(sid, [])
 
+        # Hook attack on S1: crisp whoosh or title_boom so the first second grabs attention
         if idx == title_idx or accent == "hook-title":
-            events.append([sid, "title_boom", 0.52, "peak"])
+            used_clips.add("title_boom")
+            events.append([sid, "title_boom", 0.46, "peak"])
+        elif idx == 0:
+            events.append([f"{sid}+2", "whoosh_fast", 0.22])
+            last_whoosh_idx = 0
         elif idx == len(shots) - 1:
-            events.append([sid, "drone_hit", 0.34])
-            events.append([f"{sid}+18", "switch_off", 0.25])
+            # Mood-matched ending impact (never force an electrical breaker switch_off on warm/funny stories!)
+            if mood in {"horror", "tension"}:
+                used_clips.add("sub_drop")
+                events.append([sid, "sub_drop", 0.34])
+            elif mood == "warm":
+                used_clips.add("sparkle")
+                events.append([f"{sid}+4", "sparkle", 0.18])
+            elif mood == "quirky":
+                used_clips.add("ding")
+                events.append([f"{sid}+4", "ding", 0.22])
+            else:
+                used_clips.add("boom_impact")
+                events.append([sid, "boom_impact", 0.28])
         elif cur_look == "memory" and prev_look != "memory":
             used_clips.add("clock_back")
             events.append([sid, "clock_back", 0.22])
-        elif sid in fx_shots:
-            used_clips.update(["drone_hit", "gasp"])
-            events.append([sid, "drone_hit", 0.28])
+        elif any(k in {"glitch", "freeze", "blackout"} for k in shot_fxs):
+            used_clips.add("sub_drop")
+            events.append([sid, "sub_drop", 0.30])
+        elif any(k in {"flash", "shake", "punch"} for k in shot_fxs):
+            used_clips.add("boom_impact")
+            events.append([sid, "boom_impact", 0.28])
             if "vfx:shock" in accent:
-                events.append([f"{sid}+4", "gasp", 0.22])
+                used_clips.add("gasp")
+                events.append([f"{sid}+4", "gasp", 0.20])
         elif s.get("set") == DIAGRAM:
             used_clips.update(["counter_tick", "power_hum"])
             events.append([f"{sid}+2", "counter_tick", 0.18])
             events.append([f"{sid}+6", "power_hum", 0.12, "onset", shots[min(idx + 1, len(shots) - 1)]["id"]])
+        # Specific storytime actions beat generic fallbacks
+        elif note_tokens & {"gifle", "gifler", "giflee", "claque", "frappe", "coup", "slap", "slapped", "punch", "hit"}:
+            used_clips.add("slap_hit")
+            events.append([f"{sid}+6", "slap_hit", 0.30])
+        elif note_tokens & {"photo", "polaroid", "appareil", "cliche", "flash", "photographiait", "camera"}:
+            used_clips.add("camera_shutter")
+            events.append([f"{sid}+4", "camera_shutter", 0.24])
+        elif note_tokens & {"caisse", "scanner", "code-barres", "etiquette", "prix", "supermarche", "barcode", "checkout", "register"}:
+            used_clips.add("cash_beep")
+            events.append([f"{sid}+4", "cash_beep", 0.22])
+        elif note_tokens & {"tribunal", "juge", "verdict", "proces", "gavel", "judge", "court", "courtroom"}:
+            used_clips.add("gavel_hit")
+            events.append([f"{sid}+4", "gavel_hit", 0.24])
+        elif note_tokens & {"sirene", "police", "policier", "policiers", "arrestation", "menottes", "siren", "arrested"}:
+            used_clips.add("siren_distant")
+            events.append([f"{sid}+2", "siren_distant", 0.18])
+        elif note_tokens & {"frein", "freins", "freine", "pneu", "pneus", "crissent", "brake", "brakes", "screech", "collision"}:
+            used_clips.add("car_brake")
+            events.append([f"{sid}+4", "car_brake", 0.24])
+        elif note_tokens & {"porte", "armoire", "panneau", "poignee", "grince", "door", "closet", "wardrobe", "creak"}:
+            clip = "door_slam" if (note_tokens & {"claque", "ferme", "slam", "slammed"}) else "door_creak"
+            used_clips.add(clip)
+            events.append([f"{sid}+5", clip, 0.24])
+        elif note_tokens & {"coeur", "cardiaque", "respirer", "respiration", "battement", "heart", "heartbeat", "breathing"}:
+            clip = "heart_monitor" if cur_set == "hospital" else "heartbeat_loop"
+            used_clips.add(clip)
+            events.append([f"{sid}+2", clip, 0.22, "onset", shots[min(idx + 1, len(shots) - 1)]["id"]])
         elif "insert" in size:
             if note_tokens & {"telephone", "portable", "message", "texto", "sms", "notification", "ecran", "phone", "messages", "text", "texting", "typed", "screen", "ringing"}:
-                used_clips.add("pop")
-                events.append([f"{sid}+4", "pop", 0.22])
+                used_clips.add("phone_notif")
+                events.append([f"{sid}+4", "phone_notif", 0.22])
             elif note_tokens & {"facture", "dossier", "lettre", "enveloppe", "billet", "carte", "feuille", "contrat", "ordonnance", "bill", "folder", "file", "letter", "envelope", "card", "paper", "contract", "receipt", "prescription"}:
                 used_clips.add("paper_land")
-                events.append([f"{sid}+3", "paper_land", 0.24])
+                events.append([f"{sid}+3", "paper_land", 0.22])
             elif note_tokens & {"verre", "tasse", "cafe", "bouteille", "cle", "cles", "bague", "alliance", "pilule", "glass", "cup", "mug", "coffee", "bottle", "key", "keys", "ring", "pill", "pills"}:
                 used_clips.add("clink")
-                events.append([f"{sid}+4", "clink", 0.24])
+                events.append([f"{sid}+4", "clink", 0.22])
             else:
-                used_clips.add("paper_land")
-                events.append([f"{sid}+3", "paper_land", 0.18])
+                # Non-paper object insert: subtle whoosh or soft thud, NEVER paper_land!
+                used_clips.add("soft_thud")
+                events.append([f"{sid}+4", "soft_thud", 0.20])
         elif accent == "tag":
             used_clips.add("counter_tick")
             events.append([f"{sid}+4", "counter_tick", 0.18])
         elif accent == "stamp":
-            used_clips.add("pop")
-            events.append([f"{sid}+2", "pop", 0.16])
+            used_clips.add("whoosh_fast")
+            events.append([f"{sid}+2", "whoosh_fast", 0.16])
+            last_whoosh_idx = idx
         elif accent == "vfx:shock":
             used_clips.add("gasp")
-            events.append([f"{sid}+4", "gasp", 0.22])
+            events.append([f"{sid}+4", "gasp", 0.20])
         elif accent == "vfx:focus":
             used_clips.add("sparkle")
-            events.append([f"{sid}+5", "sparkle", 0.18])
+            events.append([f"{sid}+5", "sparkle", 0.16])
         elif note_tokens & {"marche", "entre", "sorti", "escalier", "couloir", "approche", "couru", "walked", "entered", "left", "stairs", "hallway", "corridor", "ran", "running", "followed"}:
             used_clips.add("step")
-            events.append([f"{sid}+4", "step", 0.2])
+            events.append([f"{sid}+4", "step", 0.18])
+        elif prev_set and cur_set != prev_set and (idx - last_whoosh_idx) >= 3:
+            # Subtle transition whoosh on scene/location switches (spaced out so it never feels spammy)
+            events.append([sid, "whoosh_fast", 0.16])
+            last_whoosh_idx = idx
 
         prev_look = cur_look
+        prev_set = cur_set
+
+    # Cut underscore music ~0.4s before the final twist shot on dramatic/mystery stories so sudden silence amplifies the climax!
+    music_spec: dict = {"clip": bed_clip}
+    if len(shots) >= 4 and mood in {"horror", "tension", "mystery"}:
+        music_spec["until"] = f"{last_id}-12"
 
     return {
         "clips": {k: LIBRARY_CLIPS[k] for k in sorted(used_clips) if k in LIBRARY_CLIPS},
         "events": events,
         "repeats": [],
-        "levels": {"sfx_lu": -4.5, "music_lu": -11.0},
+        "music": music_spec,
+        "levels": {"sfx_lu": -4.5, "music_lu": -13.5},
         # built by the studio: sfx_run.py rebuilds it from the code of the shots at every run. Your own sounds go in
         # "extra": [["S4+12", "clink", 0.24]], which is kept.
         "auto": True,
@@ -1232,14 +1453,44 @@ def main() -> int:
         edit.append(edit_entry)
 
     evoked = add_evocations(shots)
+    story_mood = detect_story_mood(ep, words)
+    story_time = detect_story_time(ep, words)
+    ep["mood"] = story_mood
+    ep["time"] = story_time
+    # Tight 0.25s tail (instead of plan.py's 0.9s dead air) keeps Short retention strong right to the last frame
+    ep.setdefault("tail", 0.25)
+    # Adaptive subtle underscore bed on by default for new episodes (explicit `"music": false` turns it off)
+    ep.setdefault("music", True)
     ep["shots"] = shots
     ep["edit"] = edit
     last_id = shots[-1]["id"]
     fx_list: list[dict] = []
-    if 0 <= title_idx < len(shots):
-        fx_list.append({"at": shots[title_idx]["id"], "kind": "flash", "color": "#FFF3DC", "o": 0.45})
 
-    # Place mid-episode dramatic fx (flash + shake) on up to 3 strongest twists, spaced across the story
+    # 1. Hook punch-in on S1 (0-3s visual grab) or title flash
+    if 0 <= title_idx < len(shots):
+        fx_list.append({"at": shots[title_idx]["id"], "kind": "flash", "color": "#FFF3DC", "o": 0.42})
+    else:
+        fx_list.append({"at": f"{shots[0]['id']}+2", "kind": "punch", "len": 10, "amp": 1.11})
+
+    # 2. Scene-cut transitions (whip / dip-black / flash-cut) on location changes & memory flashbacks (capped to stay snappy)
+    prev_s_set = shots[0].get("set", "")
+    prev_s_look = edit[0].get("look", "") if edit else ""
+    trans_count = 0
+    for idx in range(1, len(shots) - 1):
+        sid = shots[idx]["id"]
+        cur_set = shots[idx].get("set", "")
+        cur_look = edit[idx].get("look", "") if idx < len(edit) else ""
+        if cur_look == "memory" and prev_s_look != "memory":
+            fx_list.append({"at": sid, "kind": "flash", "color": "#FFF3DC", "o": 0.55})
+            trans_count += 1
+        elif cur_set != prev_s_set and trans_count < 4:
+            tr_kind = "fade" if story_mood in {"horror", "warm"} else ("whip-left" if idx % 2 == 0 else "whip-right")
+            fx_list.append({"at": sid, "kind": tr_kind, "len": 5})
+            trans_count += 1
+        prev_s_set = cur_set
+        prev_s_look = cur_look
+
+    # 3. Mid-episode dramatic fx on up to 3 strongest twists, spaced across the story
     min_fx_gap = max(3, len(shots) // 5)
     picked_fx_indices: list[int] = []
     for _score, s_idx in sorted(drama_candidates, key=lambda kv: (-kv[0], kv[1])):
@@ -1250,17 +1501,46 @@ def main() -> int:
         picked_fx_indices.append(s_idx)
     for s_idx in sorted(picked_fx_indices):
         sid = shots[s_idx]["id"]
-        fx_list.append({"at": sid, "kind": "flash", "color": "#FFF3DC", "o": 0.32})
-        fx_list.append({"at": sid, "kind": "shake", "len": 6, "amp": 7})
+        if story_mood == "horror":
+            fx_list.append({"at": sid, "kind": "glitch", "len": 7, "amp": 10})
+            fx_list.append({"at": sid, "kind": "vignette_pulse", "len": 28, "o": 0.52})
+        else:
+            fx_list.append({"at": sid, "kind": "punch", "len": 10, "amp": 1.12})
+            fx_list.append({"at": sid, "kind": "shake", "len": 6, "amp": 7})
 
-    fx_list.extend(
-        [
-            {"at": last_id, "kind": "flash", "color": "#FF3344", "o": 0.4},
-            {"at": last_id, "kind": "shake", "len": 8, "amp": 10},
-        ]
-    )
+    # 4. Mood-aware climax/ending fx (no more blood-red flash on heartwarming/funny episodes!)
+    if story_mood == "horror":
+        fx_list.extend([
+            {"at": last_id, "kind": "punch", "len": 12, "amp": 1.15},
+            {"at": last_id, "kind": "glitch", "len": 8, "amp": 12},
+            {"at": last_id, "kind": "vignette_pulse", "len": 36, "o": 0.62},
+        ])
+    elif story_mood == "tension":
+        fx_list.extend([
+            {"at": last_id, "kind": "punch", "len": 10, "amp": 1.13},
+            {"at": last_id, "kind": "flash", "color": "#FF4455", "o": 0.34},
+            {"at": last_id, "kind": "shake", "len": 7, "amp": 9},
+        ])
+    elif story_mood == "warm":
+        fx_list.append({"at": last_id, "kind": "punch", "len": 12, "amp": 1.07})
+    else:
+        fx_list.extend([
+            {"at": last_id, "kind": "punch", "len": 10, "amp": 1.12},
+            {"at": last_id, "kind": "flash", "color": "#FFF3DC", "o": 0.28},
+        ])
+
+    # Auto-assign narrative `nightmare` / `tension` look on night/horror climaxes when none set yet
+    if story_mood == "horror" and len(edit) >= 4:
+        for idx in (len(edit) - 2, len(edit) - 1):
+            if not edit[idx].get("look"):
+                edit[idx]["look"] = "nightmare"
+    elif story_mood == "tension" and len(edit) >= 4 and not edit[-1].get("look"):
+        edit[-1]["look"] = "tension"
+    elif story_mood == "warm" and len(edit) >= 4 and not edit[-1].get("look"):
+        edit[-1]["look"] = "revelation"
+
     ep["fx"] = fx_list
-    ep["sound"] = build_default_sound(shots, title_idx, edit, fx_list)
+    ep["sound"] = build_default_sound(shots, title_idx, edit, fx_list, mood=story_mood)
 
     ep_path.write_text(json.dumps(ep, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 

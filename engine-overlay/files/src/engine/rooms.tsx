@@ -181,7 +181,14 @@ export const PIECES: Record<string, PieceDef> = {
       <g>
         <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={c.T.sky[0]} /><stop offset="70%" stopColor={c.T.sky[1]} /><stop offset="100%" stopColor={c.T.sky[2]} /></linearGradient></defs>
         <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill={`url(#${id})`} />
-        {c.opt.night || c.T.veil >= 0.38 ? <circle cx={x0 + (x1 - x0) * 0.7} cy={y0 + 70} r={26} fill="#EEF0F8" /> : null}
+        {c.opt.night || c.T.veil >= 0.38 ? (
+          <g>
+            <circle cx={x0 + (x1 - x0) * 0.72} cy={y0 + 62} r={24} fill="#EEF2FF" />
+            <circle cx={x0 + (x1 - x0) * 0.28} cy={y0 + 48} r={3} fill="#FFFFFF" opacity={0.75} />
+            <circle cx={x0 + (x1 - x0) * 0.44} cy={y0 + 82} r={2.2} fill="#DDE8FF" opacity={0.65} />
+            <circle cx={x0 + (x1 - x0) * 0.18} cy={y0 + 106} r={2.5} fill="#FFF6D6" opacity={0.7} />
+          </g>
+        ) : null}
         <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="none" stroke={c.T.frame} strokeWidth={12} />
         <path d={`M ${(x0 + x1) / 2} ${y0} L ${(x0 + x1) / 2} ${y1} M ${x0} ${y0 + (y1 - y0) * 0.4} L ${x1} ${y0 + (y1 - y0) * 0.4}`} stroke={c.T.frame} strokeWidth={8} />
         {c.opt.curtains === false ? null : [x0 - 44, x1 - 26].map((x, i) => <rect key={i} x={x} y={y0 - 20} width={70} height={y1 - y0 + 100} fill={c.T.curtain} opacity={0.95} />)}
@@ -578,6 +585,63 @@ Object.assign(PIECES, {
         </g>
       );
     } },
+  pole: { kind: 'floor', len: 0.02, deep: 0.02, top: 0.02,
+    draw: (c: DrawCtx) => {
+      const a = c.r.P(c.u, 0.02, c.w);
+      const b = c.r.P(c.u, 1, c.w);
+      const sw = Math.max(5, 10 * c.r.s(c.w));
+      return (
+        <g>
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={c.color ?? '#C8D0DA'} strokeWidth={sw} strokeLinecap="round" />
+          <line x1={a.x - sw * 0.22} y1={a.y} x2={b.x - sw * 0.22} y2={b.y} stroke="#FFFFFF" strokeOpacity={0.45} strokeWidth={Math.max(1.5, sw * 0.24)} strokeLinecap="round" />
+        </g>
+      );
+    } },
+  porthole: { kind: 'wall', len: 0.09, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const y = backY(c.r, 0.38);
+      return (
+        <g>
+          <rect x={x} y={y - 70} width={92} height={132} rx={44} fill={c.T.sky[1]} stroke="#A6B4C4" strokeWidth={12} />
+          <ellipse cx={x + 46} cy={y + 24} rx={34} ry={14} fill="#FFFFFF" opacity={0.65} />
+        </g>
+      );
+    } },
+  'elev-doors': { kind: 'wall', len: 0.52, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x0 = backX(c.r, c.u);
+      const x1 = backX(c.r, c.u + c.len);
+      const y0 = backY(c.r, 0.2);
+      const y1 = backY(c.r, 1);
+      const mid = (x0 + x1) / 2;
+      const floorLbl = String(c.opt.floor ?? '04');
+      return (
+        <g>
+          <rect x={x0 - 16} y={y0 - 16} width={x1 - x0 + 32} height={y1 - y0 + 16} fill="#3A404A" />
+          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="#B6C0CA" />
+          <line x1={mid} y1={y0} x2={mid} y2={y1} stroke="#2B3038" strokeWidth={6} />
+          <rect x={mid - 64} y={y0 - 68} width={128} height={44} rx={8} fill="#141820" stroke="#4D5562" strokeWidth={4} />
+          <text x={mid} y={y0 - 38} textAnchor="middle" fontFamily="ui-monospace, monospace" fontWeight={700} fontSize={28} fill="#FF5A4A">{floorLbl}</text>
+          {slotAt(mid, y0 - 46, c.slot)}
+        </g>
+      );
+    } },
+  'elev-panel': { kind: 'wall', len: 0.06, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const y = backY(c.r, 0.45);
+      return (
+        <g>
+          <rect x={x} y={y} width={64} height={156} rx={8} fill="#2A303A" stroke="#7A8492" strokeWidth={4} />
+          {[0, 1, 2, 3].map((r) =>
+            [0, 1].map((col) => (
+              <circle key={`${r}${col}`} cx={x + 20 + col * 24} cy={y + 28 + r * 30} r={7} fill={r === 1 && col === 0 ? '#FFE27A' : '#8A94A0'} />
+            )),
+          )}
+        </g>
+      );
+    } },
 });
 Object.assign(PLACES, {
   bathroom: { mood: 'day', floor: 'tiles', palette: { wall: '#CFE0E4', side: '#B8CDD3', floor: '#9FB2B8' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
@@ -598,6 +662,67 @@ Object.assign(PLACES, {
   stairwell: { mood: 'day', floor: 'tiles', palette: { wall: '#DDD8CE', side: '#C6C0B4', ceiling: '#F2EFE9', floor: '#A8A298', floorLine: '#8F897F', trim: '#5A554E', wood: solid('#C89866', '#AA7B4C', '#845D36'), metal: '#5D646E' }, lights: [{ u: 0.5, w: 0.32 }],
     pieces: [{ p: 'door', at: { u: 0.08 }, len: 0.13 }, { p: 'window', at: { u: 0.64 }, len: 0.22, opt: { curtains: false } }, { p: 'alarm', at: { u: 0.9 } }, { p: 'stairs', id: 'stairs', at: { u: 0.24, w: 0.08 }, len: 0.42, deep: 0.52, opt: { steps: 7, handrail: 'both', landing: true } }, { p: 'plant', at: { u: 0.84, w: 0.22 } }],
     front: [{ p: 'door', at: { u: 0.44 } }, { p: 'window', at: { u: 0.12 }, len: 0.2, opt: { curtains: false } }, { p: 'clock', at: { u: 0.78 } }], leftWall: [{ p: 'door', at: { u: 0.2 } }, { p: 'frame', at: { u: 0.62 }, opt: { art: 1 } }], rightWall: [{ p: 'window', at: { u: 0.34 }, len: 0.26, opt: { curtains: false } }, { p: 'alarm', at: { u: 0.74 } }] },
+  // --- Lot 3 Storytime rooms: bus, supermarket, courtroom, airplane, elevator ---
+  bus: { mood: 'day', floor: 'tiles', palette: { wall: '#C9D3DC', side: '#B3C0CC', ceiling: '#E6ECF2', floor: '#4A515E', floorLine: '#3B414D', trim: '#2E3642', fabric: solid('#3E6EA8', '#2E588A', '#22446E'), metal: '#AEB6C2' }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
+    pieces: [
+      { p: 'window', at: { u: 0.04 }, len: 0.28, opt: { curtains: false } },
+      { p: 'window', at: { u: 0.36 }, len: 0.28, opt: { curtains: false } },
+      { p: 'window', at: { u: 0.68 }, len: 0.28, opt: { curtains: false } },
+      { p: 'chair', id: 's1', at: { u: 0.12, w: 0.24 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'chair', id: 's2', at: { u: 0.3, w: 0.24 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'chair', id: 's3', at: { u: 0.56, w: 0.24 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'chair', id: 's4', at: { u: 0.74, w: 0.24 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'chair', id: 's5', at: { u: 0.16, w: 0.48 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'chair', id: 's6', at: { u: 0.7, w: 0.48 }, len: 0.14, deep: 0.08, color: '#2E588A' },
+      { p: 'pole', id: 'pole1', at: { u: 0.46, w: 0.28 } },
+      { p: 'pole', id: 'pole2', at: { u: 0.54, w: 0.52 } },
+    ],
+    front: [{ p: 'window', at: { u: 0.14 }, len: 0.72, opt: { curtains: false } }, { p: 'dashboard', at: { u: 0.18, w: 0.06 }, len: 0.64 }],
+    leftWall: [{ p: 'window', at: { u: 0.1 }, len: 0.36, opt: { curtains: false } }, { p: 'window', at: { u: 0.54 }, len: 0.36, opt: { curtains: false } }],
+    rightWall: [{ p: 'window', at: { u: 0.1 }, len: 0.36, opt: { curtains: false } }, { p: 'window', at: { u: 0.54 }, len: 0.36, opt: { curtains: false } }] },
+  supermarket: { mood: 'day', floor: 'tiles', palette: { wall: '#EEF2F5', side: '#DCE3E9', ceiling: '#FFFFFF', floor: '#D4D9DE', floorLine: '#B8C0C8', trim: '#3D7A5E', wood: solid('#E6B97A', '#CF9E5E', '#AC7E42'), metal: '#9AA4B0' }, lights: [{ u: 0.28, w: 0.28 }, { u: 0.72, w: 0.28 }],
+    pieces: [
+      { p: 'shelf', id: 'aisle1', at: { u: 0.04, w: 0 }, len: 0.26 },
+      { p: 'shelf', id: 'aisle2', at: { u: 0.34, w: 0 }, len: 0.26 },
+      { p: 'fridge', id: 'freezer', at: { u: 0.66, w: 0 }, len: 0.28, color: '#D7EDF5' },
+      { p: 'counter', id: 'checkout', at: { u: 0.62, w: 0.44 }, len: 0.32, color: '#3D7A5E' },
+    ],
+    front: [{ p: 'window', at: { u: 0.08 }, len: 0.42, opt: { curtains: false } }, { p: 'door', at: { u: 0.62 } }],
+    leftWall: [{ p: 'shelf', at: { u: 0.1, w: 0 }, len: 0.34 }, { p: 'shelf', at: { u: 0.52, w: 0 }, len: 0.34 }],
+    rightWall: [{ p: 'fridge', at: { u: 0.14, w: 0 }, len: 0.34, color: '#D7EDF5' }, { p: 'fridge', at: { u: 0.54, w: 0 }, len: 0.34, color: '#D7EDF5' }] },
+  courtroom: { mood: 'dusk', floor: 'boards', palette: { wall: '#CBB89D', side: '#B39F84', ceiling: '#EFE5D6', floor: '#7D5C43', floorLine: '#634732', trim: '#4F3624', wood: solid('#9B6A42', '#7D5130', '#5C3A20') }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
+    pieces: [
+      { p: 'frame', at: { u: 0.45 }, len: 0.1, opt: { art: 1 } },
+      { p: 'window', at: { u: 0.08 }, len: 0.18 },
+      { p: 'window', at: { u: 0.74 }, len: 0.18 },
+      { p: 'counter', id: 'judge', at: { u: 0.28, w: 0.06 }, len: 0.44, deep: 0.12, color: '#6E4528' },
+      { p: 'table', id: 'defense', at: { u: 0.14, w: 0.44 }, len: 0.24, deep: 0.12, color: '#7D5130' },
+      { p: 'table', id: 'prosecution', at: { u: 0.62, w: 0.44 }, len: 0.24, deep: 0.12, color: '#7D5130' },
+    ],
+    front: [{ p: 'door', at: { u: 0.44 } }, { p: 'bench', id: 'gallery1', at: { u: 0.14, w: 0.34 }, len: 0.26 }, { p: 'bench', id: 'gallery2', at: { u: 0.6, w: 0.34 }, len: 0.26 }],
+    leftWall: [{ p: 'window', at: { u: 0.2 }, len: 0.22 }, { p: 'window', at: { u: 0.58 }, len: 0.22 }],
+    rightWall: [{ p: 'window', at: { u: 0.2 }, len: 0.22 }, { p: 'window', at: { u: 0.58 }, len: 0.22 }] },
+  airplane: { mood: 'day', floor: 'tiles', palette: { wall: '#DCE4EC', side: '#C8D3DF', ceiling: '#EEF3F8', floor: '#3A4B66', floorLine: '#2E3D54', trim: '#283549', fabric: solid('#385B8E', '#2B4975', '#1F375B') }, lights: [{ u: 0.5, w: 0.25 }, { u: 0.5, w: 0.58 }],
+    pieces: [
+      { p: 'porthole', at: { u: 0.12 } },
+      { p: 'porthole', at: { u: 0.46 } },
+      { p: 'porthole', at: { u: 0.8 } },
+      { p: 'chair', id: 's1', at: { u: 0.16, w: 0.28 }, len: 0.13, deep: 0.08, color: '#2B4975' },
+      { p: 'chair', id: 's2', at: { u: 0.31, w: 0.28 }, len: 0.13, deep: 0.08, color: '#2B4975' },
+      { p: 'chair', id: 's3', at: { u: 0.56, w: 0.28 }, len: 0.13, deep: 0.08, color: '#2B4975' },
+      { p: 'chair', id: 's4', at: { u: 0.71, w: 0.28 }, len: 0.13, deep: 0.08, color: '#2B4975' },
+    ],
+    front: [{ p: 'door', at: { u: 0.44 }, color: '#B8C4D0' }],
+    leftWall: [{ p: 'window', at: { u: 0.2 }, len: 0.16, opt: { curtains: false } }, { p: 'window', at: { u: 0.56 }, len: 0.16, opt: { curtains: false } }],
+    rightWall: [{ p: 'window', at: { u: 0.2 }, len: 0.16, opt: { curtains: false } }, { p: 'window', at: { u: 0.56 }, len: 0.16, opt: { curtains: false } }] },
+  elevator: { mood: 'dusk', floor: 'tiles', palette: { wall: '#8F9AA6', side: '#7A8592', ceiling: '#C4CCD4', floor: '#484E57', floorLine: '#383D45', trim: '#2E343D', metal: '#BAC2CC' }, lights: [{ u: 0.5, w: 0.35 }],
+    pieces: [
+      { p: 'elev-doors', id: 'doors', at: { u: 0.24 }, len: 0.52 },
+      { p: 'elev-panel', id: 'panel', at: { u: 0.8 } },
+    ],
+    front: [{ p: 'mirror', at: { u: 0.34 }, len: 0.32 }],
+    leftWall: [{ p: 'mirror', at: { u: 0.3 }, len: 0.4 }],
+    rightWall: [{ p: 'mirror', at: { u: 0.3 }, len: 0.4 }] },
 });
 // the reverse views of the first recipes: what was behind the camera
 Object.assign(PLACES.classroom!, { front: [{ p: 'door', at: { u: 0.12 } }, { p: 'pinboard', at: { u: 0.34 } }, { p: 'window', at: { u: 0.62 }, len: 0.26 }] });
@@ -609,6 +734,8 @@ Object.assign(PLACES.restaurant!, { front: [{ p: 'window', at: { u: 0.1 }, len: 
 
 export type PlaceOpts = {
   mood?: Mood;
+  /** Alias for `mood` ('day' | 'dusk' | 'night') — cleanly tints walls, floor, ceiling and window sky for night/dusk scenes! */
+  time?: Mood;
   /** colours to override: wall, floor, side, wood, fabric, board… (a hex; wood and fabric take a hex or a full {top, front, side}) */
   palette?: Partial<Omit<RoomTokens, 'wood' | 'fabric'>> & { wood?: string | Solid; fabric?: string | Solid };
   /** add pieces to the recipe */ add?: PieceSpec[];
@@ -730,7 +857,14 @@ export const yawForView = (yaw: number | undefined, view: PlaceView, walking = f
   return yaw;
 };
 
-const PLACE_ALIASES: Record<string, string> = { study: 'office', bureau: 'office', library: 'office', school: 'classroom', class: 'classroom', home: 'living', lounge: 'living', cafe: 'restaurant', road: 'street', yard: 'garden', toilet: 'bathroom', restroom: 'bathroom', pub: 'bar', stairs: 'stairwell', staircase: 'stairwell', escalier: 'stairwell' };
+const PLACE_ALIASES: Record<string, string> = {
+  study: 'office', bureau: 'office', library: 'office', school: 'classroom', class: 'classroom',
+  home: 'living', lounge: 'living', cafe: 'restaurant', road: 'street', yard: 'garden',
+  toilet: 'bathroom', restroom: 'bathroom', pub: 'bar', stairs: 'stairwell', staircase: 'stairwell', escalier: 'stairwell',
+  transit: 'bus', metro: 'bus', grocery: 'supermarket', supermarche: 'supermarket',
+  court: 'courtroom', tribunal: 'courtroom', plane: 'airplane', avion: 'airplane', cabin: 'airplane',
+  ascenseur: 'elevator', lift: 'elevator',
+};
 /** Build a place from a recipe name (see PLACES) and your changes. */
 export const place = (name: string, opts: PlaceOpts = {}): Placed => {
   // names the stories use for a place that exists under another name (a launch lost a pass on 'study', 2026-11-16)
@@ -738,15 +872,23 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
   const base = PLACES[name];
   if (!base) throw new Error(`unknown place "${name}". Places: ${Object.keys(PLACES).join(', ')}. For anything else use place('blank', { pieces: [...] }), or an outdoor place like place('park', { pieces: [...] }).`);
   const outdoor = Boolean(base.outdoor);
-  const moodName = opts.mood ?? base.mood;
+  const explicitMood = opts.time ?? opts.mood;
+  const moodName = explicitMood ?? base.mood;
   const mood = { ...MOODS[moodName], ...(outdoor ? OUTDOOR_MOODS[moodName] : {}) };
   const pal = opts.palette ?? {};
+  // When the caller overrides a daytime recipe with `time: 'night'` or `mood: 'night'` (e.g. a horror bedroom),
+  // keep the night/dusk room lighting & dark sky instead of letting base.palette clobber wall/side/ceiling/floor back to bright daylight!
+  const moodOverridden = Boolean(explicitMood && explicitMood !== base.mood && (explicitMood === 'night' || explicitMood === 'dusk'));
+  const rawBasePal = (base.palette as Partial<RoomTokens> | undefined) ?? {};
+  const basePal: Partial<RoomTokens> = moodOverridden
+    ? Object.fromEntries(Object.entries(rawBasePal).filter(([k]) => !['wall', 'side', 'ceiling', 'floor', 'floorLine', 'sky', 'veil', 'lamps'].includes(k)))
+    : rawBasePal;
   const baseWood = typeof base.palette?.wood === 'string' ? tone(base.palette.wood, mood.wood) : base.palette?.wood ?? mood.wood;
   const baseFabric = typeof base.palette?.fabric === 'string' ? tone(base.palette.fabric, mood.fabric) : base.palette?.fabric ?? mood.fabric;
   const T: RoomTokens = {
     ...mood,
     floorKind: base.floor ?? mood.floorKind,
-    ...((base.palette as Partial<RoomTokens> | undefined) ?? {}),
+    ...basePal,
     ...(pal as Partial<RoomTokens>),
     wood: typeof pal.wood === 'string' ? tone(pal.wood, baseWood) : pal.wood ?? baseWood,
     fabric: typeof pal.fabric === 'string' ? tone(pal.fabric, baseFabric) : pal.fabric ?? baseFabric,

@@ -13,6 +13,29 @@ const DISPLAY_FONT = "'Bricolage Grotesque', system-ui, -apple-system, Segoe UI,
 const INK = '#0B0816';
 const CREAM = '#F6EFE3';
 const GOLD = '#FFE27A';
+const DANGER = '#FF5A4A';
+const POSITIVE = '#5BE08A';
+
+const DANGER_WORDS = new Set([
+  'gifle', 'giflé', 'giflée', 'mort', 'morte', 'morts', 'sang', 'mensonge', 'trahi', 'trahie', 'trahison',
+  'police', 'prison', 'piégé', 'piégée', 'cancer', 'horreur', 'effondre', 'effondré', 'choc', 'terreur',
+  'panique', 'arme', 'couteau', 'voleur', 'volé', 'faux', 'danger', 'urgence', 'urgences', 'cardiaque',
+  'dead', 'slapped', 'slap', 'blood', 'lied', 'betrayed', 'arrested', 'trapped', 'screamed', 'murder',
+  'stolen', 'guilty', 'danger', 'panic', 'horror', 'terror', 'police', 'secret',
+]);
+
+const POSITIVE_WORDS = new Set([
+  'millions', 'million', 'sauvé', 'sauvée', 'gagné', 'libre', 'vérité', 'innocent', 'innocente', 'merci', 'sourire',
+  'saved', 'truth', 'free', 'innocent', 'won', 'smile',
+]);
+
+function semanticColor(word: string): { color: string; scale: number } {
+  const clean = word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}%€$]+$/gu, '');
+  if (/[€$%]|\b\d{2,}\b/.test(word)) return { color: GOLD, scale: 1.14 };
+  if (DANGER_WORDS.has(clean)) return { color: DANGER, scale: 1.13 };
+  if (POSITIVE_WORDS.has(clean)) return { color: POSITIVE, scale: 1.11 };
+  return { color: GOLD, scale: 1.08 };
+}
 
 export const Subtitles: React.FC<{ tl: unknown; f: number }> = ({ tl, f }) => {
   const cues = ((tl as { subtitles?: SubCue[] }).subtitles ?? []) as SubCue[];
@@ -49,15 +72,16 @@ export const Subtitles: React.FC<{ tl: unknown; f: number }> = ({ tl, f }) => {
     >
       {cue.words.map((w, i) => {
         const on = f >= w.a && f < w.b;
+        const sem = on ? semanticColor(w.w) : null;
         return (
           <span
             key={i}
             style={{
-              color: on ? GOLD : CREAM,
+              color: sem ? sem.color : CREAM,
               WebkitTextStroke: `${Math.max(4, Math.round(fs * 0.09))}px ${INK}`,
               paintOrder: 'stroke fill',
               textShadow: `0 ${Math.round(fs * 0.06)}px 0 ${INK}`,
-              transform: on ? 'scale(1.08)' : undefined,
+              transform: sem ? `scale(${sem.scale})` : undefined,
               display: 'inline-block',
               whiteSpace: 'nowrap',
             }}
