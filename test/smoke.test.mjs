@@ -7225,3 +7225,114 @@ export const S2 = objectHeroShot({ label: 'La clé', children: <circle r={30} />
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Lot 6 — 14 new Storytime environments (indoor & outdoor), architectural wallStyle finishes, upgraded pieces & shotlist location detection', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ts = (await import('typescript')).default;
+
+  const roomsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/rooms.tsx'), 'utf8');
+  const newRooms = [
+    'hotel', 'hotel-corridor', 'subway', 'cinema', 'airport', 'parking', 'porch', 'laundromat', 'pharmacy',
+    'forest', 'beach', 'desert', 'gas-station', 'pool',
+  ];
+  // 1. Transpile & execute rooms.tsx with lightweight stubs to instantiate EVERY new room across all 4 views + night override
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot6-rooms-'));
+  try {
+    const reactStub = `export default { createElement: (type, props, ...children) => ({ type, props, children }) };\n`;
+    fs.writeFileSync(path.join(tmp, 'react.mjs'), reactStub);
+    fs.writeFileSync(path.join(tmp, 'room.mjs'), `
+      export const makeRoom = (vp, back) => ({
+        vp, back,
+        P: (u, v, w) => ({ x: back.x0 + (back.x1 - back.x0) * u, y: back.y0 + (back.y1 - back.y0) * v + w * 180 }),
+        Q: (pts) => pts.map(([u, v, w]) => \`\${Math.round(u * 100)},\${Math.round((v + w) * 100)}\`).join(' '),
+        s: (w) => 1 + w * 0.5,
+      });
+      export const Box = (p) => ({ type: 'box', ...p });
+    `);
+    fs.writeFileSync(path.join(tmp, 'furnish.mjs'), `
+      export const RoomShell = (p) => ({ type: 'shell', ...p });
+      export const FloorPlant = () => ({ type: 'plant' });
+      export const FloorShadow = () => ({ type: 'shadow' });
+      export const WallFrame = () => ({ type: 'frame' });
+      export const WallClock = () => ({ type: 'clock' });
+      export const Pendant = () => ({ type: 'pendant' });
+      export const pendantLight = () => [960, 260, 420];
+    `);
+    fs.writeFileSync(path.join(tmp, 'light.mjs'), `
+      export const LightVeil = () => ({ type: 'veil' });
+      export const Dust = () => ({ type: 'dust' });
+      export const Glow = () => ({ type: 'glow' });
+    `);
+    fs.writeFileSync(path.join(tmp, 'pieces.mjs'), `
+      export const WallBoard = () => ({ type: 'board' });
+      export const PinBoard = () => ({ type: 'pinboard' });
+    `);
+    fs.writeFileSync(path.join(tmp, 'stage.mjs'), `
+      export const StageItem = ({ depth, children }) => ({ type: 'stage-item', depth, children });
+      export const roomGround = () => ({});
+    `);
+    let patched = roomsSrc
+      .replace(/from '(\.\/[^']+)'/g, (_, spec) => `from '${spec}.mjs'`)
+      .replace("import React from 'react';", "import React from './react.mjs';");
+    const js = ts.transpileModule(patched, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+    }).outputText;
+    fs.writeFileSync(path.join(tmp, 'rooms.mjs'), js);
+    const R = await import(path.join(tmp, 'rooms.mjs'));
+
+    for (const name of newRooms) {
+      const p = R.place(name);
+      assert.ok(p && typeof p.Shell === 'function', `place('${name}') builds cleanly`);
+      for (const v of ['front', 'reverse', 'left', 'right']) {
+        const pv = p.viewOf(v);
+        const shellTree = pv.Shell({ t: 24, id: `${name}_${v}` });
+        const itemTrees = pv.items(24);
+        assert.ok(shellTree && Array.isArray(itemTrees), `place('${name}').viewOf('${v}') renders without throwing`);
+      }
+    }
+    // Check aliases & night override + wallStyle option
+    assert.equal(R.place('foret').outdoor, true);
+    assert.equal(R.place('plage').outdoor, true);
+    assert.equal(R.place('palier').outdoor, false);
+    const nightSuper = R.place('supermarket', { time: 'night', wallStyle: 'tiles' });
+    assert.equal(nightSuper.tokens.wall, R.MOODS.night.wall, 'time: night darkens supermarket walls');
+    assert.equal(nightSuper.tokens.lamps, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // 2. Verify shotlist.py auto-detects the new locations & picks matching ambiences
+  const pyOut = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import sys
+sys.path.insert(0, "pipeline")
+import shotlist as sl
+for phrase, expected in [
+    ("Dans un parking souterrain sombre", "parking"),
+    ("Sur le quai du metro ligne 4", "subway"),
+    ("Dans la salle de cinema devant l'ecran", "cinema"),
+    ("A l'aeroport porte d'embarquement", "airport"),
+    ("Dans la foret sombre la nuit", "forest"),
+    ("Sur la plage au bord de l'ocean", "beach"),
+    ("Dans le desert de Mojave entre les cactus", "desert"),
+    ("A la station-service devant la pompe d'essence", "gas-station"),
+    ("Au bord de la piscine sur un transat", "pool"),
+    ("Dans une laverie devant les machines", "laundromat"),
+    ("A la pharmacie avec l'ordonnance", "pharmacy"),
+    ("Sur le palier devant la sonnette", "porch"),
+]:
+    got = sl.resolve_set_name(phrase)
+    assert got == expected, f"{phrase!r} -> {got!r} != {expected!r}"
+assert sl._ambience_clip_for_set("forest", "horror") == "amb_night_tension"
+assert sl._ambience_clip_for_set("subway", "mystery") == "amb_vehicle"
+assert sl._ambience_clip_for_set("beach", "warm") == "roof_wind"
+print("LOT6_PY_OK")
+`,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.match(pyOut, /LOT6_PY_OK/);
+});

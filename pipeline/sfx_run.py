@@ -76,7 +76,12 @@ def resolve_cue(cue: Any, words: list[dict], fps: int, segments: list[dict], sho
     return 0
 
 
-PLACE_ALIASES = {"study": "office", "school": "classroom", "class": "classroom", "road": "street", "yard": "garden"}
+PLACE_ALIASES = {
+    "study": "office", "school": "classroom", "class": "classroom", "road": "street", "yard": "garden",
+    "metro": "subway", "gare": "subway", "aeroport": "airport", "foret": "forest", "bois": "forest",
+    "plage": "beach", "mer": "beach", "piscine": "pool", "laverie": "laundromat", "pharmacie": "pharmacy",
+    "station": "gas-station", "palier": "porch", "garage": "parking", "motel": "hotel",
+}
 QUIET_FOLEY = {"pop", "paper_land", "soft_thud", "clink", "counter_tick", "gasp", "sparkle", "step", "phone_notif", "whoosh_fast"}
 GLASSY = {"glass", "bottle", "mug", "cup", "keys", "key", "plate", "tray", "bucket", "ring", "pills"}
 PAPER_PROPS = {"paper", "crumpled", "book", "folder", "letter", "bill", "envelope", "document", "card", "cash"}

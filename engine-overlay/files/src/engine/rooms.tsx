@@ -16,6 +16,7 @@ export const ROOM = makeRoom({ x: 900, y: 470 }, { x0: 300, x1: 1500, y0: 130, y
 export const ROOM_3Q_L = makeRoom({ x: 580, y: 465 }, { x0: 460, x1: 1580, y0: 130, y1: 720 }, 3.2);
 export const ROOM_3Q_R = makeRoom({ x: 1220, y: 465 }, { x0: 220, x1: 1340, y0: 130, y1: 720 }, 3.2);
 export type PlaceView = 'front' | 'reverse' | 'left' | 'right' | '3/4-left' | '3/4-right';
+export type WallStyle = 'plain' | 'wainscot' | 'tiles' | 'brick' | 'stripes' | 'panels' | 'concrete';
 
 type Solid = { front: string; top: string; side: string };
 export type RoomTokens = {
@@ -125,32 +126,60 @@ export const PIECES: Record<string, PieceDef> = {
       return <g>{shadow(c)}{legs(c, 0.88)}<Box r={c.r} u={[c.u, c.u + c.len]} v={[0.86, 0.89]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />{back}</g>;
     } },
   sofa: { kind: 'floor', len: 0.34, deep: 0.16, seats: (c, i) => ({ u: c.u + c.len * (0.25 + 0.5 * (i % 2)), w: c.w + c.deep * 0.7 }),
-    draw: (c) => { const s = tone(c.color, c.T.fabric); return (
+    draw: (c) => { const s = tone(c.color, c.T.fabric); const pL = c.r.P(c.u + c.len * 0.14, 0.78, c.w + 0.06); const pR = c.r.P(c.u + c.len * 0.86, 0.78, c.w + 0.06); const k = c.r.s(c.w + 0.06); const seamA = c.r.P(c.u + c.len * 0.5, 0.84, c.w + 0.05); const seamB = c.r.P(c.u + c.len * 0.5, 0.96, c.w + c.deep); return (
       <g>
         {shadow(c)}
-        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.64, 0.86]} w={[c.w, c.w + 0.05]} front={s.front} top={s.top} side={s.side} />
-        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.84, 1]} w={[c.w, c.w + c.deep]} front={s.side} top={s.top} side={s.side} />
-        <Box r={c.r} u={[c.u - 0.025, c.u]} v={[0.74, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />
-        <Box r={c.r} u={[c.u + c.len, c.u + c.len + 0.025]} v={[0.74, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.64, 0.86]} w={[c.w, c.w + 0.05]} front={s.front} top={s.top} side={s.side} rim />
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.84, 0.98]} w={[c.w, c.w + c.deep]} front={s.side} top={s.top} side={s.side} />
+        <line x1={seamA.x} y1={seamA.y} x2={seamB.x} y2={seamB.y} stroke="#000" strokeOpacity={0.18} strokeWidth={2.5} />
+        <Box r={c.r} u={[c.u - 0.025, c.u]} v={[0.74, 0.98]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />
+        <Box r={c.r} u={[c.u + c.len, c.u + c.len + 0.025]} v={[0.74, 0.98]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />
+        <rect x={pL.x - 26 * k} y={pL.y - 34 * k} width={52 * k} height={48 * k} rx={12 * k} transform={`rotate(-9 ${pL.x} ${pL.y})`} fill="#E8B96B" stroke="#000" strokeOpacity={0.14} strokeWidth={2} />
+        <rect x={pR.x - 26 * k} y={pR.y - 34 * k} width={52 * k} height={48 * k} rx={12 * k} transform={`rotate(9 ${pR.x} ${pR.y})`} fill="#D86E5C" stroke="#000" strokeOpacity={0.14} strokeWidth={2} />
       </g>
     ); } },
   'coffee-table': { kind: 'floor', len: 0.2, deep: 0.09,
     draw: (c) => { const s = tone(c.color, c.T.wood); return <g>{shadow(c)}{legs(c, 0.93, 0.012)}<Box r={c.r} u={[c.u, c.u + c.len]} v={[0.9, 0.93]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} rim /></g>; } },
   bed: { kind: 'floor', len: 0.36, deep: 0.42, w: 0, seats: (c, i) => ({ u: c.u + c.len * (0.3 + 0.4 * (i % 2)), w: c.w + c.deep + 0.02 }),
-    draw: (c) => { const s = tone(c.color, c.T.fabric); const w = c.T.wood; const P = c.r.P; return (
+    draw: (c) => { const s = tone(c.color, c.T.fabric); const w = c.T.wood; const P = c.r.P; const thr = tone('#D99B58', s); return (
       <g>
         {shadow(c)}
-        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.52, 1]} w={[c.w, c.w + 0.03]} front={w.front} side={w.side} top={w.top} rim />
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.5, 1]} w={[c.w, c.w + 0.03]} front={w.front} side={w.side} top={w.top} rim />
+        <Box r={c.r} u={[c.u + 0.02, c.u + c.len - 0.02]} v={[0.55, 0.76]} w={[c.w + 0.03, c.w + 0.036]} front={w.side} side={w.side} top={w.top} />
         <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.86, 1]} w={[c.w + 0.03, c.w + c.deep]} front={w.side} side={w.side} top={w.top} />
         <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.79, 0.86]} w={[c.w + 0.03, c.w + 0.14]} front="#E6E0D2" side="#C6BEB0" top="#EFE9DC" />
-        {[0.3, 0.7].map((k) => { const p = P(c.u + c.len * k, 0.79, c.w + 0.07); return <ellipse key={k} cx={p.x} cy={p.y - 12} rx={70} ry={26} fill="#F2ECDF" stroke="#C6BEB0" strokeWidth={3} />; })}
+        {[0.3, 0.7].map((k) => { const p = P(c.u + c.len * k, 0.79, c.w + 0.07); return <g key={k}><ellipse cx={p.x} cy={p.y - 8} rx={72} ry={24} fill="#000" opacity={0.12} /><ellipse cx={p.x} cy={p.y - 13} rx={70} ry={25} fill="#F4EFE4" stroke="#C6BEB0" strokeWidth={3} /></g>; })}
         <Box r={c.r} u={[c.u - 0.005, c.u + c.len + 0.005]} v={[0.78, 0.9]} w={[c.w + 0.14, c.w + c.deep]} front={s.front} top={s.top} side={s.side} />
+        <Box r={c.r} u={[c.u - 0.006, c.u + c.len + 0.006]} v={[0.775, 0.91]} w={[c.w + c.deep - 0.09, c.w + c.deep - 0.01]} front={thr.front} top={thr.top} side={thr.side} />
       </g>
     ); } },
   nightstand: { kind: 'floor', len: 0.09, deep: 0.1, w: 0,
-    draw: (c) => { const s = tone(c.color, c.T.wood); return <g>{shadow(c)}<Box r={c.r} u={[c.u, c.u + c.len]} v={[0.78, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} rim /></g>; } },
+    draw: (c) => { const s = tone(c.color, c.T.wood); const P = c.r.P; const drA = P(c.u + 0.01, 0.81, c.w + c.deep); const drB = P(c.u + c.len - 0.01, 0.89, c.w + c.deep); const lm = P(c.u + c.len * 0.5, 0.78, c.w + c.deep * 0.5); const k = c.r.s(c.w + c.deep * 0.5); return (
+      <g>
+        {shadow(c)}
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.78, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} rim />
+        <rect x={drA.x} y={drA.y} width={Math.max(4, drB.x - drA.x)} height={Math.max(4, drB.y - drA.y)} fill="none" stroke={s.side} strokeWidth={2.5} />
+        <circle cx={(drA.x + drB.x) / 2} cy={(drA.y + drB.y) / 2} r={4 * k} fill="#D8B66E" />
+        {c.opt.lamp !== false ? (
+          <g>
+            <rect x={lm.x - 10 * k} y={lm.y - 34 * k} width={20 * k} height={34 * k} rx={4 * k} fill="#5C5060" />
+            <path d={`M ${lm.x - 24 * k} ${lm.y - 32 * k} L ${lm.x + 24 * k} ${lm.y - 32 * k} L ${lm.x + 17 * k} ${lm.y - 68 * k} L ${lm.x - 17 * k} ${lm.y - 68 * k} Z`} fill={c.T.lamps ? '#FFE5A8' : '#E6D6B8'} />
+            {c.T.lamps ? <Glow x={lm.x} y={lm.y - 46 * k} r={160 * k} o={0.45} /> : null}
+          </g>
+        ) : null}
+      </g>
+    ); } },
   wardrobe: { kind: 'floor', len: 0.13, deep: 0.3, w: 0.1,
-    draw: (c) => { const s = tone(c.color, c.T.wood); return <g>{shadow(c)}<Box r={c.r} u={[c.u, c.u + c.len]} v={[0.1, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} /></g>; } },
+    draw: (c) => { const s = tone(c.color, c.T.wood); const P = c.r.P; const a = P(c.u + c.len * 0.5, 0.13, c.w + c.deep); const b = P(c.u + c.len * 0.5, 0.98, c.w + c.deep); const hL = P(c.u + c.len * 0.42, 0.56, c.w + c.deep); const hR = P(c.u + c.len * 0.58, 0.56, c.w + c.deep); return (
+      <g>
+        {shadow(c)}
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.1, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={s.top} side={s.side} rim />
+        <Box r={c.r} u={[c.u - 0.006, c.u + c.len + 0.006]} v={[0.08, 0.11]} w={[c.w, c.w + c.deep + 0.01]} front={s.side} top={s.top} side={s.side} />
+        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={s.side} strokeWidth={3} />
+        <rect x={hL.x - 3} y={hL.y - 16} width={5} height={32} rx={2} fill="#D4B572" />
+        <rect x={hR.x - 2} y={hR.y - 16} width={5} height={32} rx={2} fill="#D4B572" />
+      </g>
+    ); } },
   bookshelf: { kind: 'floor', len: 0.2, deep: 0.05, w: 0,
     draw: (c) => { const s = tone(c.color, c.T.wood); const inks = ['#B0463A', '#3E6A8A', '#6A8A4A', '#C9A44A', '#8A5A9A', '#D8D0BE']; return (
       <g>
@@ -160,15 +189,54 @@ export const PIECES: Record<string, PieceDef> = {
       </g>
     ); } },
   counter: { kind: 'floor', len: 0.55, deep: 0.1, w: 0,
-    draw: (c) => { const s = tone(c.color, c.T.wood); const P = c.r.P; const n = Math.round(c.len / 0.11); return (
+    draw: (c) => { const s = tone(c.color, c.T.wood); const P = c.r.P; const n = Math.max(2, Math.round(c.len / 0.11)); const midTop = P(c.u + c.len * 0.5, 0.72, c.w + c.deep * 0.5); const k = c.r.s(c.w + c.deep * 0.5); return (
       <g>
-        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.72, 1]} w={[c.w, c.w + c.deep]} front={s.front} top="#D9D4C6" side={s.side} rim />
+        {shadow(c)}
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.72, 1]} w={[c.w, c.w + c.deep]} front={s.front} top={c.opt.judge ? s.top : '#D9D4C6'} side={s.side} rim />
         {Array.from({ length: n }, (_, i) => { const a = P(c.u + (i + 0.08) * (c.len / n), 0.76, c.w + c.deep); const b = P(c.u + (i + 0.92) * (c.len / n), 0.96, c.w + c.deep); return <rect key={i} x={a.x} y={a.y} width={b.x - a.x} height={b.y - a.y} fill="none" stroke={s.side} strokeWidth={3} />; })}
-        {(() => { const a = P(c.u + c.len * 0.3, 0.72, c.w + 0.02); const b = P(c.u + c.len * 0.5, 0.72, c.w + 0.08); return <rect x={a.x} y={a.y} width={b.x - a.x} height={Math.max(3, b.y - a.y)} fill="#8A8F99" />; })()}
+        {c.opt.belt ? (
+          <g>
+            {/* Supermarket checkout conveyor belt + POS register */}
+            {box(c, [c.u + c.len * 0.06, c.u + c.len * 0.62], [0.7, 0.725], [c.w + 0.02, c.w + c.deep - 0.02], solid('#2A303A', '#1E232B', '#161A20'))}
+            <rect x={midTop.x + 28 * k} y={midTop.y - 44 * k} width={48 * k} height={34 * k} rx={4 * k} fill="#1E242E" stroke="#6E7A88" strokeWidth={2.5} />
+            <rect x={midTop.x + 34 * k} y={midTop.y - 38 * k} width={36 * k} height={20 * k} fill="#3ED88C" opacity={0.8} />
+            <rect x={midTop.x + 48 * k} y={midTop.y - 10 * k} width={8 * k} height={12 * k} fill="#3A424E" />
+          </g>
+        ) : c.opt.judge ? (
+          <g>
+            {/* Courtroom carved crest + brass gavel */}
+            <circle cx={midTop.x} cy={midTop.y + 62 * k} r={28 * k} fill="none" stroke="#D4AF5A" strokeWidth={4 * k} opacity={0.78} />
+            <path d={`M ${midTop.x} ${midTop.y + 42 * k} L ${midTop.x} ${midTop.y + 82 * k} M ${midTop.x - 16 * k} ${midTop.y + 54 * k} L ${midTop.x + 16 * k} ${midTop.y + 54 * k}`} stroke="#D4AF5A" strokeWidth={3 * k} opacity={0.85} />
+            <rect x={midTop.x + 36 * k} y={midTop.y - 12 * k} width={30 * k} height={12 * k} rx={3 * k} fill="#5A331C" />
+            <line x1={midTop.x + 51 * k} y1={midTop.y - 6 * k} x2={midTop.x + 84 * k} y2={midTop.y - 2 * k} stroke="#7D4A2A" strokeWidth={5 * k} strokeLinecap="round" />
+          </g>
+        ) : (
+          (() => { const a = P(c.u + c.len * 0.3, 0.72, c.w + 0.02); const b = P(c.u + c.len * 0.5, 0.72, c.w + 0.08); return <rect x={a.x} y={a.y} width={b.x - a.x} height={Math.max(3, b.y - a.y)} fill="#8A8F99" />; })()
+        )}
       </g>
     ); } },
   fridge: { kind: 'floor', len: 0.11, deep: 0.1, w: 0,
-    draw: (c) => { const col = c.color ?? '#D5D8DC'; const P = c.r.P; const h = P(c.u + 0.02, 0.45, c.w + c.deep); return <g>{shadow(c)}<Box r={c.r} u={[c.u, c.u + c.len]} v={[0.16, 1]} w={[c.w, c.w + c.deep]} front={col} top="#E6E8EB" side="#AEB2B8" /><rect x={h.x} y={h.y - 24} width={8} height={48} rx={3} fill="#7A7E86" /></g>; } },
+    draw: (c) => { const col = c.color ?? '#D5D8DC'; const P = c.r.P; const h1 = P(c.u + 0.02, 0.3, c.w + c.deep); const h2 = P(c.u + 0.02, 0.58, c.w + c.deep); const seamL = P(c.u, 0.42, c.w + c.deep); const seamR = P(c.u + c.len, 0.42, c.w + c.deep); const glassA = P(c.u + 0.015, 0.22, c.w + c.deep); const glassB = P(c.u + c.len - 0.015, 0.92, c.w + c.deep); return (
+      <g>
+        {shadow(c)}
+        <Box r={c.r} u={[c.u, c.u + c.len]} v={[0.16, 1]} w={[c.w, c.w + c.deep]} front={col} top="#E6E8EB" side="#AEB2B8" rim />
+        {c.opt.glass ? (
+          <g>
+            <rect x={glassA.x} y={glassA.y} width={Math.max(8, glassB.x - glassA.x)} height={Math.max(12, glassB.y - glassA.y)} rx={4} fill="#BCE6F4" stroke="#6E94A8" strokeWidth={4} />
+            {[0.38, 0.56, 0.74].map((v, rIdx) => { const y = P(c.u, v, c.w + c.deep).y; const cols = ['#E0573E', '#F2C14E', '#48A9A6', '#5C7AEA', '#7BC950']; return <g key={v}><line x1={glassA.x + 4} y1={y} x2={glassB.x - 4} y2={y} stroke="#7A9EAE" strokeWidth={3} />{Array.from({ length: 5 }, (_, i) => <rect key={i} x={glassA.x + 8 + i * ((glassB.x - glassA.x - 16) / 5)} y={y - 26} width={Math.max(6, (glassB.x - glassA.x - 24) / 5 - 4)} height={24} rx={3} fill={cols[(i + rIdx) % cols.length]} />)}</g>; })}
+            <line x1={glassA.x + 12} y1={glassA.y + 14} x2={glassA.x + 48} y2={glassB.y - 36} stroke="#FFFFFF" strokeOpacity={0.35} strokeWidth={8} strokeLinecap="round" />
+          </g>
+        ) : (
+          <g>
+            <line x1={seamL.x} y1={seamL.y} x2={seamR.x} y2={seamR.y} stroke="#9AA0A8" strokeWidth={3} />
+            <rect x={h1.x} y={h1.y - 18} width={7} height={36} rx={3} fill="#7A7E86" />
+            <rect x={h2.x} y={h2.y - 26} width={7} height={54} rx={3} fill="#7A7E86" />
+            <rect x={h1.x + 28} y={h1.y - 6} width={16} height={18} rx={2} fill="#FFE27A" transform={`rotate(-5 ${h1.x + 36} ${h1.y})`} />
+            <circle cx={h1.x + 56} cy={h1.y + 8} r={5} fill="#E0573E" />
+          </g>
+        )}
+      </g>
+    ); } },
   plant: { kind: 'floor', len: 0.04, deep: 0.04, draw: (c) => <FloorPlant r={c.r} u={c.u} w={c.w} size={c.len / 0.04} /> },
   bin: { kind: 'floor', len: 0.04, deep: 0.04, draw: (c) => { const b = c.r.P(c.u, 1, c.w); const k = c.r.s(c.w) * 0.75; const col = c.color ?? '#3E6A8A'; return <g><ellipse cx={b.x + 6} cy={b.y + 4} rx={40 * k} ry={10 * k} fill="#000" opacity={0.3} /><path d={`M ${b.x - 30 * k} ${b.y - 70 * k} L ${b.x + 30 * k} ${b.y - 70 * k} L ${b.x + 24 * k} ${b.y} L ${b.x - 24 * k} ${b.y} Z`} fill={col} /></g>; } },
   'floor-lamp': { kind: 'floor', len: 0.05, deep: 0.05, draw: (c) => { const b = c.r.P(c.u, 1, c.w); const k = c.r.s(c.w); return <g><ellipse cx={b.x} cy={b.y} rx={36 * k} ry={8 * k} fill="#2A2026" /><path d={`M ${b.x} ${b.y} L ${b.x} ${b.y - 330 * k}`} stroke="#2A2026" strokeWidth={7} /><path d={`M ${b.x - 30 * k} ${b.y - 360 * k} L ${b.x + 30 * k} ${b.y - 360 * k} L ${b.x + 44 * k} ${b.y - 310 * k} L ${b.x - 44 * k} ${b.y - 310 * k} Z`} fill="#F2D2A0" /><Glow x={b.x} y={b.y - 320 * k} r={240} o={c.T.lamps ? 0.55 : 0.16} /></g>; } },
@@ -176,22 +244,55 @@ export const PIECES: Record<string, PieceDef> = {
   rug: { kind: 'flat', len: 0.42, deep: 0.3, draw: (c) => { const col = c.color ?? '#7A5A7A'; return <g><polygon points={c.r.Q([[c.u, 1, c.w], [c.u + c.len, 1, c.w], [c.u + c.len, 1, c.w + c.deep], [c.u, 1, c.w + c.deep]])} fill={col} /><polygon points={c.r.Q([[c.u + 0.02, 1, c.w + 0.02], [c.u + c.len - 0.02, 1, c.w + 0.02], [c.u + c.len - 0.02, 1, c.w + c.deep - 0.02], [c.u + 0.02, 1, c.w + c.deep - 0.02]])} fill="none" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={4} /></g>; } },
   // ---------------------------------------- on the back wall (u is the left edge, or the centre for small things)
   window: { kind: 'wall', len: 0.24, deep: 0, draw: (c) => {
-    const x0 = backX(c.r, c.u); const x1 = backX(c.r, c.u + c.len); const y0 = backY(c.r, 0.14); const y1 = backY(c.r, 0.62); const id = `win${Math.round(c.u * 1000)}`;
+    const x0 = backX(c.r, c.u); const x1 = backX(c.r, c.u + c.len); const y0 = backY(c.r, 0.14); const y1 = backY(c.r, 0.62); const id = `win${Math.round(c.u * 1000)}`; const w = x1 - x0; const h = y1 - y0;
+    const isNight = Boolean(c.opt.night || c.T.veil >= 0.38);
+    const curTone = tone(c.T.curtain, c.T.fabric);
     return (
       <g>
         <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={c.T.sky[0]} /><stop offset="70%" stopColor={c.T.sky[1]} /><stop offset="100%" stopColor={c.T.sky[2]} /></linearGradient></defs>
-        <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill={`url(#${id})`} />
-        {c.opt.night || c.T.veil >= 0.38 ? (
+        <rect x={x0} y={y0} width={w} height={h} fill={`url(#${id})`} />
+        {isNight ? (
           <g>
-            <circle cx={x0 + (x1 - x0) * 0.72} cy={y0 + 62} r={24} fill="#EEF2FF" />
-            <circle cx={x0 + (x1 - x0) * 0.28} cy={y0 + 48} r={3} fill="#FFFFFF" opacity={0.75} />
-            <circle cx={x0 + (x1 - x0) * 0.44} cy={y0 + 82} r={2.2} fill="#DDE8FF" opacity={0.65} />
-            <circle cx={x0 + (x1 - x0) * 0.18} cy={y0 + 106} r={2.5} fill="#FFF6D6" opacity={0.7} />
+            <circle cx={x0 + w * 0.72} cy={y0 + 62} r={44} fill="#B8CEFF" opacity={0.18} />
+            <circle cx={x0 + w * 0.72} cy={y0 + 62} r={24} fill="#EEF2FF" />
+            <circle cx={x0 + w * 0.24} cy={y0 + 44} r={3} fill="#FFFFFF" opacity={0.8} />
+            <circle cx={x0 + w * 0.44} cy={y0 + 78} r={2.2} fill="#DDE8FF" opacity={0.7} />
+            <circle cx={x0 + w * 0.18} cy={y0 + 106} r={2.5} fill="#FFF6D6" opacity={0.75} />
+            <circle cx={x0 + w * 0.56} cy={y0 + 34} r={2} fill="#FFFFFF" opacity={0.65} />
+            {/* distant nocturnal city silhouettes inside window */}
+            <rect x={x0 + 4} y={y1 - 62} width={w * 0.24} height={62} fill="#101830" opacity={0.75} />
+            <rect x={x0 + w * 0.3} y={y1 - 88} width={w * 0.26} height={88} fill="#15203E" opacity={0.75} />
+            <rect x={x0 + w * 0.62} y={y1 - 54} width={w * 0.32} height={54} fill="#101830" opacity={0.75} />
+            <rect x={x0 + w * 0.36} y={y1 - 70} width={8} height={10} fill="#FFE28A" opacity={0.75} />
+            <rect x={x0 + w * 0.45} y={y1 - 50} width={8} height={10} fill="#FFE28A" opacity={0.65} />
           </g>
-        ) : null}
-        <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="none" stroke={c.T.frame} strokeWidth={12} />
-        <path d={`M ${(x0 + x1) / 2} ${y0} L ${(x0 + x1) / 2} ${y1} M ${x0} ${y0 + (y1 - y0) * 0.4} L ${x1} ${y0 + (y1 - y0) * 0.4}`} stroke={c.T.frame} strokeWidth={8} />
-        {c.opt.curtains === false ? null : [x0 - 44, x1 - 26].map((x, i) => <rect key={i} x={x} y={y0 - 20} width={70} height={y1 - y0 + 100} fill={c.T.curtain} opacity={0.95} />)}
+        ) : (
+          <g opacity={0.35}>
+            <ellipse cx={x0 + w * 0.32} cy={y0 + h * 0.28} rx={w * 0.18} ry={14} fill="#FFFFFF" />
+            <ellipse cx={x0 + w * 0.68} cy={y0 + h * 0.42} rx={w * 0.15} ry={12} fill="#FFFFFF" />
+          </g>
+        )}
+        {/* diagonal glass reflection */}
+        <polygon points={`${x0 + w * 0.12},${y0 + 6} ${x0 + w * 0.28},${y0 + 6} ${x0 + w * 0.08},${y1 - 6} ${x0 + 4},${y1 - 6}`} fill="#FFFFFF" opacity={isNight ? 0.08 : 0.18} />
+        <rect x={x0} y={y0} width={w} height={h} fill="none" stroke={c.T.frame} strokeWidth={12} />
+        <path d={`M ${(x0 + x1) / 2} ${y0} L ${(x0 + x1) / 2} ${y1} M ${x0} ${y0 + h * 0.4} L ${x1} ${y0 + h * 0.4}`} stroke={c.T.frame} strokeWidth={8} />
+        {/* 3D window sill */}
+        <rect x={x0 - 16} y={y1 - 2} width={w + 32} height={14} rx={3} fill={c.T.frame} />
+        <rect x={x0 - 14} y={y1 + 10} width={w + 28} height={6} fill="#000" opacity={0.18} />
+        {c.opt.curtains === false ? null : (
+          <g>
+            <rect x={x0 - 54} y={y0 - 26} width={w + 108} height={7} rx={3.5} fill="#342C36" />
+            <circle cx={x0 - 54} cy={y0 - 22.5} r={7} fill="#C9A258" />
+            <circle cx={x1 + 54} cy={y0 - 22.5} r={7} fill="#C9A258" />
+            {[x0 - 44, x1 - 26].map((x, i) => (
+              <g key={i}>
+                <rect x={x} y={y0 - 20} width={70} height={h + 102} rx={4} fill={c.T.curtain} opacity={0.96} />
+                <rect x={x + 16} y={y0 - 18} width={14} height={h + 98} fill={curTone.side} opacity={0.45} />
+                <rect x={x + 42} y={y0 - 18} width={12} height={h + 98} fill={curTone.top} opacity={0.28} />
+              </g>
+            ))}
+          </g>
+        )}
       </g>
     );
   } },
@@ -200,8 +301,8 @@ export const PIECES: Record<string, PieceDef> = {
   pinboard: { kind: 'wall', len: 0.2, deep: 0, draw: (c) => <PinBoard x={backX(c.r, c.u)} y={backY(c.r, 0.14)} /> },
   frame: { kind: 'wall', len: 0.09, deep: 0, draw: (c) => <WallFrame x={backX(c.r, c.u)} y={backY(c.r, 0.3)} w={(c.len * 1200)} h={c.len * 1200 * 0.8} art={Number(c.opt.art ?? 0) as 0 | 1 | 2} /> },
   clock: { kind: 'wall', len: 0.05, deep: 0, draw: (c) => <WallClock x={backX(c.r, c.u)} y={backY(c.r, 0.18)} r={42} t={c.t} /> },
-  tv: { kind: 'wall', len: 0.24, deep: 0, draw: (c) => { const x = backX(c.r, c.u); const w = c.len * 1200; const y = backY(c.r, 0.3); return <g><rect x={x} y={y} width={w} height={w * 0.58} rx={8} fill="#14161C" /><rect x={x + 10} y={y + 10} width={w - 20} height={w * 0.58 - 20} fill={c.color ?? '#26304A'} />{slotAt(x + w / 2, y + w * 0.29, c.slot)}</g>; } },
-  door: { kind: 'wall', len: 0.13, deep: 0, draw: (c) => { const x = backX(c.r, c.u); const w = c.len * 1200; const y0 = backY(c.r, 0.24); const y1 = backY(c.r, 1); const s = tone(c.color, c.T.wood); return <g><rect x={x - 10} y={y0 - 10} width={w + 20} height={y1 - y0 + 10} fill={c.T.trim} /><rect x={x} y={y0} width={w} height={y1 - y0} fill={s.front} /><circle cx={x + w - 18} cy={(y0 + y1) / 2 + 20} r={7} fill="#C9A46A" /></g>; } },
+  tv: { kind: 'wall', len: 0.24, deep: 0, draw: (c) => { const x = backX(c.r, c.u); const w = c.len * 1200; const h = w * 0.58; const y = backY(c.r, 0.3); return <g><rect x={x + 6} y={y + 10} width={w} height={h} rx={10} fill="#000" opacity={0.22} /><rect x={x} y={y} width={w} height={h} rx={8} fill="#14161C" /><rect x={x + 10} y={y + 10} width={w - 20} height={h - 20} fill={c.color ?? '#26304A'} /><polygon points={`${x + 18},${y + 10} ${x + 58},${y + 10} ${x + 26},${y + h - 10} ${x + 10},${y + h - 10}`} fill="#FFFFFF" opacity={0.09} /><circle cx={x + w - 18} cy={y + h - 5} r={3} fill="#46E08A" />{slotAt(x + w / 2, y + h / 2, c.slot)}</g>; } },
+  door: { kind: 'wall', len: 0.13, deep: 0, draw: (c) => { const x = backX(c.r, c.u); const w = c.len * 1200; const y0 = backY(c.r, 0.24); const y1 = backY(c.r, 1); const h = y1 - y0; const s = tone(c.color, c.T.wood); return <g><rect x={x - 10} y={y0 - 10} width={w + 20} height={h + 10} fill={c.T.trim} /><rect x={x} y={y0} width={w} height={h} fill={s.front} /><rect x={x + 16} y={y0 + 22} width={w - 32} height={h * 0.36} rx={3} fill="none" stroke={s.side} strokeWidth={4} /><rect x={x + 16} y={y0 + h * 0.54} width={w - 32} height={h * 0.36} rx={3} fill="none" stroke={s.side} strokeWidth={4} /><rect x={x + w - 24} y={(y0 + y1) / 2 + 4} width={12} height={32} rx={4} fill="#8C744A" /><circle cx={x + w - 18} cy={(y0 + y1) / 2 + 20} r={7} fill="#D8B66E" /></g>; } },
 };
 export const PIECE_NAMES = (): string[] => Object.keys(PIECES);
 
@@ -214,6 +315,8 @@ export const definePiece = (name: string, def: PieceDef): void => {
 export type Recipe = {
   mood: Mood;
   floor?: 'boards' | 'tiles';
+  /** architectural wall finish for the back wall ('plain' | 'wainscot' | 'tiles' | 'brick' | 'stripes' | 'panels' | 'concrete') */
+  wallStyle?: WallStyle;
   lights?: { u: number; w: number }[];
   pieces: PieceSpec[];
   /** what hangs on the opposite wall, seen in the reverse view (view: 'reverse') */ front?: PieceSpec[];
@@ -223,7 +326,7 @@ export type Recipe = {
 };
 export const PLACES: Record<string, Recipe> = {
   classroom: {
-    mood: 'day', floor: 'tiles', lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
+    mood: 'day', floor: 'tiles', wallStyle: 'wainscot', lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
     palette: { wall: '#DCEFE8', side: '#C2DDD3', ceiling: '#F6FBF8', floor: '#CFC6B2', floorLine: '#B5AB96', trim: '#567068', wood: solid('#E6B873', '#CF9B52', '#AB7B3A'), board: '#1F5E48' },
     pieces: [
       { p: 'board', at: { u: 0.1 } }, { p: 'pinboard', at: { u: 0.64 } }, { p: 'clock', at: { u: 0.88 } }, { p: 'desk', id: 'teacher', at: { u: 0.12, w: 0.14 }, len: 0.24, deep: 0.09 },
@@ -232,7 +335,7 @@ export const PLACES: Record<string, Recipe> = {
     ],
   },
   bedroom: {
-    mood: 'night', floor: 'boards', lights: [{ u: 0.52, w: 0.2 }],
+    mood: 'night', floor: 'boards', wallStyle: 'stripes', lights: [{ u: 0.52, w: 0.2 }],
     palette: { wall: '#3B4674', side: '#2D365E', ceiling: '#1A203C', floor: '#4F3C3A', floorLine: '#3A2B2A', trim: '#252A48', wood: solid('#8C6350', '#6E4B3C', '#4E342A'), fabric: solid('#8E6BB8', '#73519E', '#583B7E'), curtain: '#56427A' },
     pieces: [
       { p: 'window', at: { u: 0.56 } }, { p: 'frame', at: { u: 0.14 }, opt: { art: 1 } }, { p: 'frame', at: { u: 0.28 }, opt: { art: 2 } }, { p: 'rug', at: { u: 0.42, w: 0.42 } },
@@ -240,7 +343,7 @@ export const PLACES: Record<string, Recipe> = {
     ],
   },
   kitchen: {
-    mood: 'day', floor: 'tiles', lights: [{ u: 0.5, w: 0.4 }],
+    mood: 'day', floor: 'tiles', wallStyle: 'tiles', lights: [{ u: 0.5, w: 0.4 }],
     palette: { wall: '#F8ECCE', side: '#E8D9B4', ceiling: '#FFFDF5', floor: '#D6B89B', floorLine: '#BD9D7F', trim: '#7D6852', wood: solid('#78B5A2', '#5E9B88', '#467D6C'), curtain: '#E89B6C' },
     pieces: [
       { p: 'window', at: { u: 0.22 }, len: 0.2 }, { p: 'clock', at: { u: 0.62 } }, { p: 'counter', at: { u: 0.02, w: 0 }, len: 0.62 }, { p: 'fridge', at: { u: 0.66, w: 0 } },
@@ -248,7 +351,7 @@ export const PLACES: Record<string, Recipe> = {
     ],
   },
   living: {
-    mood: 'dusk', floor: 'boards', lights: [{ u: 0.5, w: 0.45 }],
+    mood: 'dusk', floor: 'boards', wallStyle: 'wainscot', lights: [{ u: 0.5, w: 0.45 }],
     palette: { wall: '#7C544E', side: '#65423E', ceiling: '#3A282B', floor: '#6B4E3E', floorLine: '#523A2D', trim: '#3D2924', wood: solid('#B47B52', '#945E3B', '#6F4428'), fabric: solid('#4F8EA4', '#3B748A', '#2B5B6E'), curtain: '#9E5448' },
     pieces: [
       { p: 'window', at: { u: 0.58 } }, { p: 'frame', at: { u: 0.1 }, opt: { art: 0 } }, { p: 'frame', at: { u: 0.24 }, opt: { art: 2 } }, { p: 'rug', at: { u: 0.26, w: 0.3 } },
@@ -256,7 +359,7 @@ export const PLACES: Record<string, Recipe> = {
     ],
   },
   office: {
-    mood: 'day', floor: 'tiles', lights: [{ u: 0.35, w: 0.4 }, { u: 0.7, w: 0.4 }],
+    mood: 'day', floor: 'tiles', wallStyle: 'panels', lights: [{ u: 0.35, w: 0.4 }, { u: 0.7, w: 0.4 }],
     palette: { wall: '#D6E2EE', side: '#BCCCD9', ceiling: '#F4F8FC', floor: '#B5BFC9', floorLine: '#9BA6B2', trim: '#4A5B6E', wood: solid('#E2C79A', '#CBB082', '#A88E62'), metal: '#6E7C8C' },
     pieces: [
       { p: 'window', at: { u: 0.68 } }, { p: 'whiteboard', at: { u: 0.14 } }, { p: 'clock', at: { u: 0.6 } }, { p: 'table', id: 'd1', at: { u: 0.2, w: 0.4 }, len: 0.25, deep: 0.1 },
@@ -264,7 +367,7 @@ export const PLACES: Record<string, Recipe> = {
     ],
   },
   restaurant: {
-    mood: 'dusk', floor: 'boards', lights: [{ u: 0.3, w: 0.45 }, { u: 0.72, w: 0.45 }],
+    mood: 'dusk', floor: 'boards', wallStyle: 'wainscot', lights: [{ u: 0.3, w: 0.45 }, { u: 0.72, w: 0.45 }],
     palette: { wall: '#6E3542', side: '#562733', ceiling: '#2E161E', floor: '#583932', floorLine: '#422924', trim: '#341B20', wood: solid('#A86A48', '#8A5034', '#663822'), curtain: '#8E384A' },
     pieces: [
       { p: 'window', at: { u: 0.38 } }, { p: 'frame', at: { u: 0.12 }, opt: { art: 1 } }, { p: 'frame', at: { u: 0.76 }, opt: { art: 0 } }, { p: 'table', id: 't1', at: { u: 0.2, w: 0.42 }, len: 0.25, deep: 0.14 },
@@ -325,9 +428,15 @@ Object.assign(PIECES, {
       </g>
     ); } },
   shelf: { kind: 'floor', len: 0.28, deep: 0.06, w: 0, top: 0.5,
-    draw: (c: DrawCtx) => { const s = tone(c.color ?? '#D8D2C4', c.T.wood); const inks = ['#E0573E', '#F2B33D', '#3E8C5A', '#3E6A8A', '#B05A8A', '#EDE8DE']; return (
-      <g>{shadow(c)}{box(c, [c.u, c.u + c.len], [0.25, 1], [c.w, c.w + c.deep], s)}
-        {[0.4, 0.58, 0.76, 0.94].map((v, row) => Array.from({ length: 10 }, (_, i) => { const a = c.r.P(c.u + 0.01 + (i * (c.len - 0.02)) / 10, v - 0.12, c.w + c.deep); const b = c.r.P(c.u + 0.01 + ((i + 0.85) * (c.len - 0.02)) / 10, v, c.w + c.deep); return <rect key={`${row}${i}`} x={a.x} y={a.y} width={b.x - a.x} height={b.y - a.y} rx={2} fill={inks[(i * 3 + row * 2) % inks.length]} />; }))}
+    draw: (c: DrawCtx) => { const s = tone(c.color ?? '#D8D2C4', c.T.wood); const inks = ['#E0573E', '#F2B33D', '#3E8C5A', '#3E6A8A', '#B05A8A', '#EDE8DE', '#E8853A']; return (
+      <g>{shadow(c)}{box(c, [c.u, c.u + c.len], [0.22, 1], [c.w, c.w + c.deep], s, true)}
+        {[0.38, 0.56, 0.74, 0.92].map((v, row) => { const shL = c.r.P(c.u + 0.008, v, c.w + c.deep); const shR = c.r.P(c.u + c.len - 0.008, v, c.w + c.deep); return (
+          <g key={row}>
+            <line x1={shL.x} y1={shL.y + 2} x2={shR.x} y2={shR.y + 2} stroke={s.side} strokeWidth={5} />
+            <line x1={shL.x} y1={shL.y + 5} x2={shR.x} y2={shR.y + 5} stroke="#FFF3B0" strokeOpacity={0.75} strokeWidth={2.5} strokeDasharray="12 10" />
+            {Array.from({ length: 10 }, (_, i) => { const hVar = 0.08 + ((i * 5 + row * 3) % 4) * 0.015; const a = c.r.P(c.u + 0.01 + (i * (c.len - 0.02)) / 10, v - hVar, c.w + c.deep); const b = c.r.P(c.u + 0.01 + ((i + 0.82) * (c.len - 0.02)) / 10, v, c.w + c.deep); return <rect key={i} x={a.x} y={a.y} width={Math.max(4, b.x - a.x)} height={Math.max(6, b.y - a.y)} rx={i % 3 === 0 ? 5 : 2} fill={inks[(i * 3 + row * 2) % inks.length]} />; })}
+          </g>
+        ); })}
       </g>
     ); } },
   stage: { kind: 'floor', len: 0.7, deep: 0.18, w: 0, top: 0.9,
@@ -367,16 +476,23 @@ Object.assign(PIECES, {
         {Array.from({ length: 9 }, (_, i) => <circle key={i} cx={b.x + Math.cos(i * 2.1) * 26 * k} cy={b.y - 22 * k + Math.sin(i * 2.1) * 16 * k} r={11 * k} fill={cols[i % cols.length]} />)}</g>
     ); } },
   // ---------------------------------------- on the back wall
-  mirror: { kind: 'wall', len: 0.14, deep: 0, draw: (c: DrawCtx) => { const { x0, x1 } = back(c); const y = backY(c.r, 0.22); return <g><rect x={x0} y={y} width={x1 - x0} height={(x1 - x0) * 1.25} rx={10} fill="#9DB4C2" stroke={c.color ?? '#C9A24B'} strokeWidth={12} /><path d={`M ${x0 + 20} ${y + 60} l 50 -40 M ${x0 + 20} ${y + 110} l 90 -75`} stroke="#FFFFFF" strokeOpacity={0.4} strokeWidth={8} /></g>; } },
+  mirror: { kind: 'wall', len: 0.14, deep: 0, draw: (c: DrawCtx) => { const { x0, x1 } = back(c); const y = backY(c.r, 0.22); const w = x1 - x0; const h = w * 1.25; return <g><rect x={x0} y={y} width={w} height={h} rx={10} fill="#9DB4C2" stroke={c.color ?? '#C9A24B'} strokeWidth={12} /><path d={`M ${x0 + 20} ${y + 60} l 50 -40 M ${x0 + 20} ${y + 110} l 90 -75`} stroke="#FFFFFF" strokeOpacity={0.42} strokeWidth={8} />{c.opt.bulbs ? Array.from({ length: 5 }, (_, i) => <circle key={i} cx={x0 + 18 + (i * (w - 36)) / 4} cy={y - 2} r={7} fill="#FFF4C2" stroke="#D9A84E" strokeWidth={2} />) : null}</g>; } },
   screen: { kind: 'wall', len: 0.5, deep: 0, draw: (c: DrawCtx) => { const { x0, x1 } = back(c); const y = backY(c.r, 0.08); const h = (x1 - x0) * 0.5; return <g><rect x={x0 - 10} y={y - 10} width={x1 - x0 + 20} height={h + 20} fill="#0E0F14" /><rect x={x0} y={y} width={x1 - x0} height={h} fill={c.color ?? '#2B3F6E'} />{slotAt((x0 + x1) / 2, y + h / 2, c.slot)}</g>; } },
-  'wall-shelf': { kind: 'wall', len: 0.2, deep: 0, draw: (c: DrawCtx) => { const { x0, x1 } = back(c); const cols = ['#E0B36A', '#7FB8A0', '#D87A7A', '#8CA8D8']; return <g>{[0.28, 0.46].map((v, row) => { const y = backY(c.r, v); return <g key={v}><rect x={x0} y={y} width={x1 - x0} height={10} fill={c.T.trim} />{Array.from({ length: 6 }, (_, i) => <rect key={i} x={x0 + 10 + i * ((x1 - x0 - 20) / 6)} y={y - 36 - ((i + row) % 3) * 8} width={(x1 - x0 - 20) / 6 - 8} height={36 + ((i + row) % 3) * 8} rx={4} fill={cols[(i + row) % cols.length]} />)}</g>; })}</g>; } },
+  'wall-shelf': { kind: 'wall', len: 0.2, deep: 0, draw: (c: DrawCtx) => { const { x0, x1 } = back(c); const cols = ['#E0B36A', '#7FB8A0', '#D87A7A', '#8CA8D8', '#E498C0', '#6CC27A']; return <g>{[0.28, 0.46].map((v, row) => { const y = backY(c.r, v); return <g key={v}><rect x={x0} y={y} width={x1 - x0} height={10} fill={c.T.trim} />{Array.from({ length: 6 }, (_, i) => { const bx = x0 + 10 + i * ((x1 - x0 - 20) / 6); const bw = (x1 - x0 - 20) / 6 - 8; const bh = 32 + ((i + row) % 3) * 9; return <g key={i}><rect x={bx} y={y - bh} width={bw} height={bh} rx={4} fill={cols[(i + row) % cols.length]} />{c.opt.bottles ? <rect x={bx + bw * 0.3} y={y - bh - 9} width={bw * 0.4} height={10} rx={2} fill="#2A2630" /> : null}</g>; })}</g>; })}</g>; } },
   'alarm': { kind: 'wall', len: 0.03, deep: 0, draw: (c: DrawCtx) => { const x = backX(c.r, c.u); const y = backY(c.r, 0.5); return <g><rect x={x} y={y} width={36} height={48} rx={4} fill="#D3302F" /><rect x={x + 10} y={y + 14} width={16} height={20} fill="#FFFFFF" /></g>; } },
   // ---------------------------------------- outdoors: the back plane is the far side of the street
   facade: { kind: 'wall', len: 0.4, deep: 0, draw: (c: DrawCtx) => {
     const { x0, x1 } = back(c); const floors = Number(c.opt.floors ?? 3); const yb = backY(c.r, 1); const fh = (backY(c.r, 1) - backY(c.r, 0)) * 0.42; const top = yb - fh * floors; const col = c.color ?? '#C98F6A'; const cols = Math.max(2, Math.round((x1 - x0) / 120));
-    const lit = c.T.lamps; return (
+    const lit = c.T.lamps; const neon = typeof c.opt.neon === 'string' ? c.opt.neon : null; return (
       <g><rect x={x0} y={top} width={x1 - x0} height={yb - top} fill={col} /><rect x={x0 - 8} y={top - 16} width={x1 - x0 + 16} height={18} fill={tone(col, c.T.wood).side} />
-        {Array.from({ length: floors }, (_, f) => Array.from({ length: cols }, (_, i) => { const wx = x0 + ((i + 0.22) * (x1 - x0)) / cols; const wy = top + f * fh + fh * 0.22; const isDoor = f === floors - 1 && i === Math.floor(cols / 2) && c.opt.door !== false; return isDoor ? <rect key={`${f}${i}`} x={wx} y={yb - fh * 0.72} width={((x1 - x0) / cols) * 0.56} height={fh * 0.72} fill="#4A3428" /> : <rect key={`${f}${i}`} x={wx} y={wy} width={((x1 - x0) / cols) * 0.56} height={fh * 0.5} fill={lit && (f * 3 + i) % 4 !== 0 ? '#F6D27A' : c.T.sky[1]} stroke={tone(col, c.T.wood).side} strokeWidth={4} />; }))}
+        {Array.from({ length: floors }, (_, f) => Array.from({ length: cols }, (_, i) => { const wx = x0 + ((i + 0.22) * (x1 - x0)) / cols; const wy = top + f * fh + fh * 0.22; const ww = ((x1 - x0) / cols) * 0.56; const isDoor = f === floors - 1 && i === Math.floor(cols / 2) && c.opt.door !== false; return isDoor ? <rect key={`${f}${i}`} x={wx} y={yb - fh * 0.72} width={ww} height={fh * 0.72} fill="#4A3428" /> : <g key={`${f}${i}`}><rect x={wx} y={wy} width={ww} height={fh * 0.5} fill={lit && (f * 3 + i) % 4 !== 0 ? '#F6D27A' : c.T.sky[1]} stroke={tone(col, c.T.wood).side} strokeWidth={4} /><line x1={wx + ww / 2} y1={wy} x2={wx + ww / 2} y2={wy + fh * 0.5} stroke={tone(col, c.T.wood).side} strokeWidth={2} /></g>; }))}
+        {c.opt.shop ? (
+          <g>
+            <rect x={x0 + 14} y={yb - fh * 0.86} width={x1 - x0 - 28} height={24} rx={4} fill={neon ?? '#D94B4B'} />
+            {Array.from({ length: Math.max(3, Math.round((x1 - x0 - 28) / 36)) }, (_, i) => <rect key={i} x={x0 + 14 + i * 36} y={yb - fh * 0.86} width={18} height={24} fill="#FFFFFF" opacity={0.28} />)}
+          </g>
+        ) : null}
+        {neon && lit ? <Glow x={(x0 + x1) / 2} y={yb - fh * 0.78} r={140} o={0.35} /> : null}
       </g>
     ); } },
   house: { kind: 'wall', len: 0.5, deep: 0, draw: (c: DrawCtx) => {
@@ -426,10 +542,10 @@ export const OUTDOOR_MOODS: Record<Mood, Partial<RoomTokens>> = { day: OUT_DAY, 
 Object.assign(PLACES, {
   // ---------------------------------------- streets and outside (about a third of the stories)
   street: { mood: 'day', outdoor: true, palette: { floor: '#9C9890' }, lights: [],
-    pieces: [{ p: 'facade', at: { u: -0.35 }, len: 0.5, color: '#C98F6A' }, { p: 'facade', at: { u: 0.17 }, len: 0.42, color: '#D8C7A2', opt: { floors: 4 } }, { p: 'facade', at: { u: 0.62 }, len: 0.75, color: '#9C6A5A' },
-      { p: 'sidewalk', at: { u: -0.3, w: 0 }, len: 1.6, deep: 0.16 }, { p: 'road', at: { u: -0.3, w: 0.16 }, len: 1.6, deep: 0.34 }, { p: 'sidewalk', at: { u: -0.3, w: 0.5 }, len: 1.6, deep: 0.5 },
-      { p: 'street-lamp', at: { u: 0.22, w: 0.12 } }, { p: 'car', id: 'car', at: { u: 0.6, w: 0.18 } }, { p: 'tree', at: { u: 0.88, w: 0.1 } }, { p: 'bin', at: { u: 0.08, w: 0.56 } }],
-    front: [{ p: 'facade', at: { u: -0.35 }, len: 0.9, color: '#A88A6A', opt: { floors: 4 } }, { p: 'facade', at: { u: 0.55 }, len: 0.8, color: '#C9B08A' }] },
+    pieces: [{ p: 'facade', at: { u: -0.35 }, len: 0.5, color: '#C98F6A', opt: { shop: true, neon: '#E05A5A' } }, { p: 'facade', at: { u: 0.17 }, len: 0.42, color: '#D8C7A2', opt: { floors: 4, shop: true, neon: '#3FA796' } }, { p: 'facade', at: { u: 0.62 }, len: 0.75, color: '#9C6A5A' },
+      { p: 'sidewalk', at: { u: -0.3, w: 0 }, len: 1.6, deep: 0.16 }, { p: 'road', at: { u: -0.3, w: 0.16 }, len: 1.6, deep: 0.34 }, { p: 'crosswalk', at: { u: 0.32, w: 0.18 }, len: 0.2, deep: 0.3 }, { p: 'sidewalk', at: { u: -0.3, w: 0.5 }, len: 1.6, deep: 0.5 },
+      { p: 'street-lamp', at: { u: 0.22, w: 0.12 } }, { p: 'traffic-light', at: { u: 0.52, w: 0.12 } }, { p: 'car', id: 'car', at: { u: 0.64, w: 0.18 } }, { p: 'tree', at: { u: 0.88, w: 0.1 } }, { p: 'bin', at: { u: 0.08, w: 0.56 } }],
+    front: [{ p: 'facade', at: { u: -0.35 }, len: 0.9, color: '#A88A6A', opt: { floors: 4, shop: true, neon: '#D9822B' } }, { p: 'facade', at: { u: 0.55 }, len: 0.8, color: '#C9B08A' }] },
   garden: { mood: 'day', outdoor: true, lights: [],
     pieces: [{ p: 'hedge', at: { u: -0.3 }, len: 1.6 }, { p: 'house', at: { u: 0.25 }, len: 0.5 }, { p: 'path', at: { u: 0.44, w: 0 }, len: 0.12, deep: 1 }, { p: 'tree', at: { u: 0.1, w: 0.2 } }, { p: 'flowers', at: { u: 0.72, w: 0.3 } }, { p: 'bench', at: { u: 0.7, w: 0.46 } }],
     front: [{ p: 'fence', at: { u: -0.3 }, len: 1.6 }, { p: 'skyline', at: { u: -0.3 }, len: 1.6 }] },
@@ -449,30 +565,30 @@ Object.assign(PLACES, {
   hallway: { mood: 'day', floor: 'tiles', palette: { wall: '#EFE0BE', side: '#DBC9A2', ceiling: '#FAF4E4', floor: '#C8BDA4', floorLine: '#AEA38A', trim: '#5B6478', fabric: solid('#4A7FB5', '#38689B', '#28517D') }, lights: [{ u: 0.5, w: 0.3 }],
     pieces: [{ p: 'locker', id: 'lockers', at: { u: 0.04, w: 0 }, len: 0.56 }, { p: 'door', at: { u: 0.72 } }, { p: 'pinboard', at: { u: 0.62 } }, { p: 'bin', at: { u: 0.9, w: 0.2 } }],
     front: [{ p: 'locker', at: { u: 0.3, w: 0 }, len: 0.4 }, { p: 'window', at: { u: 0.05 }, len: 0.2 }] },
-  hospital: { mood: 'day', floor: 'tiles', palette: { wall: '#CFE6DE', side: '#B6D2C8', floor: '#C8CEC8' }, lights: [{ u: 0.5, w: 0.35 }],
+  hospital: { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#CFE6DE', side: '#B6D2C8', floor: '#C8CEC8' }, lights: [{ u: 0.5, w: 0.35 }],
     pieces: [{ p: 'window', at: { u: 0.66 }, len: 0.2, opt: { curtains: false } }, { p: 'hospital-bed', id: 'bed', at: { u: 0.28, w: 0.05 } }, { p: 'monitor', at: { u: 0.2, w: 0.04 } }, { p: 'iv-stand', at: { u: 0.55, w: 0.12 } }, { p: 'curtain', at: { u: 0.0, w: 0.4 }, len: 0.16 }, { p: 'chair', id: 'visitor', at: { u: 0.62, w: 0.32 } }],
     front: [{ p: 'door', at: { u: 0.4 } }, { p: 'tv', at: { u: 0.7 }, len: 0.16 }] },
-  clinic: { mood: 'day', floor: 'tiles', palette: { wall: '#E4ECF0', side: '#CCD6DC' }, lights: [{ u: 0.5, w: 0.35 }],
-    pieces: [{ p: 'hospital-bed', id: 'exam', at: { u: 0.1, w: 0.05 }, len: 0.2, deep: 0.26 }, { p: 'desk', id: 'desk', at: { u: 0.56, w: 0.24 }, len: 0.24, deep: 0.08 }, { p: 'chair', id: 'patient', at: { u: 0.62, w: 0.38 } }, { p: 'frame', at: { u: 0.62 }, opt: { art: 2 } }, { p: 'wall-shelf', at: { u: 0.36 } }],
+  clinic: { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#E4ECF0', side: '#CCD6DC' }, lights: [{ u: 0.5, w: 0.35 }],
+    pieces: [{ p: 'hospital-bed', id: 'exam', at: { u: 0.1, w: 0.05 }, len: 0.2, deep: 0.26 }, { p: 'desk', id: 'desk', at: { u: 0.56, w: 0.24 }, len: 0.24, deep: 0.08 }, { p: 'chair', id: 'patient', at: { u: 0.62, w: 0.38 } }, { p: 'frame', at: { u: 0.62 }, opt: { art: 2 } }, { p: 'wall-shelf', at: { u: 0.36 }, opt: { bottles: true } }],
     front: [{ p: 'door', at: { u: 0.45 } }] },
-  'police-office': { mood: 'dusk', floor: 'tiles', palette: { wall: '#C9BFA6', side: '#B4AA92' }, lights: [{ u: 0.5, w: 0.35 }],
+  'police-office': { mood: 'dusk', floor: 'tiles', wallStyle: 'wainscot', palette: { wall: '#C9BFA6', side: '#B4AA92' }, lights: [{ u: 0.5, w: 0.35 }],
     pieces: [{ p: 'whiteboard', at: { u: 0.12 }, len: 0.34 }, { p: 'window', at: { u: 0.62 }, len: 0.24, opt: { curtains: false } }, { p: 'table', id: 'desk', at: { u: 0.32, w: 0.34 }, len: 0.3, deep: 0.12 }, { p: 'chair', id: 'c1', at: { u: 0.38, w: 0.5 } }, { p: 'chair', id: 'c2', at: { u: 0.54, w: 0.5 } }, { p: 'bookshelf', at: { u: 0.78, w: 0 }, len: 0.16 }],
     front: [{ p: 'door', at: { u: 0.3 } }, { p: 'frame', at: { u: 0.6 } }] },
-  cell: { mood: 'night', floor: 'tiles', palette: { wall: '#8C8E8A', side: '#767874', floor: '#5E605C' }, lights: [{ u: 0.5, w: 0.3 }],
+  cell: { mood: 'night', floor: 'tiles', wallStyle: 'concrete', palette: { wall: '#8C8E8A', side: '#767874', floor: '#5E605C' }, lights: [{ u: 0.5, w: 0.3 }],
     pieces: [{ p: 'bench', id: 'bench', at: { u: 0.2, w: 0.1 }, len: 0.3 }, { p: 'window', at: { u: 0.6 }, len: 0.1, opt: { curtains: false } }, { p: 'bars', at: { u: 0, w: 0.62 } }],
     front: [{ p: 'door', at: { u: 0.45 } }] },
   shop: { mood: 'day', floor: 'tiles', palette: { wall: '#F4DFCC', side: '#E2C8B0', ceiling: '#FDF7F0', floor: '#CFC4B4', floorLine: '#B5A896', trim: '#8B5E48', wood: solid('#E6B97A', '#CF9E5E', '#AC7E42') }, lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
     pieces: [{ p: 'shelf', at: { u: 0.04, w: 0 } }, { p: 'shelf', at: { u: 0.36, w: 0 } }, { p: 'counter', id: 'counter', at: { u: 0.62, w: 0.3 }, len: 0.3 }, { p: 'shelf', at: { u: 0.08, w: 0.4 }, len: 0.22 }],
     front: [{ p: 'window', at: { u: 0.1 }, len: 0.34, opt: { curtains: false } }, { p: 'door', at: { u: 0.6 } }] },
-  diner: { mood: 'dusk', floor: 'tiles', palette: { wall: '#E4D6B8', floor: '#B05A4A' }, lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
-    pieces: [{ p: 'counter', id: 'counter', at: { u: 0.04, w: 0 }, len: 0.6 }, { p: 'wall-shelf', at: { u: 0.7 } }, { p: 'table', id: 't1', at: { u: 0.2, w: 0.44 }, len: 0.2, deep: 0.1 }, { p: 'table', id: 't2', at: { u: 0.56, w: 0.44 }, len: 0.2, deep: 0.1 }],
+  diner: { mood: 'dusk', floor: 'tiles', wallStyle: 'brick', palette: { wall: '#E4D6B8', floor: '#B05A4A' }, lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
+    pieces: [{ p: 'counter', id: 'counter', at: { u: 0.04, w: 0 }, len: 0.6 }, { p: 'wall-shelf', at: { u: 0.7 }, opt: { bottles: true } }, { p: 'table', id: 't1', at: { u: 0.2, w: 0.44 }, len: 0.2, deep: 0.1 }, { p: 'table', id: 't2', at: { u: 0.56, w: 0.44 }, len: 0.2, deep: 0.1 }],
     front: [{ p: 'window', at: { u: 0.1 }, len: 0.4 }, { p: 'door', at: { u: 0.65 } }] },
-  salon: { mood: 'dusk', floor: 'boards', palette: { wall: '#6E5661', floor: '#7A5C49' }, lights: [{ u: 0.5, w: 0.3 }],
-    pieces: [{ p: 'mirror', at: { u: 0.43 } }, { p: 'wall-shelf', at: { u: 0.12 } }, { p: 'chair', id: 'seat', at: { u: 0.47, w: 0.3 }, color: '#1B1B22' }, { p: 'counter', id: 'counter', at: { u: 0.72, w: 0 }, len: 0.26 }, { p: 'plant', at: { u: 0.08, w: 0.2 } }],
+  salon: { mood: 'dusk', floor: 'boards', wallStyle: 'stripes', palette: { wall: '#6E5661', floor: '#7A5C49' }, lights: [{ u: 0.5, w: 0.3 }],
+    pieces: [{ p: 'mirror', at: { u: 0.43 }, opt: { bulbs: true } }, { p: 'wall-shelf', at: { u: 0.12 }, opt: { bottles: true } }, { p: 'chair', id: 'seat', at: { u: 0.47, w: 0.3 }, color: '#1B1B22' }, { p: 'counter', id: 'counter', at: { u: 0.72, w: 0 }, len: 0.26 }, { p: 'plant', at: { u: 0.08, w: 0.2 } }],
     front: [{ p: 'window', at: { u: 0.15 }, len: 0.3 }, { p: 'door', at: { u: 0.62 } }] },
   // a nail salon: two manicure tables, the technician on one side and the client on the other (telephone-salon, 2026-11-10)
-  nails: { mood: 'dusk', floor: 'boards', palette: { wall: '#7E9C86', side: '#6C8A74', floor: '#4A3629', wood: '#EFE4D2' }, lights: [{ u: 0.32, w: 0.35 }, { u: 0.68, w: 0.35 }],
-    pieces: [{ p: 'window', at: { u: 0.04 }, len: 0.2, opt: { curtains: false } }, { p: 'wall-shelf', at: { u: 0.3 } }, { p: 'wall-shelf', at: { u: 0.52 } }, { p: 'frame', at: { u: 0.8 }, opt: { art: 2 } },
+  nails: { mood: 'dusk', floor: 'boards', wallStyle: 'stripes', palette: { wall: '#7E9C86', side: '#6C8A74', floor: '#4A3629', wood: '#EFE4D2' }, lights: [{ u: 0.32, w: 0.35 }, { u: 0.68, w: 0.35 }],
+    pieces: [{ p: 'window', at: { u: 0.04 }, len: 0.2, opt: { curtains: false } }, { p: 'wall-shelf', at: { u: 0.3 }, opt: { bottles: true } }, { p: 'wall-shelf', at: { u: 0.52 }, opt: { bottles: true } }, { p: 'frame', at: { u: 0.8 }, opt: { art: 2 } },
       { p: 'table', id: 't1', at: { u: 0.24, w: 0.43 }, len: 0.16, deep: 0.1 }, { p: 'chair', id: 'tech1', at: { u: 0.16, w: 0.44 }, opt: { face: 'right' } }, { p: 'chair', id: 'client1', at: { u: 0.41, w: 0.44 }, opt: { face: 'left' } },
       { p: 'table', id: 't2', at: { u: 0.58, w: 0.43 }, len: 0.16, deep: 0.1 }, { p: 'chair', id: 'tech2', at: { u: 0.5, w: 0.44 }, opt: { face: 'right' } }, { p: 'chair', id: 'client2', at: { u: 0.75, w: 0.44 }, opt: { face: 'left' } },
       { p: 'plant', at: { u: 0.92, w: 0.16 } }],
@@ -601,10 +717,23 @@ Object.assign(PIECES, {
     draw: (c: DrawCtx) => {
       const x = backX(c.r, c.u);
       const y = backY(c.r, 0.38);
+      const isNight = c.T.veil >= 0.35;
       return (
         <g>
-          <rect x={x} y={y - 70} width={92} height={132} rx={44} fill={c.T.sky[1]} stroke="#A6B4C4" strokeWidth={12} />
-          <ellipse cx={x + 46} cy={y + 24} rx={34} ry={14} fill="#FFFFFF" opacity={0.65} />
+          <rect x={x} y={y - 70} width={92} height={132} rx={44} fill={isNight ? '#0B1633' : c.T.sky[1]} stroke="#A6B4C4" strokeWidth={12} />
+          {isNight ? (
+            <g>
+              <circle cx={x + 62} cy={y - 26} r={13} fill="#EEF2FF" />
+              <circle cx={x + 26} cy={y - 16} r={2.2} fill="#FFFFFF" opacity={0.8} />
+              <circle cx={x + 38} cy={y + 8} r={1.8} fill="#DCE8FF" opacity={0.7} />
+            </g>
+          ) : (
+            <g>
+              <ellipse cx={x + 46} cy={y + 24} rx={34} ry={14} fill="#FFFFFF" opacity={0.72} />
+              <polygon points={`${x + 12},${y + 44} ${x + 80},${y + 32} ${x + 80},${y + 52} ${x + 12},${y + 52}`} fill="#BCC8D6" opacity={0.65} />
+            </g>
+          )}
+          <rect x={x + 10} y={y - 66} width={72} height={18} rx={8} fill="#DCE3EC" opacity={0.85} />
         </g>
       );
     } },
@@ -620,6 +749,7 @@ Object.assign(PIECES, {
         <g>
           <rect x={x0 - 16} y={y0 - 16} width={x1 - x0 + 32} height={y1 - y0 + 16} fill="#3A404A" />
           <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="#B6C0CA" />
+          <polygon points={`${x0 + 24},${y0} ${x0 + 78},${y0} ${x0 + 34},${y1} ${x0},${y1}`} fill="#FFFFFF" opacity={0.14} />
           <line x1={mid} y1={y0} x2={mid} y2={y1} stroke="#2B3038" strokeWidth={6} />
           <rect x={mid - 64} y={y0 - 68} width={128} height={44} rx={8} fill="#141820" stroke="#4D5562" strokeWidth={4} />
           <text x={mid} y={y0 - 38} textAnchor="middle" fontFamily="ui-monospace, monospace" fontWeight={700} fontSize={28} fill="#FF5A4A">{floorLbl}</text>
@@ -642,28 +772,475 @@ Object.assign(PIECES, {
         </g>
       );
     } },
+  // --- Lot 6 illustrated pieces for street upgrades & 14 new Storytime environments ---
+  crosswalk: { kind: 'flat', len: 0.2, deep: 0.3,
+    draw: (c: DrawCtx) => (
+      <g>
+        {Array.from({ length: 5 }, (_, i) => {
+          const w0 = c.w + i * (c.deep / 5) + 0.01;
+          const w1 = w0 + c.deep / 9;
+          return <polygon key={i} points={c.r.Q([[c.u, 1, w0], [c.u + c.len, 1, w0], [c.u + c.len, 1, w1], [c.u, 1, w1]])} fill="#F2EEE2" opacity={0.85} />;
+        })}
+      </g>
+    ) },
+  'traffic-light': { kind: 'floor', len: 0.03, deep: 0.03, top: 0.22,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const top = b.y - 440 * k;
+      const active = Math.floor(c.t / 70) % 3;
+      return (
+        <g>
+          <line x1={b.x} y1={b.y} x2={b.x} y2={top} stroke="#2E343E" strokeWidth={9 * k} />
+          <rect x={b.x - 18 * k} y={top - 96 * k} width={36 * k} height={102 * k} rx={8 * k} fill="#1E222A" stroke="#464E5C" strokeWidth={3 * k} />
+          {['#FF4A4A', '#FFBE3D', '#3BE078'].map((col, idx) => (
+            <circle key={col} cx={b.x} cy={top - (74 - idx * 28) * k} r={9 * k} fill={col} opacity={idx === active ? 1 : 0.25} />
+          ))}
+        </g>
+      );
+    } },
+  'door-num': { kind: 'wall', len: 0.13, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const w = c.len * 1200;
+      const y0 = backY(c.r, 0.24);
+      const y1 = backY(c.r, 1);
+      const h = y1 - y0;
+      const s = tone(c.color, c.T.wood);
+      const num = String(c.opt.num ?? '304');
+      return (
+        <g>
+          <rect x={x - 10} y={y0 - 10} width={w + 20} height={h + 10} fill={c.T.trim} />
+          <rect x={x} y={y0} width={w} height={h} fill={s.front} />
+          <rect x={x + 16} y={y0 + 24} width={w - 32} height={h * 0.34} rx={3} fill="none" stroke={s.side} strokeWidth={4} />
+          <rect x={x + 16} y={y0 + h * 0.56} width={w - 32} height={h * 0.34} rx={3} fill="none" stroke={s.side} strokeWidth={4} />
+          <rect x={x + w * 0.24} y={y0 + 44} width={w * 0.52} height={34} rx={4} fill="#D4AF5A" stroke="#7A5E24" strokeWidth={2.5} />
+          <text x={x + w * 0.5} y={y0 + 68} textAnchor="middle" fontFamily="ui-monospace, monospace" fontWeight={800} fontSize={22} fill="#2A1F0C">{num}</text>
+          <circle cx={x + w * 0.5} cy={y0 + 104} r={5} fill="#2A2428" stroke="#D4AF5A" strokeWidth={2} />
+          <circle cx={x + w - 18} cy={(y0 + y1) / 2 + 20} r={7} fill="#D8B66E" />
+        </g>
+      );
+    } },
+  sconce: { kind: 'wall', len: 0.04, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const y = backY(c.r, 0.34);
+      return (
+        <g>
+          <rect x={x - 6} y={y + 10} width={12} height={24} rx={4} fill="#342830" />
+          <path d={`M ${x - 18} ${y + 12} L ${x + 18} ${y + 12} L ${x + 12} ${y - 20} L ${x - 12} ${y - 20} Z`} fill="#FFE4A8" stroke="#8C6A3A" strokeWidth={2.5} />
+          <Glow x={x} y={y - 2} r={175} o={c.T.lamps ? 0.55 : 0.2} />
+        </g>
+      );
+    } },
+  runner: { kind: 'flat', len: 0.32, deep: 0.9,
+    draw: (c: DrawCtx) => {
+      const col = c.color ?? '#8A2B3B';
+      return (
+        <g>
+          <polygon points={c.r.Q([[c.u, 1, c.w], [c.u + c.len, 1, c.w], [c.u + c.len, 1, c.w + c.deep], [c.u, 1, c.w + c.deep]])} fill={col} />
+          <polygon points={c.r.Q([[c.u + 0.025, 1, c.w], [c.u + c.len - 0.025, 1, c.w], [c.u + c.len - 0.025, 1, c.w + c.deep], [c.u + 0.025, 1, c.w + c.deep]])} fill="none" stroke="#E8C272" strokeOpacity={0.55} strokeWidth={4} />
+        </g>
+      );
+    } },
+  'metro-doors': { kind: 'wall', len: 0.32, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y0 = backY(c.r, 0.16);
+      const y1 = backY(c.r, 1);
+      const mid = (x0 + x1) / 2;
+      const w = x1 - x0;
+      const col = c.color ?? '#D2DCE4';
+      return (
+        <g>
+          <rect x={x0 - 10} y={y0 - 10} width={w + 20} height={y1 - y0 + 10} fill="#36404D" />
+          <rect x={x0} y={y0} width={w} height={y1 - y0} fill={col} />
+          <rect x={x0 + 24} y={y0 + 36} width={w / 2 - 42} height={(y1 - y0) * 0.44} rx={18} fill="#182234" stroke="#5A6674" strokeWidth={6} />
+          <rect x={mid + 18} y={y0 + 36} width={w / 2 - 42} height={(y1 - y0) * 0.44} rx={18} fill="#182234" stroke="#5A6674" strokeWidth={6} />
+          <line x1={mid} y1={y0} x2={mid} y2={y1} stroke="#232B36" strokeWidth={6} />
+          <rect x={x0} y={y1 - 24} width={w} height={14} fill="#F2C14E" />
+        </g>
+      );
+    } },
+  'metro-map': { kind: 'wall', len: 0.24, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y0 = backY(c.r, 0.2);
+      const w = x1 - x0;
+      const h = 110;
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={h} rx={6} fill="#F8F9FA" stroke="#4A5666" strokeWidth={5} />
+          <line x1={x0 + 20} y1={y0 + 36} x2={x1 - 20} y2={y0 + 36} stroke="#E0573E" strokeWidth={6} strokeLinecap="round" />
+          <line x1={x0 + 20} y1={y0 + 72} x2={x1 - 20} y2={y0 + 72} stroke="#3B78C4" strokeWidth={6} strokeLinecap="round" />
+          {[0.15, 0.38, 0.62, 0.85].map((k) => (
+            <g key={k}>
+              <circle cx={x0 + w * k} cy={y0 + 36} r={6} fill="#FFFFFF" stroke="#E0573E" strokeWidth={3} />
+              <circle cx={x0 + w * k} cy={y0 + 72} r={6} fill="#FFFFFF" stroke="#3B78C4" strokeWidth={3} />
+            </g>
+          ))}
+        </g>
+      );
+    } },
+  'station-sign': { kind: 'wall', len: 0.22, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y = backY(c.r, 0.14);
+      const w = x1 - x0;
+      const label = String(c.opt.label ?? 'MÉTRO');
+      return (
+        <g>
+          <rect x={x0} y={y} width={w} height={54} rx={8} fill="#1E3C72" stroke="#FFFFFF" strokeWidth={4} />
+          <text x={(x0 + x1) / 2} y={y + 36} textAnchor="middle" fontFamily="ui-sans-serif, system-ui, sans-serif" fontWeight={800} fontSize={24} letterSpacing={2} fill="#FFFFFF">{label}</text>
+        </g>
+      );
+    } },
+  'cinema-screen': { kind: 'wall', len: 0.72, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y0 = backY(c.r, 0.08);
+      const w = x1 - x0;
+      const h = w * 0.44;
+      const flicker = 0.88 + 0.12 * Math.sin(c.t * 0.35);
+      return (
+        <g>
+          <rect x={x0 - 44} y={y0 - 20} width={52} height={h + 44} fill="#6E1423" />
+          <rect x={x1 - 8} y={y0 - 20} width={52} height={h + 44} fill="#6E1423" />
+          <rect x={x0 - 10} y={y0 - 10} width={w + 20} height={h + 20} fill="#0B0C10" />
+          <rect x={x0} y={y0} width={w} height={h} fill={c.color ?? '#D8E4F2'} opacity={flicker} />
+          <Glow x={(x0 + x1) / 2} y={y0 + h * 0.5} r={420} o={0.32 * flicker} />
+          {slotAt((x0 + x1) / 2, y0 + h / 2, c.slot)}
+        </g>
+      );
+    } },
+  'flight-board': { kind: 'wall', len: 0.34, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y = backY(c.r, 0.14);
+      const w = x1 - x0;
+      const h = 165;
+      const rows = [
+        { code: 'AF 402', gate: 'B12', col: '#5BE08A' },
+        { code: 'LH 118', gate: 'A04', col: '#FFE27A' },
+        { code: 'BA 309', gate: 'C08', col: '#FFE27A' },
+        { code: 'KL 771', gate: 'B19', col: '#FF6B5A' },
+      ];
+      return (
+        <g>
+          <rect x={x0} y={y} width={w} height={h} rx={8} fill="#141822" stroke="#4F5A6E" strokeWidth={5} />
+          <rect x={x0 + 12} y={y + 12} width={w - 24} height={24} rx={3} fill="#23304A" />
+          <text x={x0 + 24} y={y + 30} fontFamily="ui-monospace, monospace" fontWeight={700} fontSize={16} fill="#9FC5F8">DEPARTURES / VOLS</text>
+          {rows.map((row, i) => (
+            <g key={row.code}>
+              <text x={x0 + 24} y={y + 62 + i * 28} fontFamily="ui-monospace, monospace" fontWeight={700} fontSize={18} fill="#F4F6FA">{row.code}</text>
+              <text x={x1 - 24} y={y + 62 + i * 28} textAnchor="end" fontFamily="ui-monospace, monospace" fontWeight={700} fontSize={18} fill={row.col}>{row.gate}</text>
+            </g>
+          ))}
+        </g>
+      );
+    } },
+  'runway-window': { kind: 'wall', len: 0.54, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y0 = backY(c.r, 0.12);
+      const y1 = backY(c.r, 0.72);
+      const w = x1 - x0;
+      const h = y1 - y0;
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={h} fill={c.T.sky[1]} />
+          <rect x={x0} y={y1 - h * 0.28} width={w} height={h * 0.28} fill="#6E7582" />
+          {/* distant parked airplane silhouette on tarmac */}
+          <g transform={`translate(${x0 + w * 0.56} ${y1 - h * 0.31})`}>
+            <ellipse cx={0} cy={0} rx={78} ry={13} fill="#EEF2F6" />
+            <polygon points="-58,-4 -82,-36 -66,-36 -38,-4" fill="#325D96" />
+            <polygon points="-8,4 22,22 36,22 14,4" fill="#C8D2DE" />
+          </g>
+          <rect x={x0} y={y0} width={w} height={h} fill="none" stroke="#5D6878" strokeWidth={10} />
+          {[0.33, 0.66].map((k) => <line key={k} x1={x0 + w * k} y1={y0} x2={x0 + w * k} y2={y1} stroke="#5D6878" strokeWidth={8} />)}
+        </g>
+      );
+    } },
+  pillar: { kind: 'floor', len: 0.09, deep: 0.09, top: 0.02,
+    draw: (c: DrawCtx) => {
+      const s = tone(c.color ?? '#7E848C', c.T.wood);
+      const stripeA = c.r.P(c.u, 0.74, c.w + c.deep);
+      const stripeB = c.r.P(c.u + c.len, 0.84, c.w + c.deep);
+      return (
+        <g>
+          {shadow(c)}
+          {box(c, [c.u, c.u + c.len], [0, 1], [c.w, c.w + c.deep], s)}
+          <rect x={stripeA.x} y={stripeA.y} width={Math.max(8, stripeB.x - stripeA.x)} height={Math.max(12, stripeB.y - stripeA.y)} fill="#E5B93A" />
+          <line x1={stripeA.x} y1={stripeA.y} x2={stripeB.x} y2={stripeB.y} stroke="#1E2024" strokeWidth={8} />
+        </g>
+      );
+    } },
+  'neon-tube': { kind: 'wall', len: 0.32, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y = backY(c.r, 0.08);
+      const col = c.color ?? '#DCEEFF';
+      return (
+        <g>
+          <rect x={x0 - 8} y={y - 6} width={x1 - x0 + 16} height={18} rx={4} fill="#363C46" />
+          <rect x={x0} y={y} width={x1 - x0} height={8} rx={4} fill={col} />
+          <Glow x={(x0 + x1) / 2} y={y + 8} r={240} o={0.38} />
+        </g>
+      );
+    } },
+  'parking-lines': { kind: 'flat', len: 0.9, deep: 0.8,
+    draw: (c: DrawCtx) => (
+      <g fill="none" stroke="#EAE6D8" strokeWidth={5} opacity={0.62}>
+        {[0.18, 0.48, 0.78].map((u) => {
+          const a = c.r.P(u, 1, 0.08);
+          const b = c.r.P(u, 1, 0.62);
+          return <line key={u} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />;
+        })}
+        {(() => { const l = c.r.P(0.1, 1, 0.62); const r = c.r.P(0.9, 1, 0.62); return <line x1={l.x} y1={l.y} x2={r.x} y2={r.y} stroke="#E5B93A" strokeWidth={6} />; })()}
+      </g>
+    ) },
+  'exit-sign': { kind: 'wall', len: 0.11, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y = backY(c.r, 0.12);
+      const w = x1 - x0;
+      return (
+        <g>
+          <rect x={x0} y={y} width={w} height={36} rx={5} fill="#1E8C4A" stroke="#0E4A26" strokeWidth={3} />
+          <text x={(x0 + x1) / 2} y={y + 25} textAnchor="middle" fontFamily="ui-sans-serif, system-ui, sans-serif" fontWeight={800} fontSize={18} fill="#FFFFFF">SORTIE</text>
+          <Glow x={(x0 + x1) / 2} y={y + 18} r={90} o={0.28} />
+        </g>
+      );
+    } },
+  doormat: { kind: 'flat', len: 0.2, deep: 0.12,
+    draw: (c: DrawCtx) => (
+      <g>
+        <polygon points={c.r.Q([[c.u, 1, c.w], [c.u + c.len, 1, c.w], [c.u + c.len, 1, c.w + c.deep], [c.u, 1, c.w + c.deep]])} fill={c.color ?? '#9C7248'} />
+        <polygon points={c.r.Q([[c.u + 0.014, 1, c.w + 0.012], [c.u + c.len - 0.014, 1, c.w + 0.012], [c.u + c.len - 0.014, 1, c.w + c.deep - 0.012], [c.u + 0.014, 1, c.w + c.deep - 0.012]])} fill="none" stroke="#4A321C" strokeWidth={3} opacity={0.6} />
+      </g>
+    ) },
+  intercom: { kind: 'wall', len: 0.04, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const y = backY(c.r, 0.48);
+      return (
+        <g>
+          <rect x={x} y={y} width={42} height={74} rx={5} fill="#C6CCD4" stroke="#5A6472" strokeWidth={3} />
+          <rect x={x + 8} y={y + 10} width={26} height={18} rx={2} fill="#2A303A" />
+          {[0, 1, 2].map((i) => <circle key={i} cx={x + 21} cy={y + 40 + i * 11} r={3.5} fill={i === 1 ? '#5BE08A' : '#4A5260'} />)}
+        </g>
+      );
+    } },
+  washer: { kind: 'floor', len: 0.14, deep: 0.12, w: 0, top: 0.62,
+    draw: (c: DrawCtx) => {
+      const s = tone(c.color ?? '#E4E8EE', c.T.wood);
+      const ctr = c.r.P(c.u + c.len * 0.5, 0.82, c.w + c.deep);
+      const k = c.r.s(c.w + c.deep);
+      const rot = (c.t * 9) % 360;
+      return (
+        <g>
+          {shadow(c)}
+          {box(c, [c.u, c.u + c.len], [0.62, 1], [c.w, c.w + c.deep], s, true)}
+          <circle cx={ctr.x} cy={ctr.y} r={44 * k} fill="#5E6876" />
+          <circle cx={ctr.x} cy={ctr.y} r={34 * k} fill="#253852" />
+          <g transform={`rotate(${rot} ${ctr.x} ${ctr.y})`}>
+            <path d={`M ${ctr.x - 24 * k} ${ctr.y} A ${24 * k} ${24 * k} 0 0 1 ${ctr.x + 24 * k} ${ctr.y}`} stroke="#82C6F4" strokeWidth={8 * k} fill="none" opacity={0.75} />
+            <circle cx={ctr.x + 12 * k} cy={ctr.y - 10 * k} r={7 * k} fill="#E87A90" opacity={0.8} />
+          </g>
+        </g>
+      );
+    } },
+  'pharmacy-cross': { kind: 'wall', len: 0.08, deep: 0,
+    draw: (c: DrawCtx) => {
+      const x = backX(c.r, c.u);
+      const y = backY(c.r, 0.18);
+      return (
+        <g>
+          <rect x={x + 26} y={y} width={32} height={84} rx={6} fill="#2ECC71" stroke="#FFFFFF" strokeWidth={4} />
+          <rect x={x} y={y + 26} width={84} height={32} rx={6} fill="#2ECC71" stroke="#FFFFFF" strokeWidth={4} />
+          <Glow x={x + 42} y={y + 42} r={130} o={0.35} />
+        </g>
+      );
+    } },
+  pine: { kind: 'floor', len: 0.08, deep: 0.08, top: 0.2,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const col = c.color ?? (c.T.lamps ? '#1A342B' : '#2C5E3E');
+      const hi = tone(col, c.T.wood).top;
+      return (
+        <g>
+          <ellipse cx={b.x} cy={b.y} rx={62 * k} ry={13 * k} fill="#000" opacity={0.28} />
+          <rect x={b.x - 14 * k} y={b.y - 120 * k} width={28 * k} height={120 * k} fill="#4D3526" />
+          <polygon points={`${b.x},${b.y - 520 * k} ${b.x - 95 * k},${b.y - 290 * k} ${b.x + 95 * k},${b.y - 290 * k}`} fill={hi} />
+          <polygon points={`${b.x},${b.y - 420 * k} ${b.x - 120 * k},${b.y - 180 * k} ${b.x + 120 * k},${b.y - 180 * k}`} fill={col} />
+          <polygon points={`${b.x},${b.y - 310 * k} ${b.x - 140 * k},${b.y - 90 * k} ${b.x + 140 * k},${b.y - 90 * k}`} fill={tone(col, c.T.wood).side} />
+        </g>
+      );
+    } },
+  rock: { kind: 'floor', len: 0.1, deep: 0.06, top: 0.84,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const col = c.color ?? '#8F7D6A';
+      return (
+        <g>
+          <ellipse cx={b.x} cy={b.y} rx={76 * k} ry={15 * k} fill="#000" opacity={0.22} />
+          <polygon points={`${b.x - 74 * k},${b.y} ${b.x - 52 * k},${b.y - 68 * k} ${b.x + 6 * k},${b.y - 92 * k} ${b.x + 66 * k},${b.y - 54 * k} ${b.x + 78 * k},${b.y}`} fill={col} />
+          <polygon points={`${b.x + 6 * k},${b.y - 92 * k} ${b.x + 66 * k},${b.y - 54 * k} ${b.x + 78 * k},${b.y} ${b.x + 18 * k},${b.y}`} fill="#000" opacity={0.18} />
+        </g>
+      );
+    } },
+  ocean: { kind: 'flat', len: 1.8, deep: 0.26,
+    draw: (c: DrawCtx) => {
+      const sway = Math.sin(c.t * 0.08) * 0.012;
+      const col = c.color ?? (c.T.lamps ? '#14385C' : '#248CC4');
+      return (
+        <g>
+          <polygon points={c.r.Q([[c.u, 1, c.w], [c.u + c.len, 1, c.w], [c.u + c.len, 1, c.w + c.deep + sway], [c.u, 1, c.w + c.deep + sway]])} fill={col} />
+          <polygon points={c.r.Q([[c.u, 1, c.w + c.deep - 0.02 + sway], [c.u + c.len, 1, c.w + c.deep - 0.02 + sway], [c.u + c.len, 1, c.w + c.deep + 0.015 + sway], [c.u, 1, c.w + c.deep + 0.015 + sway]])} fill="#FFFFFF" opacity={0.72} />
+        </g>
+      );
+    } },
+  parasol: { kind: 'floor', len: 0.14, deep: 0.1, top: 0.42,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const topY = b.y - 310 * k;
+      const col = c.color ?? '#E0573E';
+      return (
+        <g>
+          <ellipse cx={b.x + 28 * k} cy={b.y + 4} rx={120 * k} ry={22 * k} fill="#000" opacity={0.22} />
+          <line x1={b.x} y1={b.y} x2={b.x} y2={topY} stroke="#D8C4A0" strokeWidth={8 * k} />
+          <path d={`M ${b.x - 145 * k} ${topY + 46 * k} Q ${b.x} ${topY - 42 * k} ${b.x + 145 * k} ${topY + 46 * k} Z`} fill={col} />
+          <path d={`M ${b.x - 54 * k} ${topY + 46 * k} Q ${b.x} ${topY - 38 * k} ${b.x + 54 * k} ${topY + 46 * k} Z`} fill="#FFF8EC" />
+        </g>
+      );
+    } },
+  palm: { kind: 'floor', len: 0.08, deep: 0.08, top: 0.2,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const tx = b.x + 36 * k;
+      const ty = b.y - 430 * k;
+      const sway = Math.sin(c.t * 0.05) * 6 * k;
+      return (
+        <g>
+          <ellipse cx={b.x} cy={b.y} rx={58 * k} ry={12 * k} fill="#000" opacity={0.22} />
+          <path d={`M ${b.x} ${b.y} Q ${b.x - 24 * k} ${b.y - 210 * k} ${tx} ${ty}`} stroke="#8E6744" strokeWidth={24 * k} fill="none" strokeLinecap="round" />
+          {[[-130, -35], [-95, 30], [10, -70], [110, -25], [130, 38]].map(([dx, dy], i) => (
+            <path key={i} d={`M ${tx} ${ty} Q ${tx + dx! * 0.55 * k} ${ty + (dy! - 50) * k} ${tx + dx! * k + sway} ${ty + dy! * k} Q ${tx + dx! * 0.5 * k} ${ty + (dy! - 12) * k} ${tx} ${ty} Z`} fill={i % 2 ? '#3C8C4E' : '#4FA65D'} />
+          ))}
+        </g>
+      );
+    } },
+  lounger: { kind: 'floor', len: 0.2, deep: 0.08, top: 0.86, seats: (c: SeatBox) => ({ u: c.u + c.len * 0.45, w: c.w + c.deep * 0.5 }),
+    draw: (c: DrawCtx) => {
+      const s = tone(c.color ?? '#58A8D8', c.T.fabric);
+      return (
+        <g>
+          {shadow(c)}
+          {legs(c, 0.88, 0.015)}
+          {box(c, [c.u, c.u + c.len], [0.85, 0.89], [c.w, c.w + c.deep], s, true)}
+          {box(c, [c.u, c.u + 0.04], [0.72, 0.86], [c.w, c.w + c.deep], s, true)}
+        </g>
+      );
+    } },
+  mesa: { kind: 'wall', len: 1.6, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const yb = backY(c.r, 1);
+      const w = x1 - x0;
+      const col = c.color ?? '#C46D42';
+      const dark = tone(col, c.T.wood).side;
+      return (
+        <g>
+          <polygon points={`${x0},${yb} ${x0 + w * 0.08},${yb - 210} ${x0 + w * 0.28},${yb - 210} ${x0 + w * 0.36},${yb}`} fill={dark} />
+          <polygon points={`${x0 + w * 0.48},${yb} ${x0 + w * 0.58},${yb - 270} ${x0 + w * 0.82},${yb - 270} ${x0 + w * 0.92},${yb}`} fill={col} />
+          <polygon points={`${x0 + w * 0.25},${yb} ${x0 + w * 0.4},${yb - 130} ${x0 + w * 0.56},${yb}`} fill={dark} opacity={0.8} />
+        </g>
+      );
+    } },
+  cactus: { kind: 'floor', len: 0.04, deep: 0.04, top: 0.45,
+    draw: (c: DrawCtx) => {
+      const b = c.r.P(c.u, 1, c.w);
+      const k = c.r.s(c.w);
+      const col = c.color ?? '#4B7D42';
+      return (
+        <g>
+          <ellipse cx={b.x} cy={b.y} rx={36 * k} ry={8 * k} fill="#000" opacity={0.22} />
+          <path d={`M ${b.x} ${b.y} L ${b.x} ${b.y - 230 * k}`} stroke={col} strokeWidth={28 * k} strokeLinecap="round" />
+          <path d={`M ${b.x} ${b.y - 115 * k} L ${b.x - 42 * k} ${b.y - 115 * k} L ${b.x - 42 * k} ${b.y - 175 * k}`} stroke={col} strokeWidth={20 * k} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={`M ${b.x} ${b.y - 145 * k} L ${b.x + 42 * k} ${b.y - 145 * k} L ${b.x + 42 * k} ${b.y - 195 * k}`} stroke={col} strokeWidth={20 * k} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      );
+    } },
+  'gas-pump': { kind: 'floor', len: 0.09, deep: 0.07, top: 0.52,
+    draw: (c: DrawCtx) => {
+      const s = tone(c.color ?? '#D94336', c.T.fabric);
+      const scA = c.r.P(c.u + 0.015, 0.58, c.w + c.deep);
+      const scB = c.r.P(c.u + c.len - 0.015, 0.72, c.w + c.deep);
+      return (
+        <g>
+          {shadow(c)}
+          {box(c, [c.u, c.u + c.len], [0.52, 1], [c.w, c.w + c.deep], s, true)}
+          <rect x={scA.x} y={scA.y} width={Math.max(12, scB.x - scA.x)} height={Math.max(16, scB.y - scA.y)} rx={3} fill="#18202B" />
+          <rect x={scA.x + 4} y={scA.y + 4} width={Math.max(6, scB.x - scA.x - 8)} height={Math.max(8, (scB.y - scA.y) * 0.4)} fill="#5BE08A" opacity={0.85} />
+          <path d={`M ${scB.x + 4} ${scA.y + 18} Q ${scB.x + 34} ${scB.y + 40} ${scB.x + 8} ${scB.y + 84}`} stroke="#1A1D24" strokeWidth={7} fill="none" strokeLinecap="round" />
+        </g>
+      );
+    } },
+  canopy: { kind: 'wall', len: 1.2, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const y = backY(c.r, 0.06);
+      const w = x1 - x0;
+      const accent = c.color ?? '#E84A3C';
+      return (
+        <g>
+          <rect x={x0} y={y} width={w} height={68} rx={4} fill="#EEF2F6" stroke="#8C96A4" strokeWidth={4} />
+          <rect x={x0} y={y + 46} width={w} height={18} fill={accent} />
+          <Glow x={(x0 + x1) / 2} y={y + 68} r={340} o={c.T.lamps ? 0.45 : 0.14} />
+        </g>
+      );
+    } },
+  'pool-water': { kind: 'flat', len: 0.72, deep: 0.42,
+    draw: (c: DrawCtx) => {
+      const sh = Math.sin(c.t * 0.1) * 0.015;
+      return (
+        <g>
+          <polygon points={c.r.Q([[c.u - 0.02, 1, c.w - 0.02], [c.u + c.len + 0.02, 1, c.w - 0.02], [c.u + c.len + 0.02, 1, c.w + c.deep + 0.02], [c.u - 0.02, 1, c.w + c.deep + 0.02]])} fill="#E6E0D2" />
+          <polygon points={c.r.Q([[c.u, 1, c.w], [c.u + c.len, 1, c.w], [c.u + c.len, 1, c.w + c.deep], [c.u, 1, c.w + c.deep]])} fill={c.color ?? '#36B8DF'} />
+          {[0.22, 0.5, 0.78].map((f, i) => {
+            const a = c.r.P(c.u + 0.08 + sh * (i % 2 ? -1 : 1), 1, c.w + c.deep * f);
+            const b = c.r.P(c.u + c.len - 0.08 + sh * (i % 2 ? -1 : 1), 1, c.w + c.deep * f);
+            return <line key={f} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#BDF0FF" strokeWidth={5} strokeLinecap="round" strokeDasharray="36 28" opacity={0.62} />;
+          })}
+        </g>
+      );
+    } },
 });
 Object.assign(PLACES, {
-  bathroom: { mood: 'day', floor: 'tiles', palette: { wall: '#CFE0E4', side: '#B8CDD3', floor: '#9FB2B8' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
+  bathroom: { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#CFE0E4', side: '#B8CDD3', floor: '#9FB2B8' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
     pieces: [{ p: 'mirror', at: { u: 0.05 }, len: 0.12 }, { p: 'mirror', at: { u: 0.22 }, len: 0.12 }, { p: 'sink', id: 'sink1', at: { u: 0.05, w: 0 } }, { p: 'sink', id: 'sink2', at: { u: 0.22, w: 0 } },
       { p: 'stall', id: 'stall1', at: { u: 0.44, w: 0 } }, { p: 'stall', id: 'stall2', at: { u: 0.62, w: 0 } }, { p: 'stall', id: 'stall3', at: { u: 0.8, w: 0 } }, { p: 'bin', at: { u: 0.36, w: 0.12 } }],
     front: [{ p: 'door', at: { u: 0.45 } }, { p: 'mirror', at: { u: 0.12 } }], leftWall: [{ p: 'door', at: { u: 0.4 } }], rightWall: [{ p: 'window', at: { u: 0.4 }, len: 0.2, opt: { curtains: false } }] },
-  gym: { mood: 'day', floor: 'boards', palette: { wall: '#DDD6C4', side: '#C9C1AE', floor: '#C89A5C', floorLine: '#B5874C' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
+  gym: { mood: 'day', floor: 'boards', wallStyle: 'panels', palette: { wall: '#DDD6C4', side: '#C9C1AE', floor: '#C89A5C', floorLine: '#B5874C' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
     pieces: [{ p: 'court-lines', at: { u: 0.05, w: 0.08 } }, { p: 'hoop', at: { u: 0.44 } }, { p: 'window', at: { u: 0.74 }, len: 0.18, opt: { curtains: false } }, { p: 'bleachers', id: 'bleachers', at: { u: 0.02, w: 0 }, len: 0.36 }, { p: 'bench', id: 'bench', at: { u: 0.72, w: 0.14 }, len: 0.2 }],
     front: [{ p: 'door', at: { u: 0.2 } }, { p: 'hoop', at: { u: 0.5 } }, { p: 'pinboard', at: { u: 0.74 } }], leftWall: [{ p: 'door', at: { u: 0.45 } }], rightWall: [{ p: 'window', at: { u: 0.3 }, len: 0.3, opt: { curtains: false } }] },
-  bar: { mood: 'dusk', floor: 'boards', palette: { wall: '#4A3440', side: '#3C2A34', floor: '#5A4033' }, lights: [{ u: 0.3, w: 0.2 }, { u: 0.62, w: 0.2 }],
-    pieces: [{ p: 'wall-shelf', at: { u: 0.1 } }, { p: 'wall-shelf', at: { u: 0.34 } }, { p: 'wall-shelf', at: { u: 0.58 } }, { p: 'counter', id: 'bar', at: { u: 0.06, w: 0.08 }, len: 0.66 },
+  bar: { mood: 'dusk', floor: 'boards', wallStyle: 'brick', palette: { wall: '#4A3440', side: '#3C2A34', floor: '#5A4033' }, lights: [{ u: 0.3, w: 0.2 }, { u: 0.62, w: 0.2 }],
+    pieces: [{ p: 'wall-shelf', at: { u: 0.1 }, opt: { bottles: true } }, { p: 'wall-shelf', at: { u: 0.34 }, opt: { bottles: true } }, { p: 'wall-shelf', at: { u: 0.58 }, opt: { bottles: true } }, { p: 'counter', id: 'bar', at: { u: 0.06, w: 0.08 }, len: 0.66 },
       { p: 'bar-stool', id: 's1', at: { u: 0.16, w: 0.24 } }, { p: 'bar-stool', id: 's2', at: { u: 0.34, w: 0.24 } }, { p: 'bar-stool', id: 's3', at: { u: 0.52, w: 0.24 } }, { p: 'table', id: 't1', at: { u: 0.74, w: 0.44 }, len: 0.18, deep: 0.1 }, { p: 'plant', at: { u: 0.92, w: 0.14 } }],
     front: [{ p: 'door', at: { u: 0.2 } }, { p: 'window', at: { u: 0.55 }, len: 0.3 }], leftWall: [{ p: 'frame', at: { u: 0.3 }, opt: { art: 1 } }, { p: 'frame', at: { u: 0.6 }, opt: { art: 2 } }], rightWall: [{ p: 'door', at: { u: 0.5 } }] },
   // the inside of a car seen from the passenger side: the driver faces screen-right
   car: { mood: 'day', floor: 'tiles', palette: { wall: '#3A4150', side: '#2E3440', floor: '#23262E', ceiling: '#2A2E38', floorLine: '#23262E' }, lights: [],
     pieces: [{ p: 'window', at: { u: 0.1 }, len: 0.3, opt: { curtains: false } }, { p: 'window', at: { u: 0.5 }, len: 0.3, opt: { curtains: false } }, { p: 'car-seat', id: 'back', at: { u: 0.2, w: 0.3 } }, { p: 'car-seat', id: 'driver', at: { u: 0.52, w: 0.3 } }, { p: 'dashboard', at: { u: 0.8, w: 0.18 } }],
     front: [{ p: 'window', at: { u: 0.1 }, len: 0.3, opt: { curtains: false } }, { p: 'window', at: { u: 0.5 }, len: 0.3, opt: { curtains: false } }], leftWall: [{ p: 'window', at: { u: 0.25 }, len: 0.5, opt: { curtains: false } }], rightWall: [{ p: 'window', at: { u: 0.25 }, len: 0.5, opt: { curtains: false } }] },
-  stairwell: { mood: 'day', floor: 'tiles', palette: { wall: '#DDD8CE', side: '#C6C0B4', ceiling: '#F2EFE9', floor: '#A8A298', floorLine: '#8F897F', trim: '#5A554E', wood: solid('#C89866', '#AA7B4C', '#845D36'), metal: '#5D646E' }, lights: [{ u: 0.5, w: 0.32 }],
+  stairwell: { mood: 'day', floor: 'tiles', wallStyle: 'concrete', palette: { wall: '#DDD8CE', side: '#C6C0B4', ceiling: '#F2EFE9', floor: '#A8A298', floorLine: '#8F897F', trim: '#5A554E', wood: solid('#C89866', '#AA7B4C', '#845D36'), metal: '#5D646E' }, lights: [{ u: 0.5, w: 0.32 }],
     pieces: [{ p: 'door', at: { u: 0.08 }, len: 0.13 }, { p: 'window', at: { u: 0.64 }, len: 0.22, opt: { curtains: false } }, { p: 'alarm', at: { u: 0.9 } }, { p: 'stairs', id: 'stairs', at: { u: 0.24, w: 0.08 }, len: 0.42, deep: 0.52, opt: { steps: 7, handrail: 'both', landing: true } }, { p: 'plant', at: { u: 0.84, w: 0.22 } }],
     front: [{ p: 'door', at: { u: 0.44 } }, { p: 'window', at: { u: 0.12 }, len: 0.2, opt: { curtains: false } }, { p: 'clock', at: { u: 0.78 } }], leftWall: [{ p: 'door', at: { u: 0.2 } }, { p: 'frame', at: { u: 0.62 }, opt: { art: 1 } }], rightWall: [{ p: 'window', at: { u: 0.34 }, len: 0.26, opt: { curtains: false } }, { p: 'alarm', at: { u: 0.74 } }] },
   // --- Lot 3 Storytime rooms: bus, supermarket, courtroom, airplane, elevator ---
-  bus: { mood: 'day', floor: 'tiles', palette: { wall: '#C9D3DC', side: '#B3C0CC', ceiling: '#E6ECF2', floor: '#4A515E', floorLine: '#3B414D', trim: '#2E3642', fabric: solid('#3E6EA8', '#2E588A', '#22446E'), metal: '#AEB6C2' }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
+  bus: { mood: 'day', floor: 'tiles', wallStyle: 'panels', palette: { wall: '#C9D3DC', side: '#B3C0CC', ceiling: '#E6ECF2', floor: '#4A515E', floorLine: '#3B414D', trim: '#2E3642', fabric: solid('#3E6EA8', '#2E588A', '#22446E'), metal: '#AEB6C2' }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
     pieces: [
       { p: 'window', at: { u: 0.04 }, len: 0.28, opt: { curtains: false } },
       { p: 'window', at: { u: 0.36 }, len: 0.28, opt: { curtains: false } },
@@ -680,29 +1257,29 @@ Object.assign(PLACES, {
     front: [{ p: 'window', at: { u: 0.14 }, len: 0.72, opt: { curtains: false } }, { p: 'dashboard', at: { u: 0.18, w: 0.06 }, len: 0.64 }],
     leftWall: [{ p: 'window', at: { u: 0.1 }, len: 0.36, opt: { curtains: false } }, { p: 'window', at: { u: 0.54 }, len: 0.36, opt: { curtains: false } }],
     rightWall: [{ p: 'window', at: { u: 0.1 }, len: 0.36, opt: { curtains: false } }, { p: 'window', at: { u: 0.54 }, len: 0.36, opt: { curtains: false } }] },
-  supermarket: { mood: 'day', floor: 'tiles', palette: { wall: '#EEF2F5', side: '#DCE3E9', ceiling: '#FFFFFF', floor: '#D4D9DE', floorLine: '#B8C0C8', trim: '#3D7A5E', wood: solid('#E6B97A', '#CF9E5E', '#AC7E42'), metal: '#9AA4B0' }, lights: [{ u: 0.28, w: 0.28 }, { u: 0.72, w: 0.28 }],
+  supermarket: { mood: 'day', floor: 'tiles', wallStyle: 'panels', palette: { wall: '#EEF2F5', side: '#DCE3E9', ceiling: '#FFFFFF', floor: '#D4D9DE', floorLine: '#B8C0C8', trim: '#3D7A5E', wood: solid('#E6B97A', '#CF9E5E', '#AC7E42'), metal: '#9AA4B0' }, lights: [{ u: 0.28, w: 0.28 }, { u: 0.72, w: 0.28 }],
     pieces: [
       { p: 'shelf', id: 'aisle1', at: { u: 0.04, w: 0 }, len: 0.26 },
       { p: 'shelf', id: 'aisle2', at: { u: 0.34, w: 0 }, len: 0.26 },
-      { p: 'fridge', id: 'freezer', at: { u: 0.66, w: 0 }, len: 0.28, color: '#D7EDF5' },
-      { p: 'counter', id: 'checkout', at: { u: 0.62, w: 0.44 }, len: 0.32, color: '#3D7A5E' },
+      { p: 'fridge', id: 'freezer', at: { u: 0.66, w: 0 }, len: 0.28, color: '#D7EDF5', opt: { glass: true } },
+      { p: 'counter', id: 'checkout', at: { u: 0.58, w: 0.44 }, len: 0.36, color: '#3D7A5E', opt: { belt: true } },
     ],
     front: [{ p: 'window', at: { u: 0.08 }, len: 0.42, opt: { curtains: false } }, { p: 'door', at: { u: 0.62 } }],
     leftWall: [{ p: 'shelf', at: { u: 0.1, w: 0 }, len: 0.34 }, { p: 'shelf', at: { u: 0.52, w: 0 }, len: 0.34 }],
-    rightWall: [{ p: 'fridge', at: { u: 0.14, w: 0 }, len: 0.34, color: '#D7EDF5' }, { p: 'fridge', at: { u: 0.54, w: 0 }, len: 0.34, color: '#D7EDF5' }] },
-  courtroom: { mood: 'dusk', floor: 'boards', palette: { wall: '#CBB89D', side: '#B39F84', ceiling: '#EFE5D6', floor: '#7D5C43', floorLine: '#634732', trim: '#4F3624', wood: solid('#9B6A42', '#7D5130', '#5C3A20') }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
+    rightWall: [{ p: 'fridge', at: { u: 0.14, w: 0 }, len: 0.34, color: '#D7EDF5', opt: { glass: true } }, { p: 'fridge', at: { u: 0.54, w: 0 }, len: 0.34, color: '#D7EDF5', opt: { glass: true } }] },
+  courtroom: { mood: 'dusk', floor: 'boards', wallStyle: 'wainscot', palette: { wall: '#CBB89D', side: '#B39F84', ceiling: '#EFE5D6', floor: '#7D5C43', floorLine: '#634732', trim: '#4F3624', wood: solid('#9B6A42', '#7D5130', '#5C3A20') }, lights: [{ u: 0.32, w: 0.3 }, { u: 0.68, w: 0.3 }],
     pieces: [
       { p: 'frame', at: { u: 0.45 }, len: 0.1, opt: { art: 1 } },
       { p: 'window', at: { u: 0.08 }, len: 0.18 },
       { p: 'window', at: { u: 0.74 }, len: 0.18 },
-      { p: 'counter', id: 'judge', at: { u: 0.28, w: 0.06 }, len: 0.44, deep: 0.12, color: '#6E4528' },
+      { p: 'counter', id: 'judge', at: { u: 0.28, w: 0.06 }, len: 0.44, deep: 0.12, color: '#6E4528', opt: { judge: true } },
       { p: 'table', id: 'defense', at: { u: 0.14, w: 0.44 }, len: 0.24, deep: 0.12, color: '#7D5130' },
       { p: 'table', id: 'prosecution', at: { u: 0.62, w: 0.44 }, len: 0.24, deep: 0.12, color: '#7D5130' },
     ],
     front: [{ p: 'door', at: { u: 0.44 } }, { p: 'bench', id: 'gallery1', at: { u: 0.14, w: 0.34 }, len: 0.26 }, { p: 'bench', id: 'gallery2', at: { u: 0.6, w: 0.34 }, len: 0.26 }],
     leftWall: [{ p: 'window', at: { u: 0.2 }, len: 0.22 }, { p: 'window', at: { u: 0.58 }, len: 0.22 }],
     rightWall: [{ p: 'window', at: { u: 0.2 }, len: 0.22 }, { p: 'window', at: { u: 0.58 }, len: 0.22 }] },
-  airplane: { mood: 'day', floor: 'tiles', palette: { wall: '#DCE4EC', side: '#C8D3DF', ceiling: '#EEF3F8', floor: '#3A4B66', floorLine: '#2E3D54', trim: '#283549', fabric: solid('#385B8E', '#2B4975', '#1F375B') }, lights: [{ u: 0.5, w: 0.25 }, { u: 0.5, w: 0.58 }],
+  airplane: { mood: 'day', floor: 'tiles', wallStyle: 'panels', palette: { wall: '#DCE4EC', side: '#C8D3DF', ceiling: '#EEF3F8', floor: '#3A4B66', floorLine: '#2E3D54', trim: '#283549', fabric: solid('#385B8E', '#2B4975', '#1F375B') }, lights: [{ u: 0.5, w: 0.25 }, { u: 0.5, w: 0.58 }],
     pieces: [
       { p: 'porthole', at: { u: 0.12 } },
       { p: 'porthole', at: { u: 0.46 } },
@@ -715,7 +1292,7 @@ Object.assign(PLACES, {
     front: [{ p: 'door', at: { u: 0.44 }, color: '#B8C4D0' }],
     leftWall: [{ p: 'window', at: { u: 0.2 }, len: 0.16, opt: { curtains: false } }, { p: 'window', at: { u: 0.56 }, len: 0.16, opt: { curtains: false } }],
     rightWall: [{ p: 'window', at: { u: 0.2 }, len: 0.16, opt: { curtains: false } }, { p: 'window', at: { u: 0.56 }, len: 0.16, opt: { curtains: false } }] },
-  elevator: { mood: 'dusk', floor: 'tiles', palette: { wall: '#8F9AA6', side: '#7A8592', ceiling: '#C4CCD4', floor: '#484E57', floorLine: '#383D45', trim: '#2E343D', metal: '#BAC2CC' }, lights: [{ u: 0.5, w: 0.35 }],
+  elevator: { mood: 'dusk', floor: 'tiles', wallStyle: 'panels', palette: { wall: '#8F9AA6', side: '#7A8592', ceiling: '#C4CCD4', floor: '#484E57', floorLine: '#383D45', trim: '#2E343D', metal: '#BAC2CC' }, lights: [{ u: 0.5, w: 0.35 }],
     pieces: [
       { p: 'elev-doors', id: 'doors', at: { u: 0.24 }, len: 0.52 },
       { p: 'elev-panel', id: 'panel', at: { u: 0.8 } },
@@ -723,6 +1300,174 @@ Object.assign(PLACES, {
     front: [{ p: 'mirror', at: { u: 0.34 }, len: 0.32 }],
     leftWall: [{ p: 'mirror', at: { u: 0.3 }, len: 0.4 }],
     rightWall: [{ p: 'mirror', at: { u: 0.3 }, len: 0.4 }] },
+  // --- Lot 6 Storytime rooms: 9 interiors + 5 outdoors ---
+  hotel: { mood: 'dusk', floor: 'boards', wallStyle: 'stripes', palette: { wall: '#5D445A', side: '#4A3448', ceiling: '#2A1E2B', floor: '#5A3E36', floorLine: '#422C26', trim: '#32222A', wood: solid('#9B6C4E', '#7D543B', '#5A3A28'), fabric: solid('#C75B62', '#A6464D', '#7E3238'), curtain: '#7D3B4D' }, lights: [{ u: 0.5, w: 0.3 }],
+    pieces: [
+      { p: 'window', at: { u: 0.62 }, len: 0.24 },
+      { p: 'frame', at: { u: 0.22 }, len: 0.14, opt: { art: 0 } },
+      { p: 'sconce', at: { u: 0.12 } },
+      { p: 'sconce', at: { u: 0.52 } },
+      { p: 'rug', at: { u: 0.38, w: 0.46 }, color: '#6E2F42' },
+      { p: 'bed', id: 'bed', at: { u: 0.14, w: 0 }, len: 0.36 },
+      { p: 'nightstand', id: 'ns1', at: { u: 0.04, w: 0 } },
+      { p: 'nightstand', id: 'ns2', at: { u: 0.51, w: 0 } },
+    ],
+    front: [{ p: 'door-num', at: { u: 0.18 }, opt: { num: '408' } }, { p: 'tv', at: { u: 0.48 }, len: 0.26 }, { p: 'mirror', at: { u: 0.8 }, len: 0.12 }],
+    leftWall: [{ p: 'frame', at: { u: 0.32 }, opt: { art: 1 } }, { p: 'sconce', at: { u: 0.68 } }],
+    rightWall: [{ p: 'window', at: { u: 0.28 }, len: 0.36 }] },
+  'hotel-corridor': { mood: 'night', floor: 'boards', wallStyle: 'stripes', palette: { wall: '#4B3242', side: '#3A2634', ceiling: '#241720', floor: '#4E2A34', floorLine: '#381C24', trim: '#29171E', wood: solid('#8C5A3C', '#6E442C', '#4D2E1D') }, lights: [{ u: 0.5, w: 0.22 }, { u: 0.5, w: 0.62 }],
+    pieces: [
+      { p: 'runner', at: { u: 0.34, w: 0 }, len: 0.32, deep: 0.96, color: '#7D2234' },
+      { p: 'door-num', id: 'room1', at: { u: 0.12 }, opt: { num: '302' } },
+      { p: 'door-num', id: 'room2', at: { u: 0.44 }, opt: { num: '304' } },
+      { p: 'door-num', id: 'room3', at: { u: 0.76 }, opt: { num: '306' } },
+      { p: 'sconce', at: { u: 0.32 } },
+      { p: 'sconce', at: { u: 0.66 } },
+      { p: 'exit-sign', at: { u: 0.45 } },
+    ],
+    front: [{ p: 'elev-doors', at: { u: 0.3 }, len: 0.4 }, { p: 'sconce', at: { u: 0.18 } }, { p: 'sconce', at: { u: 0.82 } }],
+    leftWall: [{ p: 'door-num', at: { u: 0.2 }, opt: { num: '301' } }, { p: 'sconce', at: { u: 0.5 } }, { p: 'door-num', at: { u: 0.68 }, opt: { num: '303' } }],
+    rightWall: [{ p: 'door-num', at: { u: 0.2 }, opt: { num: '305' } }, { p: 'sconce', at: { u: 0.5 } }, { p: 'door-num', at: { u: 0.68 }, opt: { num: '307' } }] },
+  subway: { mood: 'dusk', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#DCE2E8', side: '#C2CCD6', ceiling: '#EAEFF4', floor: '#58606B', floorLine: '#444C56', trim: '#2E3846', metal: '#B8C2CE', fabric: solid('#3869A8', '#29548C', '#1D3E6B') }, lights: [{ u: 0.28, w: 0.3 }, { u: 0.72, w: 0.3 }],
+    pieces: [
+      { p: 'station-sign', at: { u: 0.08 }, opt: { label: 'MÉTRO L4' } },
+      { p: 'metro-doors', id: 'doors', at: { u: 0.34 }, len: 0.32 },
+      { p: 'metro-map', at: { u: 0.7 } },
+      { p: 'bench', id: 'b1', at: { u: 0.08, w: 0.18 }, len: 0.22, color: '#29548C' },
+      { p: 'bench', id: 'b2', at: { u: 0.7, w: 0.18 }, len: 0.22, color: '#29548C' },
+      { p: 'pole', id: 'pole1', at: { u: 0.36, w: 0.44 } },
+      { p: 'pole', id: 'pole2', at: { u: 0.64, w: 0.44 } },
+    ],
+    front: [{ p: 'metro-doors', at: { u: 0.34 }, len: 0.32 }, { p: 'metro-map', at: { u: 0.06 } }],
+    leftWall: [{ p: 'station-sign', at: { u: 0.32 }, opt: { label: 'SORTIE' } }],
+    rightWall: [{ p: 'metro-map', at: { u: 0.32 } }] },
+  cinema: { mood: 'night', floor: 'boards', wallStyle: 'panels', palette: { wall: '#241822', side: '#1A111A', ceiling: '#120C14', floor: '#2E1820', floorLine: '#201016', trim: '#160C12', fabric: solid('#A82436', '#8A1A2A', '#64121E') }, lights: [],
+    pieces: [
+      { p: 'cinema-screen', id: 'screen', at: { u: 0.14 }, len: 0.72 },
+      { p: 'seat-row', id: 'r1', at: { u: 0.12, w: 0.36 }, len: 0.76, color: '#8A1A2A' },
+      { p: 'seat-row', id: 'r2', at: { u: 0.12, w: 0.52 }, len: 0.76, color: '#8A1A2A' },
+      { p: 'seat-row', id: 'r3', at: { u: 0.12, w: 0.68 }, len: 0.76, color: '#8A1A2A' },
+    ],
+    front: [{ p: 'door', at: { u: 0.14 } }, { p: 'exit-sign', at: { u: 0.15 } }, { p: 'door', at: { u: 0.74 } }],
+    leftWall: [{ p: 'sconce', at: { u: 0.3 } }, { p: 'sconce', at: { u: 0.7 } }],
+    rightWall: [{ p: 'sconce', at: { u: 0.3 } }, { p: 'sconce', at: { u: 0.7 } }] },
+  airport: { mood: 'day', floor: 'tiles', wallStyle: 'panels', palette: { wall: '#E2E9F0', side: '#CBD6E2', ceiling: '#F6F9FC', floor: '#B6C0CA', floorLine: '#9DA8B4', trim: '#465466', metal: '#8894A4' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
+    pieces: [
+      { p: 'runway-window', at: { u: 0.06 }, len: 0.52 },
+      { p: 'flight-board', id: 'board', at: { u: 0.62 }, len: 0.32 },
+      { p: 'counter', id: 'gate', at: { u: 0.66, w: 0.2 }, len: 0.28, color: '#33527A' },
+      { p: 'seat-row', id: 'seats1', at: { u: 0.08, w: 0.42 }, len: 0.46, color: '#38587E' },
+      { p: 'plant', at: { u: 0.58, w: 0.14 } },
+    ],
+    front: [{ p: 'door', at: { u: 0.42 } }, { p: 'flight-board', at: { u: 0.06 }, len: 0.3 }],
+    leftWall: [{ p: 'runway-window', at: { u: 0.18 }, len: 0.64 }],
+    rightWall: [{ p: 'flight-board', at: { u: 0.3 }, len: 0.38 }] },
+  parking: { mood: 'night', floor: 'tiles', wallStyle: 'concrete', palette: { wall: '#585E66', side: '#464C54', ceiling: '#3A4048', floor: '#3E4248', floorLine: '#30343A', trim: '#282C32', metal: '#7E8690' }, lights: [],
+    pieces: [
+      { p: 'neon-tube', at: { u: 0.14 }, len: 0.28 },
+      { p: 'neon-tube', at: { u: 0.58 }, len: 0.28 },
+      { p: 'exit-sign', at: { u: 0.44 } },
+      { p: 'parking-lines', at: { u: 0.05, w: 0.08 } },
+      { p: 'pillar', id: 'p1', at: { u: 0.12, w: 0.22 } },
+      { p: 'pillar', id: 'p2', at: { u: 0.78, w: 0.22 } },
+      { p: 'car', id: 'car1', at: { u: 0.28, w: 0.14 }, color: '#34495E' },
+      { p: 'car', id: 'car2', at: { u: 0.58, w: 0.14 }, color: '#8C3238' },
+    ],
+    front: [{ p: 'door', at: { u: 0.44 }, color: '#6E747E' }, { p: 'exit-sign', at: { u: 0.45 } }],
+    leftWall: [{ p: 'neon-tube', at: { u: 0.3 }, len: 0.36 }],
+    rightWall: [{ p: 'neon-tube', at: { u: 0.3 }, len: 0.36 }] },
+  porch: { mood: 'dusk', floor: 'tiles', wallStyle: 'wainscot', palette: { wall: '#C9B9A6', side: '#B3A28F', ceiling: '#E6DDD0', floor: '#8A8074', floorLine: '#70675C', trim: '#4A3C32', wood: solid('#7C4E32', '#623B24', '#462918') }, lights: [{ u: 0.5, w: 0.35 }],
+    pieces: [
+      { p: 'door-num', id: 'front-door', at: { u: 0.42 }, len: 0.16, opt: { num: '2B' } },
+      { p: 'sconce', at: { u: 0.32 } },
+      { p: 'intercom', id: 'intercom', at: { u: 0.62 } },
+      { p: 'doormat', at: { u: 0.4, w: 0.08 }, len: 0.2, deep: 0.12 },
+      { p: 'plant', at: { u: 0.22, w: 0.14 } },
+      { p: 'plant', at: { u: 0.76, w: 0.14 } },
+    ],
+    front: [{ p: 'window', at: { u: 0.34 }, len: 0.32 }, { p: 'sconce', at: { u: 0.2 } }],
+    leftWall: [{ p: 'door-num', at: { u: 0.36 }, opt: { num: '2A' } }, { p: 'sconce', at: { u: 0.6 } }],
+    rightWall: [{ p: 'frame', at: { u: 0.38 }, opt: { art: 0 } }] },
+  laundromat: { mood: 'dusk', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#DCECF0', side: '#C3DCE2', ceiling: '#F4FAFC', floor: '#BCC6CC', floorLine: '#A2AEB6', trim: '#427084' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
+    pieces: [
+      { p: 'neon-tube', at: { u: 0.18 }, len: 0.28, color: '#D4F6FF' },
+      { p: 'neon-tube', at: { u: 0.56 }, len: 0.28, color: '#D4F6FF' },
+      { p: 'washer', id: 'w1', at: { u: 0.08, w: 0 } },
+      { p: 'washer', id: 'w2', at: { u: 0.26, w: 0 } },
+      { p: 'washer', id: 'w3', at: { u: 0.44, w: 0 } },
+      { p: 'washer', id: 'w4', at: { u: 0.62, w: 0 } },
+      { p: 'washer', id: 'w5', at: { u: 0.8, w: 0 } },
+      { p: 'bench', id: 'bench', at: { u: 0.2, w: 0.48 }, len: 0.24, color: '#427084' },
+      { p: 'table', id: 'fold', at: { u: 0.58, w: 0.44 }, len: 0.26, deep: 0.12 },
+    ],
+    front: [{ p: 'window', at: { u: 0.12 }, len: 0.46, opt: { curtains: false } }, { p: 'door', at: { u: 0.68 } }],
+    leftWall: [{ p: 'washer', at: { u: 0.2, w: 0 } }, { p: 'washer', at: { u: 0.54, w: 0 } }],
+    rightWall: [{ p: 'window', at: { u: 0.24 }, len: 0.44, opt: { curtains: false } }] },
+  pharmacy: { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#EAF5EE', side: '#D3E8DB', ceiling: '#FFFFFF', floor: '#CFDAD4', floorLine: '#B4C4BC', trim: '#2E8B57' }, lights: [{ u: 0.3, w: 0.32 }, { u: 0.7, w: 0.32 }],
+    pieces: [
+      { p: 'pharmacy-cross', at: { u: 0.46 } },
+      { p: 'wall-shelf', at: { u: 0.08 }, len: 0.3, opt: { bottles: true } },
+      { p: 'wall-shelf', at: { u: 0.62 }, len: 0.3, opt: { bottles: true } },
+      { p: 'counter', id: 'counter', at: { u: 0.22, w: 0.24 }, len: 0.56, color: '#2E8B57' },
+      { p: 'shelf', id: 's1', at: { u: 0.04, w: 0.44 }, len: 0.2 },
+      { p: 'plant', at: { u: 0.88, w: 0.18 } },
+    ],
+    front: [{ p: 'window', at: { u: 0.1 }, len: 0.4, opt: { curtains: false } }, { p: 'door', at: { u: 0.62 } }],
+    leftWall: [{ p: 'shelf', at: { u: 0.16, w: 0 }, len: 0.3 }, { p: 'shelf', at: { u: 0.52, w: 0 }, len: 0.3 }],
+    rightWall: [{ p: 'wall-shelf', at: { u: 0.24 }, len: 0.44, opt: { bottles: true } }] },
+  // --- Lot 6 Outdoor Storytime environments ---
+  forest: { mood: 'day', outdoor: true, palette: { floor: '#3E5C38' }, lights: [],
+    pieces: [
+      { p: 'pine', at: { u: -0.05, w: 0.05 } },
+      { p: 'pine', at: { u: 0.16, w: 0.08 } },
+      { p: 'pine', at: { u: 0.38, w: 0.04 } },
+      { p: 'pine', at: { u: 0.68, w: 0.06 } },
+      { p: 'pine', at: { u: 0.88, w: 0.09 } },
+      { p: 'pine', at: { u: 1.06, w: 0.05 } },
+      { p: 'path', at: { u: 0.42, w: 0 }, len: 0.18, deep: 1, color: '#8A7052' },
+      { p: 'rock', at: { u: 0.24, w: 0.36 }, color: '#6E726C' },
+      { p: 'rock', at: { u: 0.78, w: 0.44 }, color: '#646862' },
+    ],
+    front: [{ p: 'pine', at: { u: 0.15, w: 0.08 } }, { p: 'pine', at: { u: 0.5, w: 0.05 } }, { p: 'pine', at: { u: 0.84, w: 0.08 } }] },
+  beach: { mood: 'day', outdoor: true, palette: { floor: '#E8CFA0' }, lights: [],
+    pieces: [
+      { p: 'ocean', at: { u: -0.4, w: 0 }, len: 1.8, deep: 0.26 },
+      { p: 'palm', at: { u: 0.08, w: 0.14 } },
+      { p: 'parasol', at: { u: 0.74, w: 0.28 }, color: '#E0573E' },
+      { p: 'lounger', id: 'l1', at: { u: 0.58, w: 0.42 }, color: '#3E8EC4' },
+      { p: 'lounger', id: 'l2', at: { u: 0.22, w: 0.44 }, color: '#F0B642' },
+    ],
+    front: [{ p: 'palm', at: { u: 0.2, w: 0.18 } }, { p: 'palm', at: { u: 0.82, w: 0.16 } }, { p: 'house', at: { u: 0.44 }, len: 0.32, color: '#F6F0E4' }] },
+  desert: { mood: 'day', outdoor: true, palette: { sky: ['#5FA4DF', '#B8D8EA', '#F6DFB0'], floor: '#D9A76A' }, lights: [],
+    pieces: [
+      { p: 'mesa', at: { u: -0.3 }, len: 1.6, color: '#C46D42' },
+      { p: 'road', at: { u: -0.3, w: 0.36 }, len: 1.6, deep: 0.26, color: '#585452' },
+      { p: 'cactus', at: { u: 0.14, w: 0.18 } },
+      { p: 'cactus', at: { u: 0.84, w: 0.22 } },
+      { p: 'rock', at: { u: 0.72, w: 0.16 }, color: '#B46A46' },
+      { p: 'rock', at: { u: 0.26, w: 0.68 }, color: '#B46A46' },
+    ],
+    front: [{ p: 'mesa', at: { u: -0.3 }, len: 1.6, color: '#B8623A' }, { p: 'cactus', at: { u: 0.62, w: 0.2 } }] },
+  'gas-station': { mood: 'night', outdoor: true, palette: { floor: '#444850' }, lights: [],
+    pieces: [
+      { p: 'canopy', at: { u: -0.1 }, len: 1.2, color: '#E84A3C' },
+      { p: 'facade', at: { u: 0.62 }, len: 0.48, color: '#DCE4EC', opt: { floors: 1, shop: true, neon: '#3ED88C' } },
+      { p: 'gas-pump', id: 'pump1', at: { u: 0.22, w: 0.24 }, color: '#D94336' },
+      { p: 'gas-pump', id: 'pump2', at: { u: 0.48, w: 0.24 }, color: '#D94336' },
+      { p: 'car', id: 'car', at: { u: 0.26, w: 0.44 }, color: '#3E648A' },
+      { p: 'street-lamp', at: { u: 0.06, w: 0.14 } },
+    ],
+    front: [{ p: 'road', at: { u: -0.3, w: 0.16 }, len: 1.6, deep: 0.34 }, { p: 'street-lamp', at: { u: 0.72, w: 0.14 } }] },
+  pool: { mood: 'day', outdoor: true, palette: { floor: '#DBD4C4' }, lights: [],
+    pieces: [
+      { p: 'hedge', at: { u: -0.3 }, len: 1.6, color: '#4E8244' },
+      { p: 'pool-water', at: { u: 0.14, w: 0.14 }, len: 0.72, deep: 0.42 },
+      { p: 'palm', at: { u: 0.06, w: 0.12 } },
+      { p: 'parasol', at: { u: 0.86, w: 0.2 }, color: '#3E8EC4' },
+      { p: 'lounger', id: 'l1', at: { u: 0.12, w: 0.64 }, color: '#F0B642' },
+      { p: 'lounger', id: 'l2', at: { u: 0.66, w: 0.64 }, color: '#E06A54' },
+    ],
+    front: [{ p: 'house', at: { u: 0.24 }, len: 0.52, color: '#F4EFE4' }] },
 });
 // the reverse views of the first recipes: what was behind the camera
 Object.assign(PLACES.classroom!, { front: [{ p: 'door', at: { u: 0.12 } }, { p: 'pinboard', at: { u: 0.34 } }, { p: 'window', at: { u: 0.62 }, len: 0.26 }] });
@@ -736,6 +1481,8 @@ export type PlaceOpts = {
   mood?: Mood;
   /** Alias for `mood` ('day' | 'dusk' | 'night') — cleanly tints walls, floor, ceiling and window sky for night/dusk scenes! */
   time?: Mood;
+  /** Architectural wall texture finish for indoor rooms ('plain' | 'wainscot' | 'tiles' | 'brick' | 'stripes' | 'panels' | 'concrete') */
+  wallStyle?: WallStyle;
   /** colours to override: wall, floor, side, wood, fabric, board… (a hex; wood and fabric take a hex or a full {top, front, side}) */
   palette?: Partial<Omit<RoomTokens, 'wood' | 'fabric'>> & { wood?: string | Solid; fabric?: string | Solid };
   /** add pieces to the recipe */ add?: PieceSpec[];
@@ -861,9 +1608,22 @@ const PLACE_ALIASES: Record<string, string> = {
   study: 'office', bureau: 'office', library: 'office', school: 'classroom', class: 'classroom',
   home: 'living', lounge: 'living', cafe: 'restaurant', road: 'street', yard: 'garden',
   toilet: 'bathroom', restroom: 'bathroom', pub: 'bar', stairs: 'stairwell', staircase: 'stairwell', escalier: 'stairwell',
-  transit: 'bus', metro: 'bus', grocery: 'supermarket', supermarche: 'supermarket',
+  transit: 'bus', metro: 'subway', gare: 'subway', train: 'subway',
+  grocery: 'supermarket', supermarche: 'supermarket',
   court: 'courtroom', tribunal: 'courtroom', plane: 'airplane', avion: 'airplane', cabin: 'airplane',
   ascenseur: 'elevator', lift: 'elevator',
+  motel: 'hotel', 'hotel-room': 'hotel',
+  theatre: 'cinema', theater: 'cinema', movie: 'cinema',
+  aeroport: 'airport', terminal: 'airport',
+  garage: 'parking', 'sous-sol': 'parking', basement: 'parking',
+  palier: 'porch', entree: 'porch', seuil: 'porch', 'front-door': 'porch',
+  laverie: 'laundromat', laundry: 'laundromat',
+  pharmacie: 'pharmacy', drugstore: 'pharmacy',
+  foret: 'forest', bois: 'forest', woods: 'forest',
+  plage: 'beach', mer: 'beach', ocean: 'beach',
+  piscine: 'pool', 'swimming-pool': 'pool',
+  station: 'gas-station', essence: 'gas-station',
+  mariage: 'reception', wedding: 'reception',
 };
 /** Build a place from a recipe name (see PLACES) and your changes. */
 export const place = (name: string, opts: PlaceOpts = {}): Placed => {
@@ -1105,6 +1865,93 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
           <RoomShell r={r} id={id} wall={T.wall} side={T.side} floorC={T.floor} ceiling={T.ceiling} lines={T.floorLine} floor={T.floorKind} />
           {/* soften the back-wall noise texture without flattening the side-wall depth gradients */}
           <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={r.back.y1 - r.back.y0} fill={T.wall} opacity={0.45} />
+          {/* Architectural back-wall finish: wainscot, ceramic tiles, brick, wallpaper stripes, cabin panels, concrete */}
+          {(() => {
+            const ws = opts.wallStyle ?? base.wallStyle ?? 'plain';
+            const bx0 = r.back.x0;
+            const by0 = r.back.y0;
+            const bw = r.back.x1 - r.back.x0;
+            const bh = r.back.y1 - r.back.y0;
+            if (ws === 'wainscot') {
+              const wy = by0 + bh * 0.64;
+              return (
+                <g pointerEvents="none">
+                  <rect x={bx0} y={wy} width={bw} height={bh * 0.36} fill={T.side} opacity={0.48} />
+                  <rect x={bx0} y={wy - 6} width={bw} height={10} fill={T.trim} opacity={0.62} />
+                  {Array.from({ length: 8 }, (_, i) => (
+                    <rect key={i} x={bx0 + 24 + i * ((bw - 48) / 8)} y={wy + 16} width={(bw - 48) / 8 - 20} height={bh * 0.36 - 42} rx={3} fill="none" stroke={T.trim} strokeOpacity={0.28} strokeWidth={3} />
+                  ))}
+                </g>
+              );
+            }
+            if (ws === 'tiles') {
+              return (
+                <g pointerEvents="none" opacity={0.18}>
+                  {Array.from({ length: 12 }, (_, rIdx) => {
+                    const y = by0 + ((rIdx + 1) * bh) / 12;
+                    return <line key={`ty${rIdx}`} x1={bx0} y1={y} x2={bx0 + bw} y2={y} stroke={T.trim} strokeWidth={2} />;
+                  })}
+                  {Array.from({ length: 16 }, (_, cIdx) => {
+                    const x = bx0 + ((cIdx + 1) * bw) / 16;
+                    return <line key={`tx${cIdx}`} x1={x} y1={by0} x2={x} y2={by0 + bh} stroke={T.trim} strokeWidth={2} />;
+                  })}
+                </g>
+              );
+            }
+            if (ws === 'brick') {
+              return (
+                <g pointerEvents="none" opacity={0.22}>
+                  {Array.from({ length: 14 }, (_, row) => {
+                    const y = by0 + (row * bh) / 14;
+                    const off = (row % 2) * 44;
+                    return (
+                      <g key={row}>
+                        <line x1={bx0} y1={y} x2={bx0 + bw} y2={y} stroke="#000" strokeWidth={2} />
+                        {Array.from({ length: 14 }, (_, col) => (
+                          <line key={col} x1={bx0 + off + col * 88} y1={y} x2={bx0 + off + col * 88} y2={y + bh / 14} stroke="#000" strokeWidth={2} />
+                        ))}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            }
+            if (ws === 'stripes') {
+              return (
+                <g pointerEvents="none">
+                  {Array.from({ length: 18 }, (_, i) => (
+                    <rect key={i} x={bx0 + (i * bw) / 18} y={by0} width={bw / 36} height={bh} fill={i % 2 ? '#FFFFFF' : '#000000'} opacity={i % 2 ? 0.05 : 0.06} />
+                  ))}
+                  <rect x={bx0} y={by0 + bh * 0.68} width={bw} height={7} fill={T.trim} opacity={0.45} />
+                </g>
+              );
+            }
+            if (ws === 'panels') {
+              return (
+                <g pointerEvents="none" opacity={0.24}>
+                  {Array.from({ length: 6 }, (_, i) => {
+                    const x = bx0 + ((i + 1) * bw) / 6;
+                    return <line key={i} x1={x} y1={by0} x2={x} y2={by0 + bh} stroke={T.trim} strokeWidth={2.5} />;
+                  })}
+                  <line x1={bx0} y1={by0 + bh * 0.2} x2={bx0 + bw} y2={by0 + bh * 0.2} stroke={T.trim} strokeWidth={2.5} />
+                </g>
+              );
+            }
+            if (ws === 'concrete') {
+              return (
+                <g pointerEvents="none">
+                  {Array.from({ length: 5 }, (_, i) => {
+                    const x = bx0 + ((i + 1) * bw) / 5;
+                    return <line key={i} x1={x} y1={by0} x2={x} y2={by0 + bh} stroke="#000" strokeOpacity={0.14} strokeWidth={2} />;
+                  })}
+                  <line x1={bx0} y1={by0 + bh * 0.5} x2={bx0 + bw} y2={by0 + bh * 0.5} stroke="#000" strokeOpacity={0.14} strokeWidth={2} />
+                  <rect x={bx0} y={by0 + bh * 0.72} width={bw} height={18} fill="#E5B93A" opacity={0.28} />
+                </g>
+              );
+            }
+            return null;
+          })()}
+          <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={14} fill="#000" opacity={0.12} pointerEvents="none" />
           <rect x={r.back.x0} y={r.back.y1 - 14} width={r.back.x1 - r.back.x0} height={14} fill={T.trim} />
           {walls(t)}
           {flats(t)}

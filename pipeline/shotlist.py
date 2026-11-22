@@ -162,6 +162,58 @@ KEYWORDS = {
         "escalier", "escaliers", "rampe", "etage",
         "stairs", "staircase", "stairwell", "railing", "upstairs", "downstairs",
     ],
+    "hotel": [
+        "hotel", "motel", "reception", "chambre-d-hotel", "valise", "couloir-d-hotel",
+        "hotel", "motel", "suite", "bellhop", "keycard", "check-in",
+    ],
+    "subway": [
+        "metro", "rame", "quai", "station", "gare", "wagon", "tunnel",
+        "subway", "metro", "train", "platform", "station", "commuter",
+    ],
+    "cinema": [
+        "cinema", "film", "salle-obscure", "popcorn", "projecteur", "sieges-rouges",
+        "cinema", "theater", "theatre", "movie", "popcorn", "projector",
+    ],
+    "airport": [
+        "aeroport", "terminal", "embarquement", "douane", "passeport", "piste", "bagages",
+        "airport", "terminal", "boarding", "gate", "passport", "runway", "luggage", "tsa",
+    ],
+    "parking": [
+        "parking", "sous-sol", "garage", "beton", "voitures-garees",
+        "parking", "garage", "underground", "basement", "lot",
+    ],
+    "porch": [
+        "palier", "sonnette", "interphone", "paillasson", "seuil", "porte-d-entree", "frappe",
+        "porch", "doorstep", "doorbell", "front-door", "knocked", "knocking", "landing",
+    ],
+    "laundromat": [
+        "laverie", "machine-a-laver", "lessive", "linge", "tambour",
+        "laundromat", "laundry", "washer", "washing", "dryer", "detergent",
+    ],
+    "pharmacy": [
+        "pharmacie", "pharmacien", "medicament", "medicaments", "ordonnance",
+        "pharmacy", "pharmacist", "drugstore", "medicine", "prescription",
+    ],
+    "forest": [
+        "foret", "bois", "sapin", "sapins", "clairiere", "sentier", "buisson", "camp",
+        "forest", "woods", "pine", "trail", "camping", "cabin", "wilderness",
+    ],
+    "beach": [
+        "plage", "mer", "ocean", "sable", "vagues", "parasol", "palmier", "maillot",
+        "beach", "ocean", "sea", "sand", "waves", "umbrella", "palm", "shore",
+    ],
+    "desert": [
+        "desert", "mojave", "canyon", "cactus", "dune", "dunes", "rochers", "sable-chaud",
+        "desert", "mojave", "canyon", "cactus", "dune", "mesa", "arid",
+    ],
+    "gas-station": [
+        "station-service", "essence", "pompe", "carburant", "plein",
+        "gas-station", "fuel", "pump", "gasoline", "petrol",
+    ],
+    "pool": [
+        "piscine", "bassin", "plongeoir", "transat", "nager", "baignade",
+        "pool", "swimming", "poolside", "lifeguard", "lounger",
+    ],
     "study": [
         "bureau", "feuille", "fiche", "crayon", "cahier", "stylo", "papier", "dessin", "bande",
         "bandes", "colle", "decoupe", "ordinateur", "ecran", "clavier", "dossier", "travail",
@@ -189,16 +241,29 @@ CLAUSE_LOCATION_WORDS = {
     "cafeteria": {"cantine", "cafeteria", "refectoire", "lunchroom", "canteen"},
     "supermarket": {"supermarche", "caddie", "caisse", "rayon", "surgeles", "supermarket", "grocery", "aisle", "checkout"},
     "shop": {"magasin", "boutique", "mall"},
-    "bus": {"bus", "autobus", "metro", "subway"},
+    "bus": {"bus", "autobus"},
+    "subway": {"metro", "subway", "rame", "quai", "gare", "platform"},
     "courtroom": {"tribunal", "proces", "juge", "courtroom", "trial", "judge"},
     "airplane": {"avion", "hotesse", "cabine", "airplane", "plane", "flight"},
+    "airport": {"aeroport", "terminal", "embarquement", "airport", "boarding"},
+    "hotel": {"hotel", "motel", "suite"},
+    "cinema": {"cinema", "theater", "theatre", "popcorn"},
+    "parking": {"parking", "garage", "sous-sol", "underground", "basement"},
+    "porch": {"palier", "paillasson", "sonnette", "interphone", "porch", "doorstep", "doorbell"},
+    "laundromat": {"laverie", "laundromat", "laundry"},
+    "pharmacy": {"pharmacie", "pharmacien", "pharmacy", "drugstore"},
+    "forest": {"foret", "bois", "clairiere", "forest", "woods"},
+    "beach": {"plage", "ocean", "sable", "vagues", "beach", "shore"},
+    "desert": {"desert", "mojave", "canyon", "cactus"},
+    "gas-station": {"station-service", "essence", "pompe", "gas-station", "gasoline"},
+    "pool": {"piscine", "bassin", "plongeoir", "pool", "poolside"},
     "salon": {"coiffeur", "coiffeuse", "manucure", "hairdresser", "barbershop", "manicure"},
     "office": {"open-space", "reunion", "entreprise", "office", "cubicle"},
     "auditorium": {"amphi", "amphitheatre", "auditorium", "assembly", "bleachers", "gym", "stage"},
     "classroom": {"classe", "ecole", "lycee", "college", "classroom", "school", "high-school"},
-    "vehicle": {"voiture", "volant", "habitacle", "autoroute", "train", "taxi", "parking", "car", "highway", "freeway", "windshield"},
+    "vehicle": {"voiture", "volant", "habitacle", "autoroute", "train", "taxi", "car", "highway", "freeway", "windshield"},
     "street": {"rue", "trottoir", "ruelle", "avenue", "boulevard", "carrefour", "street", "sidewalk", "alley", "crosswalk"},
-    "park": {"parc", "jardin", "foret", "banc", "pelouse", "park", "garden", "woods", "forest", "bench"},
+    "park": {"parc", "jardin", "banc", "pelouse", "park", "garden", "bench"},
     "rooftop": {"toit", "terrasse", "balcon", "rooftop", "balcony"},
 }
 
@@ -418,7 +483,9 @@ def resolve_set_name(raw: str) -> str:
         return ""
     if re.fullmatch(r"[a-z0-9_-]{2,24}", s):
         return s
-    tokens = [bare_ascii(w) for w in re.findall(r"[\w'\u2019-]+", s) if bare_ascii(w)]
+    raw_toks = re.findall(r"[\w'\u2019-]+", s)
+    tokens = [bare_ascii(re.sub(r"^(?:[ldjnmstcq]|qu)['\u2019]", "", w)) for w in raw_toks]
+    tokens = [t for t in tokens if t]
     if not tokens:
         return ""
     best_room = ""
@@ -959,19 +1026,21 @@ def detect_story_time(ep: dict, words: list[dict]) -> str:
 
 def _ambience_clip_for_set(set_name: str, mood: str = "mystery") -> str:
     s = str(set_name or "").lower()
-    if s in {"restaurant", "cafeteria"}:
+    if s in {"restaurant", "cafeteria", "diner", "bar", "reception"}:
         return "amb_restaurant"
-    if s in {"shop", "supermarket"}:
+    if s in {"shop", "supermarket", "pharmacy", "airport"}:
         return "amb_supermarket"
-    if s in {"vehicle", "bus", "airplane"}:
+    if s in {"vehicle", "bus", "airplane", "subway", "car"}:
         return "amb_vehicle"
-    if s in {"hospital"}:
+    if s in {"hospital", "clinic"}:
         return "amb_hospital"
-    if s in {"street"}:
+    if s in {"street", "gas-station"}:
         return "amb_street"
-    if s in {"outdoor", "rooftop", "park", "garden", "schoolyard"}:
+    if s in {"outdoor", "rooftop", "park", "garden", "schoolyard", "beach", "desert", "pool"}:
         return "roof_wind"
-    if mood == "horror" and s in {"bedroom", "corridor", "stairwell", "cell", "living"}:
+    if s in {"forest", "parking"}:
+        return "amb_night_tension" if mood in {"horror", "tension"} else "roof_wind"
+    if mood == "horror" and s in {"bedroom", "corridor", "stairwell", "cell", "living", "hotel", "hotel-corridor", "porch", "elevator"}:
         return "amb_night_tension"
     return "room_tone"
 
