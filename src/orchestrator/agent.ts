@@ -198,7 +198,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
           nudges++;
           const nudge =
             `[orchestrateur] La chaîne n'est pas terminée (étapes restantes : ${todo.join(', ')}). ` +
-            `Appelle directement l'outil suivant maintenant (écris les fiches avec stage_shots, shared.tsx avec write_file, puis les plans un par un dans shots/S<N>.tsx avec edit_shot).`;
+            `Appelle directement l'outil suivant maintenant (plan_shots après voice, DIRECTOR.md, les fiches avec stage_shots, shared.tsx avec write_file, puis les plans un par un dans shots/S<N>.tsx avec edit_shot).`;
           db.addMessage(threadId, 'user', nudge);
           bus.emit(threadId, 'notice', { text: nudge });
           continue;
@@ -225,7 +225,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
         res.toolCalls.length > 1 &&
         res.toolCalls.every((c) => {
           const t = registry.get(c.name);
-          return t && t.policy === 'auto' && !t.mutating && c.name !== 'stage_shots';
+          return t && t.policy === 'auto' && !t.mutating && c.name !== 'stage_shots' && c.name !== 'plan_shots';
         });
 
       if (allReadOnlyAuto) {
@@ -579,7 +579,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
       // Guard against pure read-only loops (e.g. re-reading episode.json / shared.tsx step after step without acting)
       const stepHadAction = res.toolCalls.some((c) => {
         const t = registry.get(c.name);
-        return Boolean(t?.mutating) || ['whatif_run', 'whatif_new', 'stage_shots', 'edit_shot', 'write_file', 'edit_file', 'shell'].includes(c.name);
+        return Boolean(t?.mutating) || ['whatif_run', 'whatif_new', 'plan_shots', 'stage_shots', 'edit_shot', 'write_file', 'edit_file', 'shell'].includes(c.name);
       });
       if (stepHadAction) {
         readOnlyStreak = 0;
@@ -588,7 +588,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
         if (readOnlyStreak === 8) {
           const roNote =
             `[orchestrateur] Tu viens d'effectuer ${readOnlyStreak} étapes consécutives de lecture seule sans modifier aucun fichier. ` +
-            `Ne relis plus episode.json ni shared.tsx : exécute immédiatement la prochaine action d'écriture ou de pipeline (write_file DIRECTOR.md, stage_shots, write_file shared.tsx / shots/S<N>.tsx, ou whatif_run).`;
+            `Ne relis plus episode.json ni shared.tsx : exécute immédiatement la prochaine action d'écriture ou de pipeline (plan_shots, write_file DIRECTOR.md, stage_shots, write_file shared.tsx / shots/S<N>.tsx, ou whatif_run).`;
           db.addMessage(threadId, 'user', roNote);
           bus.emit(threadId, 'notice', { text: roNote });
         } else if (readOnlyStreak >= 16) {

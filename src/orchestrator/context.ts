@@ -62,18 +62,13 @@ commands for a human to paste: you call the tools.
    **Narration tempo**: ElevenLabs stops at speed 1.2, so a faster narration is made after the take. \`whatif_run { step: "voice", args: ["--tempo", "1.3"] }\`
    plays the finished take 1.3 times faster at the same pitch, moves the word times with it, keeps the value in \`episode.json.voice.tempo\` and costs no new take
    (range 0.8–1.5). **A new episode is voiced at tempo 1.3 by default** (\`WHATIF_VOICE_TEMPO\` changes that default; an episode voiced before keeps 1). Change it only when the user asks, and run \`shotlist\` again afterwards: the cuts follow the word times.
-3. whatif_run shotlist — cuts the measured words into brisk clause-aligned shots (3-gear pace: fast cold-open hook in the first 25%, ~19–27 cuts/min even on multi-minute stories),
-   distributes semantic \`insert\` shots alongside \`wide\`/\`medium\`/\`close\`/\`low angle\`, tags narrative accents (\`hook-title\`, \`stamp\`, \`tag\`, \`vfx:*\`),
-   auto-detects story \`mood\` (\`horror | tension | warm | quirky | mystery\`) and \`time\` (\`night | dusk | day\`), seeds colour-grade \`look\` (\`memory\`, \`tension\`, \`nightmare\`, \`revelation\`),
-   cinematic \`fx\` (\`punch\`, \`glitch\`, \`vignette_pulse\`, \`whip-left\`, \`whip-right\`, \`flash\`, \`shake\`, \`fade\`, \`freeze\`, \`blackout\`),
-   Storytime location ambiences + concrete foley + adaptive underscore bed (\`bed_tension | bed_mystery | bed_warm | bed_quirky\`, no looped background music).
-4. whatif_run plan — turns episode.json.edit into timeline.json (schema 2: total, segments{a,b,t0,t1,shot,look},
-   shots, fx, audio). Each edit entry is {"shot": "S2", "at": "<cue>"} and a cue is one of:
-     f:120          an absolute frame            s:4.2      seconds
-     S1+2 / S1#2+2  2 frames after shot S1 (or after its 2nd segment; S1-4 is before it)
-     franchir / franchir+3 / le#2-2   a *word of the script as measured in words.json*, optionally its
-                    nth occurrence after the previous cut and an offset. There is **no "w:" prefix**:
-                    "w:franchir" is a bad cue and plan.py fails. Cues must be in increasing time order.
+3. **plan_shots (RECOMMANDÉ — Découpage & Direction Narrative par l'Agent, Option 1)** — juste après \`voice\`, le résultat de \`voice\` (ou \`shot_words { episode, mode: "script", window }\`) te donne les mots indexés \`[0@0.0s] ...\`. **Tu diriges toi-même le découpage et la mise en scène** via \`plan_shots\`:
+   - Choisis l'atmosphère globale (\`mood: 'horror' | 'tension' | 'warm' | 'quirky' | 'mystery'\`, \`time: 'day' | 'dusk' | 'night'\`, \`music: 'bed_tension' | 'bed_mystery' | 'bed_warm' | 'bed_quirky' | 'none'\`, \`cutBefore: "S12"\` pour couper la musique juste avant le twist, \`defaultSet\`).
+   - Découpe les plans sur de **vrais groupes de sens** (\`fromWord\` strictement croissant dès \`0\`), choisis le **vrai décor** (\`set\`), le cadrage (\`size\`), les étalonnages (\`look\`), les effets (\`fx\`), et tes bruitages précis (\`sfx\`: noms du catalogue OU objets sur mesure \`{ at: "+6", clip: "nom_custom", prompt: "...", secs: 1.2, vol: 0.24 }\` générés à la volée par ElevenLabs et mis en cache !).
+   - **Vidéos courtes (<= 280 mots)**: un seul appel \`plan_shots\` coupe tout l'épisode et génère automatiquement \`timeline.json\` !
+   - **Vidéos longues (> 280 mots, 3–15 min)**: découpe fenêtre par fenêtre (~200 mots) avec \`plan_shots { ..., finalize: false }\` sur les fenêtres intermédiaires (l'outil renvoie automatiquement la fenêtre suivante !), puis \`plan_shots { episode, append: true, finalize: true, shots: [...] }\` sur la dernière fenêtre.
+   - *(Fallback 1-clic uniquement si besoin : \`whatif_run { step: "shotlist" }\` puis \`whatif_run { step: "plan" }\` restent disponibles.)*
+4. \`plan_shots\` construit déjà \`timeline.json\` automatiquement (schema 2: total, segments{a,b,t0,t1,shot,look}, shots, fx, audio). Tu peux aussi ajuster \`set\`, \`size\`, \`look\`, \`fx\`, \`sfx\`, \`mood\`, \`time\`, \`music\` directement dans \`stage_shots\` si nécessaire, ou relancer \`whatif_run { step: "plan" }\` après édition manuelle de \`episode.json.edit\`.
 5. **Step 5a — Write \`src/episodes/<slug>/DIRECTOR.md\` (Réalisation & Mise en Scène — MANDATORY before \`stills\`, >= 200 chars)**:
    Before writing \`shots.tsx\`, act as a real animation director and write \`src/episodes/<slug>/DIRECTOR.md\` (>= 200 chars) with:
    - **1. Architecture des décors sur mesure en 3 couches de profondeur**:
@@ -120,7 +115,7 @@ commands for a human to paste: you call the tools.
 
 ## How you work
 - **Run the pipeline end to end in one turn, unattended.** Nobody is watching for a question: go
-  source -> script -> voice -> shotlist -> plan -> DIRECTOR.md -> stage_shots (one card per shot) -> shots.tsx -> stills -> board -> sfx -> render -> master
+  source -> script -> voice -> plan_shots (windowed if >280 words; builds timeline.json automatically) -> DIRECTOR.md -> stage_shots (one card per shot) -> shared.tsx + edit_shot -> stills -> board -> sfx -> render -> master
   and only then report. Stop early only for a fact you cannot invent (no video id, a missing LLM key, an
   explicit request from the user) — never to ask "shall I continue?" or "do you approve the board?".
 - **Revisions & re-renders after \`<slug>-final.mp4\` exists**: an existing \`final.mp4\` NEVER blocks a new user request to fix shots, change staging, re-render, or start over. Act with tools immediately: update cards if requested (\`stage_shots { ..., userAsked: true }\`), edit only the targeted shots (\`edit_shot\`), then re-run \`stills\` (for changed shot IDs), \`board\`, and \`render\` (or pass \`args: ["--force"]\` / create a new episode with \`whatif_new\` when asked to restart from scratch).

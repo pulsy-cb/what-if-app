@@ -244,21 +244,92 @@ def code_events(ep_dir: Path, lens: dict[str, int]) -> dict[str, list[list]]:
 
 
 def auto_sound(ep: dict, tl: dict, ep_dir: Path, shots: list[dict], title_idx: int) -> dict:
-    """The studio's own sound: ambience by the real place of each shot, then the sounds the code of the shots asks for."""
+    """Agent-first sound design: location ambiences from real places + Agent's explicit directorEvents/directorClips
+    + physical code_events from shots/S*.tsx; falls back to Python regex foley only on non-director shots."""
     places = real_places(ep_dir)
     located = [{**s, "set": places.get(str(s.get("id")), s.get("set", ""))} for s in shots]
     mood = str(ep.get("mood") or "mystery").lower()
+    prev = ep.get("sound") if isinstance(ep.get("sound"), dict) else {}
+    director_events = [e for e in (prev.get("directorEvents") or []) if isinstance(e, list) and len(e) >= 3]
+    director_shots = {str(sid).upper() for sid in (prev.get("directorShots") or []) if sid}
+    director_clips = {
+        str(k): v for k, v in (prev.get("directorClips") or {}).items() if isinstance(v, list) and len(v) >= 1
+    }
+    is_agent_directed = str(ep.get("plannedBy") or "").lower() == "agent" and (len(director_events) > 0 or len(director_shots) > 0)
+
     snd = build_default_sound(located, title_idx, ep.get("edit") or [], ep.get("fx") or [], mood=mood)
     lens = {str(s.get("shot")): int(s.get("b", 0)) - int(s.get("a", 0)) for s in (tl.get("segments") or []) if s.get("shot")}
     for s in tl.get("shots") or []:
         lens.setdefault(str(s.get("id")), int(s.get("len") or 60))
     from_code = code_events(ep_dir, lens)
-    kept = [e for e in snd["events"] if not (str(e[0]).split("+")[0] in from_code and e[1] in QUIET_FOLEY and len(e) < 5)]
-    added = [e for sid in sorted(from_code, key=lambda k: [str(s.get("id")) for s in shots].index(k) if k in [str(s.get("id")) for s in shots] else 1e9) for e in from_code[sid]]
-    snd["events"] = kept + added
-    for e in added:
-        if e[1] in LIBRARY_CLIPS:
-            snd["clips"][e[1]] = LIBRARY_CLIPS[e[1]]
+
+    # Separate continuous ambience beds (len >= 5 with an `until` cue) from Python note-regex spot foley
+    ambience_events = [e for e in snd["events"] if isinstance(e, list) and len(e) >= 5]
+    default_spot_events = [e for e in snd["events"] if isinstance(e, list) and len(e) < 5]
+
+    if is_agent_directed:
+        # Agent-directed episode: keep continuous location ambiences + structural FX/transition accents ONLY where
+        # the Agent didn't already direct that shot, and drop generic Python note-regex foley guesses completely
+        # whenever directorEvents cover the episode (or on every shot in director_shots).
+        full_director_coverage = len(director_events) >= max(2, len(shots) // 4)
+        structural_clips = {"title_boom", "clock_back", "sub_drop", "boom_impact"}
+        kept_spots: list[list] = []
+        for e in default_spot_events:
+            base_sid = str(e[0]).split("+")[0].split("-")[0].upper()
+            if base_sid in director_shots:
+                continue
+            if full_director_coverage and str(e[1]) not in structural_clips:
+                continue
+            if base_sid in {k.upper() for k in from_code} and e[1] in QUIET_FOLEY:
+                continue
+            kept_spots.append(e)
+        base_events = ambience_events + kept_spots
+    else:
+        kept_spots = []
+        for e in default_spot_events:
+            base_sid = str(e[0]).split("+")[0].split("-")[0].upper()
+            if base_sid in director_shots:
+                continue
+            if str(e[0]).split("+")[0] in from_code and e[1] in QUIET_FOLEY:
+                continue
+            kept_spots.append(e)
+        base_events = ambience_events + kept_spots
+
+    # Deduplicate physical code_events against Agent's explicit directorEvents on the same shot + clip
+    director_shot_clips = {
+        (str(e[0]).split("+")[0].split("-")[0].upper(), str(e[1])) for e in director_events
+    }
+    shot_order = [str(s.get("id")) for s in shots]
+    added_code = [
+        e
+        for sid in sorted(from_code, key=lambda k: shot_order.index(k) if k in shot_order else 1e9)
+        for e in from_code[sid]
+        if (str(sid).upper(), str(e[1])) not in director_shot_clips
+    ]
+
+    snd["events"] = base_events + director_events + added_code
+
+    # Ensure every clip referenced by directorEvents, added_code, or custom directorClips is registered in snd["clips"]
+    for cname, spec in director_clips.items():
+        snd["clips"][cname] = spec
+    for e in director_events + added_code:
+        cname = str(e[1])
+        if cname not in snd["clips"]:
+            if cname in director_clips:
+                snd["clips"][cname] = director_clips[cname]
+            elif cname in LIBRARY_CLIPS:
+                snd["clips"][cname] = LIBRARY_CLIPS[cname]
+            else:
+                snd["clips"][cname] = [cname.replace("_", " "), 1.2]
+
+    # Preserve Agent's director metadata across re-runs of sfx_run.py
+    if director_events:
+        snd["directorEvents"] = director_events
+    if director_shots:
+        snd["directorShots"] = sorted(director_shots)
+    if director_clips:
+        snd["directorClips"] = director_clips
+
     if ep.get("music") is not True:
         snd.pop("music", None)
     return snd
@@ -608,14 +679,18 @@ def main(argv: list[str]) -> int:
                 snd["clips"].setdefault(str(e[1]), LIBRARY_CLIPS.get(str(e[1]), [str(e[1]), 1.0]))
         for k, v in (prev.get("clips") or {}).items():
             snd["clips"].setdefault(k, v)
-        if prev.get("music"):
+        if ep.get("music") is True and prev.get("music"):
             snd["music"] = prev["music"]
+            mclip = str(prev["music"].get("clip") or "")
+            if mclip and mclip in LIBRARY_CLIPS:
+                snd["clips"].setdefault(mclip, LIBRARY_CLIPS[mclip])
         if prev.get("levels"):
             snd["levels"] = prev["levels"]
         ep["sound"] = snd
         save_json(ep_path, ep)
         hits = sum(1 for e in snd["events"] if len(e) < 5)
-        print(f"[sfx] sound built from the shots: {len(snd['events']) - hits} ambience bed(s), {hits} sound(s) on the picture, {len(extra)} of yours")
+        dir_hits = len(snd.get("directorEvents") or [])
+        print(f"[sfx] sound built from the shots: {len(snd['events']) - hits} ambience bed(s), {hits} sound(s) ({dir_hits} directed by agent), {len(extra)} extra")
     elif not prev.get("clips"):
         ep["sound"] = default_snd
         save_json(ep_path, ep)

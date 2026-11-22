@@ -1,6 +1,7 @@
 import type { JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
 import { validateSchema } from './types.js';
 import { fsTools } from './fs.js';
+import { planShots } from './plan-shots.js';
 import { shotWords } from './shot-words.js';
 import { stageShots } from './staging.js';
 import { shellTools } from './shell.js';
@@ -58,10 +59,11 @@ export class ToolRegistry {
 }
 
 export function defaultRegistry(): ToolRegistry {
-  return new ToolRegistry([...fsTools, shotWords, stageShots, ...shellTools, ...whatifTools]);
+  return new ToolRegistry([...fsTools, planShots, shotWords, stageShots, ...shellTools, ...whatifTools]);
 }
 
 export * from './types.js';
 export { fsTools } from './fs.js';
+export { planShots } from './plan-shots.js';
 export { shellTools } from './shell.js';
 export { whatifTools } from './whatif.js';

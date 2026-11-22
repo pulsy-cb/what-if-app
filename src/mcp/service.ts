@@ -81,6 +81,7 @@ function episodeAspect(projectRoot: string, epRaw: string): string {
 }
 
 export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
+  const planSchema = registry.get('plan_shots')?.schema ?? { type: 'object', properties: {} };
   const stageSchema = registry.get('stage_shots')?.schema ?? { type: 'object', properties: {} };
   const runSchema = registry.get('whatif_run')?.schema ?? { type: 'object', properties: {} };
 
@@ -135,15 +136,23 @@ export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
       },
     },
     {
+      name: 'whatif_plan_shots',
+      description:
+        'Direct the narrative cut (fromWord), real sets, shot sizes, mood, time, underscore music (+ pre-twist cutBefore), colour-grade look, VFX (fx), and SFX (library clips or custom ElevenLabs prompts) directly from words.json and automatically build timeline.json. Supports single-call shorts and windowed append:true batches for long 3-15 min videos.',
+      inputSchema: withProjectProp(planSchema),
+    },
+    {
       name: 'whatif_shot_words',
       description:
-        'Read measured word@frame timings on each shot own clock (0..len at 30fps) so person beats and camera beats land on the exact spoken word.',
+        'Read measured words from words.json: either word@frame per shot after timeline.json exists, OR the compact word-indexed transcript `[0@0.0s] ...` (mode="script" or window=1..N) before calling whatif_plan_shots.',
       inputSchema: {
         type: 'object',
         properties: {
           episode: { type: 'string' },
           project: { type: 'string' },
           ids: { type: 'array', items: { type: 'string' }, description: 'Optional list of shot IDs (e.g. ["S1","S2"]); omit for all shots.' },
+          mode: { type: 'string', enum: ['shots', 'script'], description: '"shots" for word@frame per shot, or "script" for indexed words [0@0.0s] before whatif_plan_shots.' },
+          window: { type: 'integer', description: '1-based ~200-word window index for long videos (implies mode="script").' },
         },
         required: ['episode'],
         additionalProperties: false,
@@ -152,7 +161,7 @@ export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
     {
       name: 'whatif_stage_shots',
       description:
-        'Save the mandatory staging cards of each shot BEFORE coding shots (subject, see, people, handled objects, angle, view, cam, zone, foreground, moves, change) and run anti-monotony & staging audits.',
+        'Save the mandatory staging cards of each shot BEFORE coding shots (subject, see, people, handled objects, angle, view, cam, zone, foreground, moves, change; plus optional narrative overrides set/size/look/fx/sfx/mood/time/music) and run anti-monotony & staging audits.',
       inputSchema: withProjectProp(stageSchema),
     },
     {
@@ -487,10 +496,22 @@ async function runMcpTool(
     return { ok: true, projectRoot, summary };
   }
 
+  if (name === 'whatif_plan_shots') {
+    const { project: _p, ...rest } = rawArgs;
+    const res = await registry.run('plan_shots', rest, ctx);
+    return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+  }
+
   if (name === 'whatif_shot_words') {
     const episode = String(rawArgs.episode ?? projectId).trim();
     const ids = Array.isArray(rawArgs.ids) ? rawArgs.ids.map((x) => String(x)) : undefined;
-    const res = await registry.run('shot_words', { episode, ...(ids ? { ids } : {}) }, ctx);
+    const mode = rawArgs.mode === 'script' || rawArgs.mode === 'shots' ? rawArgs.mode : undefined;
+    const win = typeof rawArgs.window === 'number' ? rawArgs.window : undefined;
+    const res = await registry.run(
+      'shot_words',
+      { episode, ...(ids ? { ids } : {}), ...(mode ? { mode } : {}), ...(win !== undefined ? { window: win } : {}) },
+      ctx,
+    );
     return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
   }
 

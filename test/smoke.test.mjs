@@ -7417,3 +7417,260 @@ print("LOT7_PY_OK")
 `], { encoding: 'utf8' });
   assert.match(pyOut, /LOT7_PY_OK/);
 });
+
+test('Lot 8 — Agent-directed cutting (plan_shots Option 1), long-video windowing, rhythm/grammar guardrails, stage_shots overrides & Agent-first sfx_run.py', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { defaultRegistry } = await import('../dist/tools/index.js');
+  const { listMcpTools } = await import('../dist/mcp/service.js');
+  const { shotsAudit } = await import('../dist/tools/whatif.js');
+  const reg = defaultRegistry();
+  assert.ok(reg.get('plan_shots'), 'plan_shots registered in defaultRegistry');
+  const mcpNames = listMcpTools(reg).map((t) => t.name);
+  assert.ok(mcpNames.includes('whatif_plan_shots'), 'whatif_plan_shots exposed over MCP');
+
+  const mkWords = (phrases, stepSec = 0.25) => {
+    const out = [];
+    let t = 0;
+    for (const phrase of phrases) {
+      for (const tok of phrase.split(/\s+/).filter(Boolean)) {
+        const m = /^(.+?)([.,;:!?…]+)$/.exec(tok);
+        const w = m ? m[1] : tok;
+        const p = m ? m[2] : '';
+        out.push({ w, p, s: Number(t.toFixed(2)), e: Number((t + stepSec * 0.85).toFixed(2)) });
+        t += stepSec;
+      }
+      t += 0.15;
+    }
+    return out;
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot8-'));
+  try {
+    // 1. Short 9:16 episode: shot_words pre-cut script mode + guardrails + plan_shots single call + stage_shots overrides
+    const slug = 'short-ep';
+    const epDir = path.join(dir, 'src', 'episodes', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    const shortWords = mkWords([
+      'Ses parents étaient si stricts.',
+      'Il cachait son journal secret.',
+      'Ils ont fouillé toute sa chambre.',
+      'Le garçon retenait son souffle dans le placard.',
+      'Sa mère ouvrit la porte brusquement.',
+      'Mais le cahier était déjà ailleurs.',
+    ], 0.35);
+    fs.writeFileSync(path.join(epDir, 'episode.json'), JSON.stringify({
+      id: 'ShortEp', slug, aspect: '9:16',
+      script: [{ beat: '1', text: shortWords.map((x) => x.w + x.p).join(' ') }],
+      shots: [{ id: 'S1', note: 'PLACEHOLDER' }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify(shortWords));
+    fs.writeFileSync(path.join(epDir, 'timeline.json'), JSON.stringify({ title: 'PLACEHOLDER', fps: 30, total: 300, segments: [{ shot: 'S1', a: 0, b: 300 }], shots: [{ id: 'S1', len: 300 }] }));
+    const ctx = { projectId: 'p', projectRoot: dir, dataRoot: dir, skillDir: null, log: () => {} };
+
+    // Pre-cut shot_words auto-switches to script mode when timeline is placeholder
+    const swScript = await reg.run('shot_words', { episode: slug }, ctx);
+    assert.equal(swScript.ok, true, swScript.summary);
+    assert.match(swScript.summary, /INDEXED SCRIPT WORDS/);
+    assert.match(swScript.summary, /\[0@0\.0s\] Ses/);
+
+    // Guardrail 1: reject cutting right after an inseparable determiner ("le | journal" or "le | placard")
+    const leIdx = shortWords.findIndex((x) => x.w.toLowerCase() === 'le' && shortWords[shortWords.indexOf(x) + 1]?.w.toLowerCase() === 'placard');
+    assert.ok(leIdx > 0, 'found "le placard" in test words');
+    const badGrammar = await reg.run('plan_shots', {
+      episode: slug,
+      mood: 'quirky',
+      time: 'day',
+      music: 'bed_quirky',
+      shots: [
+        { fromWord: 0, set: 'living', size: 'medium' },
+        { fromWord: 5, set: 'bedroom', size: 'close' },
+        { fromWord: 10, set: 'bedroom', size: 'wide' },
+        { fromWord: leIdx + 1, set: 'closet', size: 'close' },
+        { fromWord: shortWords.length - 6, set: 'bedroom', size: 'medium' },
+      ],
+    }, ctx);
+    assert.equal(badGrammar.ok, false, 'cutting after "le" must be rejected');
+    assert.match(badGrammar.summary, /cuts right after an inseparable word/i);
+
+    // Guardrail 2: reject shot that is too short (< 0.65s)
+    const tooShort = await reg.run('plan_shots', {
+      episode: slug,
+      shots: [
+        { fromWord: 0, set: 'living', size: 'medium' },
+        { fromWord: 1, set: 'bedroom', size: 'close' },
+        { fromWord: 10, set: 'bedroom', size: 'wide' },
+      ],
+    }, ctx);
+    assert.equal(tooShort.ok, false, '0.35s shot must be rejected');
+    assert.match(tooShort.summary, /too short|inseparable/i);
+
+    // Guardrail 3: reject shot > maxShotSec (3.8s for <=30s short clip)
+    const tooLong = await reg.run('plan_shots', {
+      episode: slug,
+      shots: [
+        { fromWord: 0, set: 'living', size: 'medium' },
+        { fromWord: shortWords.length - 6, set: 'bedroom', size: 'close' },
+      ],
+    }, ctx);
+    assert.equal(tooLong.ok, false, 'overlong shot must be rejected');
+    assert.match(tooLong.summary, /too long|too slow/i);
+
+    // Valid Agent-directed plan_shots call with mood, time, music + cutBefore, look, fx & custom ElevenLabs sfx prompt
+    // 7 shots over ~13.3s = ~27 cuts/min (>= 24 cuts/min for <=30s short clip)
+    const starts = [0, 5, 10, 16, 21, 24, 30];
+    const okPlan = await reg.run('plan_shots', {
+      episode: slug,
+      mood: 'quirky',
+      time: 'day',
+      music: 'bed_quirky',
+      cutBefore: 'S7',
+      defaultSet: 'bedroom',
+      shots: [
+        { fromWord: starts[0], set: 'living', size: 'medium', sfx: ['whoosh_fast'] },
+        { fromWord: starts[1], set: 'bedroom', size: 'insert', look: 'memory', sfx: [{ at: '+6', clip: 'diary_flip', prompt: 'soft paper diary page flipping in a quiet bedroom', secs: 0.9, vol: 0.22 }] },
+        { fromWord: starts[2], set: 'bedroom', size: 'wide', move: 'pan', sfx: [] },
+        { fromWord: starts[3], set: 'closet', size: 'close', look: 'tension', fx: 'vignette_pulse', sfx: ['heartbeat_loop'] },
+        { fromWord: starts[4], set: 'closet', size: 'close', sfx: [] },
+        { fromWord: starts[5], set: 'closet', size: 'medium, low angle', fx: { kind: 'shake', at: '+4', len: 10, amp: 9 }, sfx: ['door_creak'] },
+        { fromWord: starts[6], set: 'bedroom', size: 'close', look: 'revelation', fx: 'punch', sfx: ['ding'] },
+      ],
+    }, ctx);
+    assert.equal(okPlan.ok, true, okPlan.summary);
+    const epAfter = JSON.parse(fs.readFileSync(path.join(epDir, 'episode.json'), 'utf8'));
+    const tlAfter = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
+    assert.equal(epAfter.plannedBy, 'agent');
+    assert.equal(epAfter.mood, 'quirky');
+    assert.equal(epAfter.time, 'day');
+    assert.equal(epAfter.music, true);
+    assert.equal(epAfter.sound.music.clip, 'bed_quirky');
+    assert.equal(epAfter.sound.music.until, 'S7-12');
+    assert.equal(epAfter.shots.length, 7);
+    assert.equal(epAfter.shots[3].set, 'closet');
+    assert.deepEqual(epAfter.sound.directorClips.diary_flip, ['soft paper diary page flipping in a quiet bedroom', 0.9]);
+    assert.ok(epAfter.sound.directorShots.includes('S3'), 'explicit sfx: [] recorded in directorShots for silence');
+    assert.equal(tlAfter.shots.length, 7);
+    assert.equal(tlAfter.segments[1].look, 'memory');
+    assert.equal(tlAfter.fx.length, 3);
+
+    // 2. stage_shots narrative overrides (set, size, look, fx, sfx, mood) cleanly stripped from shot.stage and synced to episode.json + timeline.json
+    const staged = await reg.run('stage_shots', {
+      episode: slug,
+      mood: 'tension',
+      cards: epAfter.shots.map((s, idx) => ({
+        id: s.id,
+        see: `Plan ${s.id} : action concrète détaillée dans la pièce avec mise en scène claire et expressive`,
+        subject: `sujet ${s.id}`,
+        people: idx === 1 ? [] : [{ who: 'BOY', where: 'centre', does: `effectue un geste narratif précis numéro ${idx + 1}` }],
+        objects: idx === 1 ? ['book'] : [],
+        change: idx === 0 ? undefined : `nouveau cadrage et position ${idx + 1}`,
+        ...(idx === 2 ? { set: 'corridor', size: 'close', look: 'nightmare', fx: 'glitch', sfx: ['sub_drop'] } : {}),
+      })),
+    }, ctx);
+    assert.equal(staged.ok, true, staged.summary);
+    const epStaged = JSON.parse(fs.readFileSync(path.join(epDir, 'episode.json'), 'utf8'));
+    const tlStaged = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
+    assert.equal(epStaged.mood, 'tension');
+    assert.equal(epStaged.shots[2].set, 'corridor');
+    assert.equal(epStaged.shots[2].size, 'close');
+    assert.equal(epStaged.shots[2].stage.set, undefined, 'narrative override stripped from stage card');
+    assert.equal(epStaged.edit[2].look, 'nightmare');
+    assert.equal(tlStaged.segments[2].look, 'nightmare', 'timeline.json look synced after stage_shots override');
+    assert.ok(epStaged.fx.some((f) => f.at === 'S3' && f.kind === 'glitch'), 'S3 fx synced');
+    assert.ok(epStaged.sound.directorEvents.some((e) => e[0] === 'S3+4' && e[1] === 'sub_drop'), 'S3 sfx synced');
+
+    // 3. Long video (> 280 words, > 150s in 16:9): automatic multi-window shot_words + plan_shots append:true batching
+    const longSlug = 'long-ep';
+    const longDir = path.join(dir, 'src', 'episodes', longSlug);
+    fs.mkdirSync(longDir, { recursive: true });
+    const sentenceA = 'Les explorateurs marchaient lentement dans la forêt sombre.';
+    const sentenceB = 'Le vent glacial soufflait fort entre les sapins.';
+    const longWords = mkWords(Array.from({ length: 48 }, (_, i) => (i % 2 === 0 ? sentenceA : sentenceB)), 0.45); // 48 * 8 = 384 words (~180s)
+    fs.writeFileSync(path.join(longDir, 'episode.json'), JSON.stringify({
+      id: 'LongEp', slug: longSlug, aspect: '16:9',
+      script: [{ beat: '1', text: longWords.map((x) => x.w + x.p).join(' ') }],
+      shots: [{ id: 'S1', note: 'PLACEHOLDER' }],
+    }));
+    fs.writeFileSync(path.join(longDir, 'words.json'), JSON.stringify(longWords));
+    const win1 = await reg.run('shot_words', { episode: longSlug, mode: 'script', window: 1 }, ctx);
+    assert.equal(win1.ok, true);
+    assert.equal(win1.data.totalWindows, 2, '384-word script splits into 2 sentence-aligned windows');
+    assert.equal(win1.data.startWord, 0);
+    const w1End = win1.data.endWord;
+    assert.ok(w1End >= 150 && w1End < longWords.length - 50, `window 1 ends cleanly at word ${w1End}`);
+
+    // Cut cleanly on sentence boundaries across Window 1 with finalize: false -> automatically returns Window 2!
+    const sentenceStarts = [0];
+    for (let i = 1; i < longWords.length; i++) {
+      if (/[.?!]$/.test(String(longWords[i - 1].p ?? ''))) sentenceStarts.push(i);
+    }
+    const w1Shots = sentenceStarts
+      .filter((fw) => fw <= w1End)
+      .map((fw, idx) => ({ fromWord: fw, set: 'forest', size: idx % 2 === 0 ? 'wide' : 'medium' }));
+    const batch1 = await reg.run('plan_shots', {
+      episode: longSlug,
+      mood: 'mystery',
+      time: 'night',
+      music: 'bed_mystery',
+      finalize: false,
+      shots: w1Shots,
+    }, ctx);
+    assert.equal(batch1.ok, true, batch1.summary);
+    assert.equal(batch1.data.finalized, false);
+    assert.equal(batch1.data.nextWindow, 2);
+    assert.match(batch1.summary, /NEXT WINDOW \(2\/2\)/);
+
+    const w2Shots = sentenceStarts
+      .filter((fw) => fw > w1End)
+      .map((fw) => ({ fromWord: fw, set: 'forest', size: 'close' }));
+    const batch2 = await reg.run('plan_shots', {
+      episode: longSlug,
+      append: true,
+      finalize: true,
+      shots: w2Shots,
+    }, ctx);
+    assert.equal(batch2.ok, true, batch2.summary);
+    assert.equal(batch2.data.finalized, true);
+    assert.equal(batch2.data.shots, w1Shots.length + w2Shots.length);
+    const longTl = JSON.parse(fs.readFileSync(path.join(longDir, 'timeline.json'), 'utf8'));
+    assert.equal(longTl.shots.length, w1Shots.length + w2Shots.length);
+
+    // 4. shotsAudit skips brittle keyword trauma refusal on Agent-planned episodes
+    fs.writeFileSync(path.join(epDir, 'index.tsx'), 'export { S1 } from "./shots";\n');
+    fs.writeFileSync(path.join(epDir, 'shots.tsx'), `
+import { cast, place, shot } from '../../engine';
+const BOY = cast({ seed: 'boy' });
+const ROOM = place('bedroom', { time: 'day' });
+export const S1 = shot({ place: ROOM, cam: 'close', people: [{ who: BOY, at: { u: 0.5, w: 0.5 }, act: 'talk', face: 'happy' }] });
+`);
+    const agentAudit = shotsAudit(dir, slug, { ...epStaged, shots: [{ id: 'S1', set: 'bedroom', size: 'close', note: 'Elle a hurlé de terreur' }] }, { fps: 30, total: 60, segments: [{ shot: 'S1', a: 0, b: 60 }], shots: [{ id: 'S1', len: 60, key: 18 }] }) ?? '';
+    assert.doesNotMatch(agentAudit, /sets face: 'happy' on a shock\/distress beat/, 'Agent-planned episodes skip brittle French/English trauma keyword regex');
+
+    // 5. pipeline/sfx_run.py Agent-First sound assembly: honors directorEvents, directorClips, explicit silence (sfx: []), and music bed without Python note-regex clutter
+    const pySfxOut = execFileSync('python3', ['-c', `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "pipeline")
+import sfx_run
+
+ep_dir = Path(${JSON.stringify(epDir)})
+ep = json.loads((ep_dir / "episode.json").read_text(encoding="utf-8"))
+# Put a trauma/slap keyword in S3's note (which Agent explicitly directed to sub_drop) and a door keyword in S1 (which Agent directed to whoosh_fast)
+ep["shots"][0]["note"] = "Elle claque la porte violemment"
+ep["shots"][2]["note"] = "Il recoit une gifle énorme"
+tl = json.loads((ep_dir / "timeline.json").read_text(encoding="utf-8"))
+snd = sfx_run.auto_sound(ep, tl, ep_dir, ep["shots"], -1)
+ev_pairs = [(e[0], e[1]) for e in snd["events"] if len(e) < 5]
+assert ("S2+6", "diary_flip") in ev_pairs, f"missing custom directorEvent: {ev_pairs}"
+assert ("S3+4", "sub_drop") in ev_pairs, f"missing overridden S3 sub_drop: {ev_pairs}"
+assert not any(e[0].startswith("S3") and e[1] == "slap_hit" for e in snd["events"]), f"Python regex slap_hit leaked into Agent-directed S3: {ev_pairs}"
+assert not any(e[0].startswith("S1") and e[1] == "door_slam" for e in snd["events"]), f"Python regex door_slam leaked into Agent-directed S1: {ev_pairs}"
+assert "diary_flip" in snd["clips"], "custom ElevenLabs clip prompt registered in snd.clips"
+assert snd["clips"]["diary_flip"][0] == "soft paper diary page flipping in a quiet bedroom"
+assert "directorEvents" in snd and "directorClips" in snd, "director metadata preserved across reruns"
+print("LOT8_SFX_OK")
+`], { encoding: 'utf8' });
+    assert.match(pySfxOut, /LOT8_SFX_OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

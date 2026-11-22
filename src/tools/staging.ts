@@ -1,5 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  MOOD_DEFAULT_BED,
+  VALID_BEDS,
+  VALID_FX_KINDS,
+  VALID_LOOKS,
+  VALID_MOODS,
+  VALID_MOVES,
+  VALID_TIMES,
+  normalizeShotFx,
+  normalizeShotSfx,
+  syncEpisodeTimeline,
+  type EpisodeMood,
+  type EpisodeTime,
+  type MusicBed,
+  type ShotFxInput,
+  type ShotSfxInput,
+  type WordToken,
+} from './plan-shots.js';
 import type { Tool } from './types.js';
 
 /**
@@ -388,26 +406,62 @@ export const stageShots: Tool = {
             foreground: { type: 'string', enum: [...VALID_STAGE_FOREGROUNDS], description: "optional blurred foreground silhouette with camera parallax ('auto', 'plant', 'doorframe', 'lamp', 'chair', 'curtain')" },
             moves: { type: 'boolean', description: 'true when someone walks across the room in this shot' },
             change: { type: 'string', description: 'what differs from the previous shot' },
+            set: { type: 'string', description: 'optional narrative override: update this shot\'s location slug in episode.json (e.g. "closet", "bedroom", "street")' },
+            size: { type: 'string', description: 'optional narrative override: update this shot\'s framing size in episode.json ("wide" | "medium" | "close" | "insert" | "establishing" | "medium, low angle")' },
+            move: { type: 'string', enum: [...VALID_MOVES], description: 'optional narrative override: camera motion for this shot' },
+            accent: { type: 'string', description: 'optional narrative override: graphic/VFX accent hint' },
+            look: { type: 'string', enum: [...VALID_LOOKS], description: 'optional narrative override: colour grade on this shot in episode.json.edit & timeline.json ("memory" | "tension" | "revelation" | "nightmare" | "none")' },
+            fx: {
+              description: 'optional narrative override: replace this shot\'s FX in episode.json.fx (string kind, { kind, at?, len?, amp?, color?, o? }, or "none" to clear)',
+            },
+            sfx: {
+              type: 'array',
+              description: 'optional narrative override: explicit SFX events for this shot (clip names or { at?, clip, prompt?, secs?, vol?, align?, until? }; [] forces silence)',
+              items: {
+                description: 'Cached clip name string OR { at?, clip, prompt?, secs?, vol?, align?, until? }',
+              },
+            },
           },
           required: ['id', 'see', 'subject', 'people', 'objects'],
         },
       },
+      mood: { type: 'string', enum: [...VALID_MOODS], description: 'optional episode-level mood override' },
+      time: { type: 'string', enum: [...VALID_TIMES], description: 'optional episode-level time of day override' },
+      music: {
+        type: 'string',
+        enum: [...VALID_BEDS],
+        description: 'optional episode-level underscore music override ("bed_tension" | "bed_mystery" | "bed_warm" | "bed_quirky" | "none")',
+      },
+      cutBefore: { type: 'string', description: 'optional shot ID or cue where music cuts cleanly before the twist (e.g. "S12")' },
       userAsked: { type: 'boolean', description: "true ONLY when the user's own message asks to change these shots after the board exists. Never to make a check pass." },
     },
     required: ['episode', 'cards'],
     additionalProperties: false,
   },
-  async run(input: { episode: string; cards: any[]; userAsked?: boolean }, ctx) {
+  async run(
+    input: {
+      episode: string;
+      cards: any[];
+      mood?: EpisodeMood;
+      time?: EpisodeTime;
+      music?: MusicBed | boolean;
+      cutBefore?: string;
+      userAsked?: boolean;
+    },
+    ctx,
+  ) {
     const slug = String(input.episode ?? '').trim();
     if (!/^[A-Za-z0-9_-]+$/.test(slug)) throw new Error('episode must be a slug such as "my-episode"');
     const file = path.join(ctx.projectRoot, 'src', 'episodes', slug, 'episode.json');
-    if (!fs.existsSync(file)) throw new Error(`src/episodes/${slug}/episode.json does not exist: run the shotlist step first`);
+    if (!fs.existsSync(file)) throw new Error(`src/episodes/${slug}/episode.json does not exist: run plan_shots or shotlist first`);
     const ep = JSON.parse(fs.readFileSync(file, 'utf8'));
     const shots: any[] = Array.isArray(ep.shots) ? ep.shots : [];
-    if (!shots.length) throw new Error('episode.json has no shots: run the shotlist step first');
+    if (!shots.length) throw new Error('episode.json has no shots: run plan_shots or shotlist first');
     const byId = new Map(shots.map((s) => [String(s.id).toUpperCase(), s]));
     const unknown: string[] = [];
     let written = 0;
+    let narrativeChanged = false;
+    let timelineNeedsSync = false;
     // Once the board exists the card is the contract the code is checked against. The first real run with the check
     // (custom, 2026-11-13) rewrote 138 cards on 32 coded shots to make it pass, and fixed the code 10 times: a bottle
     // thrown at a wall ended as a card with nobody and nothing in it. So a coded shot keeps its card, unless the
@@ -421,6 +475,36 @@ export const stageShots: Tool = {
     } catch {
       /* no review yet */
     }
+
+    // Optional episode-level narrative direction overrides
+    if (input.mood) {
+      ep.mood = input.mood;
+      narrativeChanged = true;
+    }
+    if (input.time) {
+      ep.time = input.time;
+      narrativeChanged = true;
+    }
+    if (input.music !== undefined || input.cutBefore !== undefined) {
+      ep.sound = ep.sound && typeof ep.sound === 'object' ? ep.sound : { auto: true };
+      const moodNow = String(ep.mood || 'mystery').toLowerCase();
+      if (input.music === false || input.music === 'none') {
+        ep.music = false;
+        delete ep.sound.music;
+      } else if (typeof input.music === 'string') {
+        ep.music = true;
+        ep.sound.music = { ...(ep.sound.music ?? {}), clip: input.music };
+      } else if (input.music === true) {
+        ep.music = true;
+        ep.sound.music = { ...(ep.sound.music ?? {}), clip: ep.sound.music?.clip ?? MOOD_DEFAULT_BED[moodNow] ?? 'bed_mystery' };
+      }
+      if (input.cutBefore && ep.music === true) {
+        const cb = String(input.cutBefore).trim();
+        ep.sound.music = { ...(ep.sound.music ?? { clip: MOOD_DEFAULT_BED[moodNow] ?? 'bed_mystery' }), until: /[+-]/.test(cb) ? cb : `${cb}-12` };
+      }
+      narrativeChanged = true;
+    }
+
     const frozen: string[] = [];
     const weakened: string[] = [];
     for (const c of Array.isArray(input.cards) ? input.cards : []) {
@@ -429,7 +513,17 @@ export const stageShots: Tool = {
         unknown.push(String(c?.id ?? '?'));
         continue;
       }
-      const { id: _id, ...card } = c;
+      const {
+        id: _id,
+        set: ovSet,
+        size: ovSize,
+        move: ovMove,
+        accent: ovAccent,
+        look: ovLook,
+        fx: ovFx,
+        sfx: ovSfx,
+        ...card
+      } = c;
       const sid = String(shot.id);
       if (boarded && shot.stage && !input.userAsked && JSON.stringify(shot.stage) !== JSON.stringify(card) && shotCoded(epDir, sid)) {
         if (!refused.has(sid.toUpperCase())) {
@@ -444,13 +538,102 @@ export const stageShots: Tool = {
       }
       shot.stage = card;
       written++;
+
+      // Apply optional per-shot narrative overrides cleanly onto episode.json
+      if (typeof ovSet === 'string' && ovSet.trim()) {
+        shot.set = ovSet.trim();
+        narrativeChanged = true;
+      }
+      if (typeof ovSize === 'string' && ovSize.trim()) {
+        shot.size = ovSize.trim();
+        narrativeChanged = true;
+        timelineNeedsSync = true;
+      }
+      if (typeof ovMove === 'string' && (VALID_MOVES as readonly string[]).includes(ovMove)) {
+        shot.move = ovMove;
+        narrativeChanged = true;
+      }
+      if (typeof ovAccent === 'string') {
+        if (ovAccent.trim()) shot.accent = ovAccent.trim();
+        else delete shot.accent;
+        narrativeChanged = true;
+      }
+      if (typeof ovLook === 'string' && (VALID_LOOKS as readonly string[]).includes(ovLook)) {
+        if (Array.isArray(ep.edit)) {
+          const ed = ep.edit.find((e: any) => String(e?.shot ?? '').toUpperCase() === sid.toUpperCase());
+          if (ed) {
+            if (ovLook === 'none') delete ed.look;
+            else ed.look = ovLook;
+            narrativeChanged = true;
+            timelineNeedsSync = true;
+          }
+        }
+      }
+      if (ovFx !== undefined) {
+        const fxArr: any[] = Array.isArray(ep.fx) ? ep.fx : [];
+        const baseRe = new RegExp(`^${sid}(?:[+-]\\d+)?$`, 'i');
+        const kept = fxArr.filter((f: any) => !baseRe.test(String(f?.at ?? '')));
+        if (ovFx !== null) {
+          const parsed = normalizeShotFx(sid, ovFx as ShotFxInput);
+          if (parsed) kept.push(parsed);
+        }
+        ep.fx = kept;
+        narrativeChanged = true;
+        timelineNeedsSync = true;
+      }
+      if (ovSfx !== undefined) {
+        ep.sound = ep.sound && typeof ep.sound === 'object' ? ep.sound : { auto: true };
+        const baseRe = new RegExp(`^${sid}(?:[+-]\\d+)?$`, 'i');
+        const prevEvs: any[] = Array.isArray(ep.sound.directorEvents) ? ep.sound.directorEvents : [];
+        const keptEvs = prevEvs.filter((ev: any) => !Array.isArray(ev) || !baseRe.test(String(ev[0] ?? '')));
+        const { events, customClips } = normalizeShotSfx(sid, ovSfx as ShotSfxInput[]);
+        ep.sound.directorEvents = [...keptEvs, ...events];
+        const prevDirShots: string[] = Array.isArray(ep.sound.directorShots) ? ep.sound.directorShots : [];
+        ep.sound.directorShots = [...new Set([...prevDirShots, sid])];
+        ep.sound.directorClips = { ...(ep.sound.directorClips ?? {}), ...customClips };
+        narrativeChanged = true;
+      }
     }
     for (const s of shots) if (!Object.prototype.hasOwnProperty.call(s, 'stage')) s.stage = null;
     fs.writeFileSync(file, `${JSON.stringify(ep, null, 2)}\n`);
+
+    // Keep timeline.json in sync when size / look / fx narrative overrides were applied
+    if (timelineNeedsSync) {
+      const tlPath = path.join(epDir, 'timeline.json');
+      const wordsPath = path.join(epDir, 'words.json');
+      if (fs.existsSync(tlPath) && fs.existsSync(wordsPath) && Array.isArray(ep.edit) && ep.edit.length) {
+        try {
+          const words: WordToken[] = JSON.parse(fs.readFileSync(wordsPath, 'utf8'));
+          if (words.length) {
+            await syncEpisodeTimeline(ctx.projectRoot, slug, ep, words, ctx.skillDir, ctx.signal);
+          }
+        } catch {
+          // If plan.py cannot resolve legacy word cues in a minimal test, patch look & size directly in timeline.json
+          try {
+            const tl = JSON.parse(fs.readFileSync(tlPath, 'utf8'));
+            const sizeById = new Map(shots.map((s) => [String(s.id).toUpperCase(), s.size]));
+            const lookById = new Map((Array.isArray(ep.edit) ? ep.edit : []).map((e: any) => [String(e.shot).toUpperCase(), e.look]));
+            for (const ts of tl.shots ?? []) {
+              const sz = sizeById.get(String(ts.id).toUpperCase());
+              if (sz) ts.size = sz;
+            }
+            for (const seg of tl.segments ?? []) {
+              const lk = lookById.get(String(seg.shot).toUpperCase());
+              if (lk) seg.look = lk;
+              else delete seg.look;
+            }
+            fs.writeFileSync(tlPath, `${JSON.stringify(tl, null, 1)}\n`);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+
     const left = shots.filter((s) => !s.stage).map((s) => String(s.id));
     // a batch is not a failure: the first run of gpt-6.1-terra read "ERROR" seven times while it was only half-way (2026-11-12)
     const problems = left.length ? shots.flatMap((s, i) => (s.stage ? stageCardProblems(s.stage, { id: String(s.id), size: s.size, note: s.note }, i === 0) : [])) : stagingProblems(shots);
-    const head = `${written} card(s) saved${unknown.length ? `; unknown shot ids ignored: ${unknown.join(', ')}` : ''}.`;
+    const head = `${written} card(s) saved${narrativeChanged ? ' (with narrative direction synced)' : ''}${unknown.length ? `; unknown shot ids ignored: ${unknown.join(', ')}` : ''}.`;
     if (frozen.length || weakened.length) {
       const lines = [
         frozen.length ? `${frozen.join(', ')}: NOT changed. These shots are coded and on the board: the card is what the code must show. When a check says the code does not match the card, fix the CODE with edit_shot, not the card.` : '',

@@ -11,6 +11,7 @@ import { applyEngineOverlay, overlaySummary } from './engine-overlay.js';
 import type { Artifact, Tool, ToolResult } from './types.js';
 import { kindOf, mimeOf, relOf, safeJoin } from './paths.js';
 import { readEpisodeShots, syncShotsBarrel } from './episode-source.js';
+import { formatIndexedWordsWindow, type WordToken } from './plan-shots.js';
 import { applyCardAngles, missingCards, stagingCodeProblems, usesStaging } from './staging.js';
 
 /** Relative luminance of a #RRGGBB hex colour (0 = black, 1 = white). */
@@ -1024,10 +1025,10 @@ export function shotsAudit(
     if (x640 >= 2 && x960 === 0) {
       errors.push(`${id} centres its elements at x≈640–660 on a 1920x1080 canvas (leaving the right half empty): centre around x=960`);
     }
-    // Lot 5 pre-render coherence checks: emotion mismatch on trauma/shock beats & 9:16 off-screen floor props
+    // Lot 5 pre-render coherence checks: emotion mismatch on trauma/shock beats (legacy Python-cut episodes only; Agent-directed episodes are audited semantically by the Reviewer) & 9:16 off-screen floor props
     const shotNote = String(epShots[id]?.note ?? '').toLowerCase();
     const isTraumaBeat = /\b(?:gifl[ée]|effondr[ée]|cardiaque|terreur|horreur|pleur|hurlait|hurle|panique|slapped|screamed|collapsed|terrified)\b/.test(shotNote);
-    if (isTraumaBeat && /\bface\s*:\s*['"]happy['"]/.test(body) && !/\bbeats\s*:/.test(body)) {
+    if (episode?.plannedBy !== 'agent' && isTraumaBeat && /\bface\s*:\s*['"]happy['"]/.test(body) && !/\bbeats\s*:/.test(body)) {
       errors.push(`${id} sets face: 'happy' on a shock/distress beat ("${String(epShots[id]?.note ?? '').slice(0, 60)}"): match the character's face to the scene ('shock', 'scared', 'sad', 'angry', 'worried').`);
     }
     if (projectAspect(projectRoot, episode) === '9:16' && /\bprops\s*:\s*\[/.test(body)) {
@@ -1343,7 +1344,7 @@ function prerequisite(projectRoot: string, slug: string, step: string): string |
   if (step === 'stills' || step === 'board' || step === 'motiongrid' || step === 'render') {
     const shots = (episode?.shots ?? []) as any[];
     if (shots.length && shots.every((sh) => /placeholder/i.test(String(sh.note ?? ''))))
-      return `${shots.length} placeholder shot(s) only: the scaffold's generic single shot has nothing to do with the script. Run whatif_run { step: "shotlist" } to cut the words into shots, write DIRECTOR.md and shots.tsx, then stills`;
+      return `${shots.length} placeholder shot(s) only: the scaffold's generic single shot has nothing to do with the script. Call plan_shots (recommended, using the indexed words from voice/shot_words) or whatif_run { step: "shotlist" } to cut the words into shots, write DIRECTOR.md and shots.tsx, then stills`;
     if (staleTimeline)
       return `timeline.json is still the placeholder (${timeline?.segments?.length ?? 1} segment): run whatif_run { step: "voice" } then { step: "plan" } first, or every shot renders at 0.0 s`;
     const directorPath = path.join(src, 'DIRECTOR.md');
@@ -1653,12 +1654,12 @@ const runStep: Tool = {
       return { code: r.code, text: raw.filter((l) => !l.startsWith('RESULT_JSON:')).slice(-18).join('\n'), result };
     };
 
-    // Before planning, ensure the shot list has enough cuts (>=8 shots) and integer local `key` frames
+    // Before planning, ensure the shot list has enough cuts (>=8 shots) and integer local `key` frames (never overwrite an Agent-planned episode!)
     if (input.step === 'plan') {
       const epFile = path.join(ctx.projectRoot, 'src', 'episodes', slug, 'episode.json');
       const epData = readJsonFile(epFile);
       const shots = (epData?.shots ?? []) as any[];
-      const coarse = shots.length < 8 || shots.every((sh) => /placeholder/i.test(String(sh.note ?? '')));
+      const coarse = epData?.plannedBy !== 'agent' && (shots.length < 8 || shots.every((sh) => /placeholder/i.test(String(sh.note ?? ''))));
       if (coarse && fs.existsSync(path.join(ctx.projectRoot, 'src', 'episodes', slug, 'words.json'))) {
         const cut = await stepOnce('shotlist');
         extraNotes.push(`shot list built before planning (${shots.length || 1} -> ${String(cut.result?.shots ?? '?')} shots):\n${cut.text}`);
@@ -1782,6 +1783,21 @@ const runStep: Tool = {
           .split('\n')
           .filter((l) => l && !l.startsWith('RESULT_JSON:') && !l.startsWith('PROGRESS_JSON:'));
         extraNotes.push(`auto-mastered out/${slug}/${slug}-final.mp4 (-14 LUFS) & out/${slug}/report.json:\n${mVisible.slice(-14).join('\n')}`);
+      }
+    }
+
+    // After voice succeeds, surface the indexed word transcript (Window 1) so the Agent can call `plan_shots` immediately
+    if (input.step === 'voice' && !failed) {
+      try {
+        const epDir = path.join(ctx.projectRoot, 'src', 'episodes', slug);
+        const wordsNow = readJsonFile(path.join(epDir, 'words.json')) as WordToken[] | null;
+        if (Array.isArray(wordsNow) && wordsNow.length) {
+          const epNow = readJsonFile(path.join(epDir, 'episode.json'));
+          const indexed = formatIndexedWordsWindow(wordsNow, projectAspect(ctx.projectRoot, epNow), 1);
+          extraNotes.push(indexed.text);
+        }
+      } catch {
+        /* optional indexed transcript preview */
       }
     }
 
