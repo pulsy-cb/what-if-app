@@ -439,7 +439,99 @@ defineAction('slam', {
 defineAction('give', { dur: 14, armR: { a: [[0, 14], [1, 82]], b: [[0, 12], [1, 6]] }, armL: { a: 16, b: 12 }, tilt: [[0, 0], [1, 6]] });
 /** reads something held in both hands */
 defineAction('read', { loop: true, dur: 60, armR: { a: 58, b: 88 }, armL: { a: 52, b: 84 }, headTilt: [[0, 12], [0.5, 14], [1, 12]] });
-export type OwnAction = 'lean' | 'rummage' | 'slam' | 'give' | 'read';
+/** pulls a door, drawer or heavy object toward the body with weight shift */
+defineAction('pull', {
+  dur: 24,
+  armR: { a: [[0, 74], [0.45, 78], [1, 32]], b: [[0, 14], [0.45, 22], [1, 78]] },
+  armL: { a: [[0, 68], [0.45, 72], [1, 28]], b: [[0, 16], [0.45, 24], [1, 74]] },
+  handR: 'fist', handL: 'fist',
+  tilt: [[0, 12], [0.45, 6], [1, -10]],
+  squash: [[0, 0.02], [0.5, 0.04], [1, -0.02]],
+});
+/** crouches slightly and lifts a heavy object (door, box, crate) with both hands */
+defineAction('lift', {
+  dur: 26,
+  legL: { a: [[0, 38], [0.35, 44], [1, 6]], b: [[0, -68], [0.35, -74], [1, -4]] },
+  legR: { a: [[0, 34], [0.35, 40], [1, -4]], b: [[0, -64], [0.35, -70], [1, -4]] },
+  armL: { a: [[0, 56], [0.35, 60], [1, 46]], b: [[0, 14], [0.35, 28], [1, 74]] },
+  armR: { a: [[0, 58], [0.35, 62], [1, 48]], b: [[0, 14], [0.35, 28], [1, 74]] },
+  handL: 'fist', handR: 'fist',
+  tilt: [[0, 22], [0.35, 20], [1, -4]],
+  squash: [[0, 0.06], [0.35, 0.08], [0.75, -0.04], [1, 0]],
+});
+/** carries an object with both hands in front of the torso */
+defineAction('carry', {
+  loop: true, dur: 32,
+  armL: { a: [[0, 44], [0.5, 48], [1, 44]], b: 78 },
+  armR: { a: [[0, 46], [0.5, 50], [1, 46]], b: 78 },
+  tilt: -3, headTilt: 2,
+});
+/** leans slightly over a notebook/desk and writes with the right hand */
+defineAction('write', {
+  loop: true, dur: 18,
+  tilt: 14, headTilt: 14,
+  armL: { a: 46, b: 64 },
+  armR: { a: [[0, 48], [0.25, 56], [0.5, 46], [0.75, 58], [1, 48]], b: [[0, 74], [0.5, 64], [1, 74]] },
+});
+/** opens and looks down at a book or diary held in front of chest */
+defineAction('open-book', {
+  dur: 22,
+  armL: { a: [[0, 36], [0.5, 52], [1, 56]], b: [[0, 62], [0.5, 84], [1, 88]] },
+  armR: { a: [[0, 38], [0.5, 64], [1, 58]], b: [[0, 64], [0.5, 72], [1, 88]] },
+  headTilt: [[0, 4], [1, 16]],
+  tilt: [[0, 0], [1, 6]],
+});
+/** raises right fist and knocks twice on a door */
+defineAction('knock', {
+  dur: 22,
+  armR: { a: [[0, 20], [0.22, 86], [0.36, 98], [0.52, 84], [0.68, 98], [1, 78]], b: [[0, 20], [0.22, 76], [0.36, 48], [0.52, 78], [0.68, 48], [1, 66]] },
+  armL: { a: 14, b: 12 },
+  handR: 'fist',
+  tilt: [[0, 0], [0.36, 6], [0.68, 6], [1, 2]],
+});
+/** adjusts or pulls up a sweater/hoodie hem with both hands */
+defineAction('dress', {
+  dur: 26,
+  armL: { a: [[0, 18], [0.35, 38], [0.68, 66], [1, 24]], b: [[0, 20], [0.35, 78], [0.68, 96], [1, 36]] },
+  armR: { a: [[0, 18], [0.35, 38], [0.68, 66], [1, 24]], b: [[0, 20], [0.35, 78], [0.68, 96], [1, 36]] },
+  armsFront: true,
+  headTilt: [[0, 4], [0.5, -4], [1, 2]],
+  squash: [[0, 0], [0.5, -0.03], [1, 0]],
+});
+/** curls inward protectively while hiding or crouching */
+defineAction('hide', {
+  dur: 20, stance: 'crouch',
+  armL: { a: [[0, 20], [1, 46]], b: [[0, 20], [1, 96]] },
+  armR: { a: [[0, 20], [1, 48]], b: [[0, 20], [1, 98]] },
+  armsFront: true, tilt: [[0, 0], [1, 18]], headTilt: [[0, 0], [1, 10]],
+});
+/** leans cautiously forward to peek around a doorway or corner */
+defineAction('peek', {
+  dur: 20,
+  tilt: [[0, 0], [0.6, 16], [1, 14]],
+  headTilt: [[0, 0], [0.6, -5], [1, -4]],
+  armR: { a: [[0, 14], [1, 34]], b: [[0, 12], [1, 54]] },
+  armL: { a: 16, b: 22 },
+  look: [[0, 0], [1, 0.7]],
+});
+/** extends arm cleanly forward to reach for an object or door */
+defineAction('reach', {
+  dur: 16,
+  armR: { a: [[0, 18], [1, 82]], b: [[0, 16], [1, 10]] },
+  armL: { a: 16, b: 14 },
+  tilt: [[0, 0], [1, 8]],
+});
+/** reaches out and snatches / takes an object back */
+defineAction('take', {
+  dur: 20,
+  armR: { a: [[0, 20], [0.45, 86], [1, 36]], b: [[0, 14], [0.45, 10], [1, 78]] },
+  armL: { a: 16, b: 14 },
+  handR: 'fist',
+  tilt: [[0, 0], [0.45, 10], [1, -2]],
+});
+export type OwnAction =
+  | 'lean' | 'rummage' | 'slam' | 'give' | 'read'
+  | 'pull' | 'lift' | 'carry' | 'write' | 'open-book' | 'knock' | 'dress' | 'hide' | 'peek' | 'reach' | 'take';
 
 export type ActName = Gesture | Clip | ActionAlias | OwnAction;
 export type ActionName = ActName;
@@ -447,6 +539,8 @@ export type ActionName = ActName;
 export const ACTION_ALIASES = {
   kneel: 'idle', yell: 'shout', scream: 'shout', 'face-palm': 'facepalm', shove: 'push', laugh: 'talk',
   'lean-on': 'lean', search: 'rummage', dig: 'rummage', hand: 'give', offer: 'give', bang: 'slam',
+  grab: 'take', snatch: 'take', scribble: 'write', study: 'write', homework: 'write',
+  'open': 'open-book', 'read-book': 'open-book', 'change-clothes': 'dress',
   'phone-call': 'call', 'on-phone': 'call', calling: 'call', applaud: 'clap', plead: 'open-arms', beg: 'open-arms', welcome: 'open-arms', 'thumb-up': 'thumbs-up', 'hand-on-mouth': 'cover-mouth', gasp: 'cover-mouth',
 } as const;
 export type ActionAlias = keyof typeof ACTION_ALIASES;

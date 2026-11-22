@@ -632,7 +632,12 @@ export function phoneKeyErrors(id: string, body: string, key: number | undefined
   const list = /\bmessages\s*:\s*\[([\s\S]*?)\]/.exec(body);
   if (!list) return [];
   const ats = [...list[1]!.matchAll(/\bat\s*:\s*(\d+)/g)].map((m) => Number(m[1]));
-  if (!ats.length) return [];
+  if (!ats.length) {
+    if (/\btyping\s*:/.test(body)) return [];
+    return [
+      `${id}: phoneShot has an empty chat (messages: []) with no notification or typing — that renders a blank black screen! Add at least 1 message with at: 4, or use screen: 'lock' with notify / screen: 'photo'.`,
+    ];
+  }
   const first = Math.min(...ats);
   // a bubble takes 6 frames to come in: it has to start that much before the key frame, and never later than frame 24
   const limit = Math.max(4, Math.min(24, (Number.isFinite(key) ? Number(key) : 18) - 6));
@@ -944,10 +949,17 @@ export function shotsAudit(
 
     errors.push(...phoneKeyErrors(id, body, sh.key));
 
-    // Forbid blind raw limb-angle literals inside shot() `pose:` overrides (use named `act:` gestures or `reach:` targets instead).
+    // Forbid blind raw limb-angle literals inside shot() `pose:` overrides (use built-in `act:`, `defineAction(...)`, inline `act: { dur, armR }`, or `reach: { to }` instead).
     if (/\bshot\s*\(\s*\{/.test(body) && /\bpose\s*:[\s\S]{0,220}\b(?:arm[LR]|leg[LR])\s*:\s*\{\s*a\s*:/.test(body)) {
       errors.push(
-        `${id} writes raw limb angles (\`armL/armR/legL/legR: { a, b }\`) inside \`pose:\`: never hand-code blind joint angles in a shot — use a named \`act:\` gesture (point, hold, give, handshake, hand-over, lean, slam, open-arms, hands-hips, crouch, lying, …) or \`reach: { to }\` instead.`,
+        `${id} writes raw limb angles (\`armL/armR/legL/legR: { a, b }\`) inside \`pose:\`: never hand-code blind joint angles inside \`pose:\` — use a built-in \`act:\` (point, hold, pull, lift, carry, write, open-book, knock, dress, hide, peek, reach, take, give, handshake, hand-over, lean, slam, rummage, open-arms, crouch, lying…), \`reach: { to }\`, OR create a custom action with \`defineAction('name', { dur: 20, armR: { a: [[0, 14], [1, 100]], b: 20 } })\` / inline \`act: { dur, armR }\`!`,
+      );
+    }
+
+    // Catch empty-handed `act: 'hold'` (arms stretched out holding nothing)
+    if (/\bshot\s*\(\s*\{/.test(body) && /\bact\s*:\s*['"]hold['"]/.test(body) && !/\b(?:hold|handRProp|handLProp)\s*:/.test(body)) {
+      errors.push(
+        `${id} uses act: 'hold' with empty hands (no hold / handRProp / handLProp): either pass hold: '<item>' or hold: { node: (t, len) => <g>...</g> } so the character holds a real object, or pick the right gesture (dress, pull, lift, write, open-book, reach, point…).`,
       );
     }
 

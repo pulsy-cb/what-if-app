@@ -78,7 +78,7 @@ export type PersonSpec = {
    * `level: true` keeps it level whatever the arm does (tray, plate and bottle are level by themselves).
    * `release` makes it leave the hand: { at: 52, to: 'table' } puts it on a piece, { at: 21, to: { u, w }, how: 'throw' }
    * throws it to a floor point (v: 0 floor … 1 head height), { at: 30, how: 'drop' } lets it fall at the feet. */
-  hold?: HeldName | ({ what?: HeldName; /** your own drawing, carried by the hand, around (0, 10) in hand units */ node?: React.ReactNode; side?: 'L' | 'R'; level?: boolean; release?: ReleaseSpec; /** tip it over at a frame: hold: { what: 'bucket', pour: { at: 30 } } */ pour?: PourSpec } & HeldOpts);
+  hold?: HeldName | ({ what?: HeldName; /** your own drawing (static or animated `(t, len) => ReactNode`), carried by the hand around (0, 10) in hand units */ node?: React.ReactNode | ((t: number, len: number) => React.ReactNode); side?: 'L' | 'R'; level?: boolean; release?: ReleaseSpec; /** tip it over at a frame: hold: { what: 'bucket', pour: { at: 30 } } */ pour?: PourSpec } & HeldOpts);
   /** worn things: 'crown' | 'eye-mask' | 'face-mask' | 'sunglasses' | 'cat-ears' | 'headphones' | 'collar' | 'tie' | 'scarf' | 'medal'… or { what, color } */
   wear?: WornSpec[];
   /** an animal that stands and talks: ears, muzzle, whiskers, mane on this person's head. 'cat' | 'dog' | 'lion' | 'bear' | 'rabbit' | 'wolf' | 'fox' | 'pig' | 'mouse', or { kind, fur, inner } */
@@ -123,7 +123,7 @@ export type ShotSpec = {
   people?: PersonSpec[];
   duo?: DuoSpec;
   /** objects that sit ON a piece of the place (a cake on the table, a phone on the desk): drawn with their origin on the piece's top, y up is negative. A hand-placed translate() in `extra` floats when the camera or place changes. */
-  props?: { /** drawn from this frame / until this frame only (a thing that appears, or that someone takes away) */ from?: number; until?: number; /** lying on the piece instead of standing on it: a sheet, a card, a phone, a plate */ flat?: boolean; on?: string; /** a floor point instead of a piece (v: height, 0 floor … 1 head) */ at?: { u: number; w: number; v?: number }; node: React.ReactNode; dx?: number; dy?: number; scale?: number }[];
+  props?: { /** drawn from this frame / until this frame only (a thing that appears, or that someone takes away) */ from?: number; until?: number; /** lying on the piece instead of standing on it: a sheet, a card, a phone, a plate */ flat?: boolean; on?: string; /** a floor point instead of a piece (v: height, 0 floor … 1 head) */ at?: { u: number; w: number; v?: number }; /** static SVG or `(t, len) => ReactNode` for custom animated props */ node: React.ReactNode | ((t: number, len: number) => React.ReactNode); dx?: number; dy?: number; scale?: number }[];
   /** your own SVG in the world BEHIND the people, on the room (a door that opens, a poster, a light): someone walking in passes in front of it */
   behind?: React.ReactNode | ((t: number, len: number) => React.ReactNode);
   /** your own SVG in the world, in front of the room and sorted last */ extra?: React.ReactNode | ((t: number, len: number) => React.ReactNode);
@@ -757,8 +757,9 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     const fgZoomK = 1 + Math.max(0, (zoom / Math.max(0.4, base.zoom) - 1) * 1.4);
     const fgSeed = Math.round(pl.tokens.wall.charCodeAt(1) + people.length * 7 + (viewNow === 'reverse' ? 3 : viewNow === 'left' ? 1 : viewNow === 'right' ? 2 : 0));
     const fgSideHint: 'left' | 'right' = otsActive ? (otsActive.side === 'left' ? 'right' : 'left') : base.x > 920 ? 'left' : 'right';
+    const evalNode = (n: React.ReactNode | ((t: number, len: number) => React.ReactNode) | undefined) => (typeof n === 'function' ? n(t, len) : n);
     const povHoldSpec = povOwner >= 0 && people[povOwner] ? holdOf(people[povOwner]!.hold) : undefined;
-    const povHeldNode = povHoldSpec ? (povHoldSpec.node ?? held(povHoldSpec.what as string, povHoldSpec)) : undefined;
+    const povHeldNode = povHoldSpec ? (povHoldSpec.node !== undefined ? evalNode(povHoldSpec.node) : held(povHoldSpec.what as string, povHoldSpec)) : undefined;
     return (
       <g>
       <defs><filter id={blurSoftId} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={1.4} /></filter></defs>
@@ -808,7 +809,7 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
             ) : undefined;
             const torsoGear = p.torsoGear || torsoWorn.length ? <g>{torsoWorn.map((x, k) => <g key={k}>{worn(x.what, x)}</g>)}{p.torsoGear}</g> : undefined;
             const holdSpec = holdOf(holdBeat ? holdBeat.hold ?? undefined : p.hold);
-            const heldNode = holdSpec ? (holdSpec.node ?? held(holdSpec.what as string, holdSpec)) : undefined;
+            const heldNode = holdSpec ? (holdSpec.node !== undefined ? evalNode(holdSpec.node) : held(holdSpec.what as string, holdSpec)) : undefined;
             // a thing that stays level or leaves the hand is carried by Staged, which knows the arm at every frame
             const rel = holdSpec?.release;
             const level = holdSpec ? holdSpec.level ?? (holdSpec.what !== undefined && HELD_LEVEL.includes(holdSpec.what)) : false;
@@ -888,7 +889,7 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
               const fromPiece = (b.hold as { from?: unknown } | null | undefined)?.from;
               if (!h || typeof fromPiece !== 'string' || !fromPiece || t >= b.at) return [];
               const at = pl.pointOf(fromPiece);
-              return [<g key={`pick-${pi}-${bi}`} transform={`translate(${at.x} ${at.y - heldBottom(h.what) * (h.scale ?? 1)})`}>{h.node ?? held(h.what as string, h)}</g>];
+              return [<g key={`pick-${pi}-${bi}`} transform={`translate(${at.x} ${at.y - heldBottom(h.what) * (h.scale ?? 1)})`}>{h.node !== undefined ? evalNode(h.node) : held(h.what as string, h)}</g>];
             }),
           )}
           {(spec.props ?? []).map((pr, i) => {
@@ -904,7 +905,7 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
             // flat: the drawing is laid on the surface (seen at a low angle it is a third as tall, leaning with the view)
             // instead of standing like a poster on the front of the desk (4v9iyhecgpu-1, S4 and S18)
             const lay = pr.flat ? ` skewX(${viewNow === '3/4-left' ? 14 : viewNow === '3/4-right' ? -14 : 0}) scale(1 0.34)` : '';
-            return <g key={`prop-${i}`} transform={`translate(${at.x + (pr.dx ?? 0)} ${at.y + (pr.dy ?? 0)}) scale(${pr.scale ?? 1})${lay}`}>{pr.node}</g>;
+            return <g key={`prop-${i}`} transform={`translate(${at.x + (pr.dx ?? 0)} ${at.y + (pr.dy ?? 0)}) scale(${pr.scale ?? 1})${lay}`}>{evalNode(pr.node)}</g>;
           })}
           {extraNode ? <g>{extraNode}</g> : null}
         </Stage>

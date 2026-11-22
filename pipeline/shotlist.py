@@ -214,6 +214,14 @@ KEYWORDS = {
         "piscine", "bassin", "plongeoir", "transat", "nager", "baignade",
         "pool", "swimming", "poolside", "lifeguard", "lounger",
     ],
+    "closet": [
+        "placard", "armoire", "penderie", "dressing", "cintre", "cintres",
+        "closet", "wardrobe", "cupboard",
+    ],
+    "bathroom": [
+        "salle-de-bain", "bain", "douche", "lavabo", "miroir-bain", "toilettes", "wc", "baignoire",
+        "bathroom", "restroom", "shower", "bathtub", "sink", "toilet",
+    ],
     "study": [
         "bureau", "feuille", "fiche", "crayon", "cahier", "stylo", "papier", "dessin", "bande",
         "bandes", "colle", "decoupe", "ordinateur", "ecran", "clavier", "dossier", "travail",
@@ -257,6 +265,8 @@ CLAUSE_LOCATION_WORDS = {
     "desert": {"desert", "mojave", "canyon", "cactus"},
     "gas-station": {"station-service", "essence", "pompe", "gas-station", "gasoline"},
     "pool": {"piscine", "bassin", "plongeoir", "pool", "poolside"},
+    "closet": {"placard", "armoire", "penderie", "dressing", "closet", "wardrobe"},
+    "bathroom": {"bain", "douche", "toilettes", "baignoire", "bathroom", "restroom", "shower"},
     "salon": {"coiffeur", "coiffeuse", "manucure", "hairdresser", "barbershop", "manicure"},
     "office": {"open-space", "reunion", "entreprise", "office", "cubicle"},
     "auditorium": {"amphi", "amphitheatre", "auditorium", "assembly", "bleachers", "gym", "stage"},
@@ -1040,7 +1050,7 @@ def _ambience_clip_for_set(set_name: str, mood: str = "mystery") -> str:
         return "roof_wind"
     if s in {"forest", "parking"}:
         return "amb_night_tension" if mood in {"horror", "tension"} else "roof_wind"
-    if mood == "horror" and s in {"bedroom", "corridor", "stairwell", "cell", "living", "hotel", "hotel-corridor", "porch", "elevator"}:
+    if mood == "horror" and s in {"bedroom", "corridor", "stairwell", "cell", "living", "hotel", "hotel-corridor", "porch", "elevator", "closet"}:
         return "amb_night_tension"
     return "room_tone"
 

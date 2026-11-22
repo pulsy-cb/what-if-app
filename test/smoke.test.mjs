@@ -1732,8 +1732,8 @@ test('codex run fixes: precheck skips expensiveFails, delegated shot() helpers, 
     const shotsCode = [
       `export const S1 = shot({ place: BED, cam: 'wide', people: [{ who: A, act: 'explain', beats: [{ at: 18, face: 'worried' }] }] });`,
       `export const S2 = shot({ place: BED, cam: 'medium', people: [{ who: B, act: 'think', beats: [{ at: 20, act: 'shrug' }] }] });`,
-      `const EARLY = shot({ place: BED, cam: 'medium', people: [{ who: A, act: 'hold', face: 'happy' }] });`,
-      `const LATER = shot({ place: BED, cam: 'medium', people: [{ who: A, act: 'hold', face: 'worried' }, { who: B, act: 'nod', face: 'happy' }] });`,
+      `const EARLY = shot({ place: BED, cam: 'medium', people: [{ who: A, act: 'hold', hold: 'phone', face: 'happy' }] });`,
+      `const LATER = shot({ place: BED, cam: 'medium', people: [{ who: A, act: 'hold', hold: 'phone', face: 'worried' }, { who: B, act: 'nod', face: 'happy' }] });`,
       `export const S3 = ({ t, ...props }) => (t < 32 ? <EARLY {...props} t={t} /> : <LATER {...props} t={t} />);`,
       `export const S4 = shot({ place: BED, cam: 'close', people: [{ who: A, act: 'idle', beats: [{ at: 12, act: 'slump', face: 'dizzy' }] }] });`,
       `export const S5 = phoneShot({ name: 'Cagnotte', back: BED, messages: [{ at: 4, text: 'Objectif atteint' }] });`,
@@ -2100,7 +2100,7 @@ test('modular episode architecture: shared.tsx + shots/S<N>.tsx + auto-barrel + 
         id: 'S3',
         code: [
           `const PHASE_A = shot({ place: SALON, cam: 'medium', people: [{ who: LEA, act: 'reach', face: 'worried' }] });`,
-          `const PHASE_B = shot({ place: SALON, cam: 'close', people: [{ who: LEA, act: 'hold', face: 'shock' }] });`,
+          `const PHASE_B = shot({ place: SALON, cam: 'close', people: [{ who: LEA, act: 'hold', hold: 'phone', face: 'shock' }] });`,
           `export const S3 = ({ t, ...p }: ShotProps) => (t < 28 ? <PHASE_A {...p} t={t} /> : <PHASE_B {...p} t={t} />);`,
         ].join('\n'),
       },
@@ -3969,7 +3969,7 @@ test('staging cards after the first real runs: set dressing is not an object to 
   assert.match(shotSrc, /const what = o\.what \?\? o\.kind \?\? o\.name \?\? o\.object \?\? o\.item \?\? o\.type;/);
   assert.match(shotSrc, /if \(React\.isValidElement\(h\)\) return \{ node: h \};/);
   assert.match(shotSrc, /hold needs the object's name: hold: 'phone'/);
-  assert.match(shotSrc, /holdSpec\.node \?\? held\(holdSpec\.what as string, holdSpec\)/);
+  assert.match(shotSrc, /evalNode\(holdSpec\.node\) : held\(holdSpec\.what as string, holdSpec\)/);
   const { loadConfig } = await import('../dist/orchestrator/config.js');
   if (!process.env.WHATIF_REVIEW_MAX_ROUNDS) assert.equal(loadConfig().reviewMaxRounds, 3);
 });
@@ -7335,4 +7335,85 @@ print("LOT6_PY_OK")
     { encoding: 'utf8' },
   );
   assert.match(pyOut, /LOT6_PY_OK/);
+});
+
+test('Lot 7 — creative freedom (animated hold/props/tabletop nodes, diary openAt, 11 new actions, closet room, bedroom time:day fix & empty phone/hold guards)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ts = (await import('typescript')).default;
+
+  // 1. All 11 new built-in narrative actions work cleanly via actions.ts
+  const actTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot7-acts-'));
+  try {
+    const actSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/actions.ts'), 'utf8');
+    const js = ts.transpileModule(actSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    fs.writeFileSync(path.join(actTmp, 'actions.mjs'), js);
+    const A = await import(path.join(actTmp, 'actions.mjs'));
+    for (const name of ['pull', 'lift', 'carry', 'write', 'open-book', 'knock', 'dress', 'hide', 'peek', 'reach', 'take']) {
+      const bits = A.act(name, 12, { yaw: 0.45 });
+      assert.ok(bits && bits.armR && Number.isFinite(bits.armR.a), `action '${name}' evaluates cleanly`);
+    }
+    // Custom defineAction works & returns usable ActName
+    const customName = A.defineAction('lift-door-custom', { dur: 20, armL: { a: [[0, 40], [1, 75]], b: 50 }, armR: { a: [[0, 40], [1, 75]], b: 50 } });
+    assert.ok(A.act(customName, 10).armR.a > 50);
+  } finally {
+    fs.rmSync(actTmp, { recursive: true, force: true });
+  }
+
+  // 2. rooms.tsx: place('bedroom', { time: 'day' }) overrides night default to real day sky & ceiling, and place('closet') renders
+  const roomsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/rooms.tsx'), 'utf8');
+  assert.match(roomsSrc, /const moodOverridden = Boolean\(explicitMood && explicitMood !== base\.mood\);/);
+  assert.match(roomsSrc, /\n  closet: \{ mood: /);
+  assert.match(roomsSrc, /\n  'closet-rail': \{ kind: 'wall'/);
+
+  // 3. accents.tsx: diary with openAt + custom node in tabletopShot; shot.tsx: animated node callbacks on hold & props
+  const accentsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/accents.tsx'), 'utf8');
+  assert.match(accentsSrc, /\| 'diary'[\s\S]*\| 'book'[\s\S]*\| 'phone'[\s\S]*\| 'custom'/);
+  assert.match(accentsSrc, /openAt\?: number/);
+  assert.match(accentsSrc, /if \(it\.node !== undefined\) return typeof it\.node === 'function' \? it\.node\(t, len\) : it\.node;/);
+  const shotSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/shot.tsx'), 'utf8');
+  assert.match(shotSrc, /const evalNode = \(n: React\.ReactNode \| \(\(t: number, len: number\) => React\.ReactNode\) \| undefined\)/);
+
+  // 4. Guards: empty chat phoneShot (messages: []) rejected, empty-handed act:'hold' rejected, raw limb error hints defineAction
+  const { phoneKeyErrors, shotsAudit } = await import('../dist/tools/whatif.js');
+  const emptyPhoneErr = phoneKeyErrors('S7', `export const S7 = phoneShot({ who: BOY, name: 'École', screen: 'chat', messages: [], back: ROOM });`, 18);
+  assert.equal(emptyPhoneErr.length, 1);
+  assert.match(emptyPhoneErr[0], /empty chat \(messages: \[\]\)/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot7-audit-'));
+  try {
+    const slug = 'lot7-ep';
+    const epDir = path.join(dir, 'src', 'episodes', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(path.join(epDir, 'episode.json'), JSON.stringify({
+      id: 'Lot7', slug, aspect: '9:16',
+      shots: [{ id: 'S1', set: 'bathroom', size: 'close', note: 'Il se change' }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'timeline.json'), JSON.stringify({
+      fps: 30, total: 60, segments: [{ shot: 'S1', a: 0, b: 60 }], shots: [{ id: 'S1', len: 60, key: 18 }],
+    }));
+    fs.writeFileSync(path.join(epDir, 'index.tsx'), 'export { S1 } from "./shots";\n');
+    fs.writeFileSync(path.join(epDir, 'shots.tsx'), `
+import { cast, place, shot } from '../../engine';
+const BOY = cast({ seed: 'boy' });
+const BATH = place('bathroom');
+export const S1 = shot({ place: BATH, cam: 'close', people: [{ who: BOY, at: { u: 0.5, w: 0.5 }, act: 'hold', face: 'sad' }] });
+`);
+    const epObj = JSON.parse(fs.readFileSync(path.join(epDir, 'episode.json'), 'utf8'));
+    const tlObj = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
+    const errText = shotsAudit(dir, slug, epObj, tlObj) ?? '';
+    assert.match(errText, /uses act: 'hold' with empty hands/, `expected empty-handed hold error, got: ${errText}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 5. shotlist.py detects closet (placard) and bathroom (salle de bain)
+  const pyOut = execFileSync('python3', ['-c', `
+import sys
+sys.path.insert(0, "pipeline")
+import shotlist as sl
+assert sl.resolve_set_name("Il fait aussi ses devoirs dans le placard") == "closet"
+assert sl.resolve_set_name("Alors il se change dans la salle de bain") == "bathroom"
+print("LOT7_PY_OK")
+`], { encoding: 'utf8' });
+  assert.match(pyOut, /LOT7_PY_OK/);
 });

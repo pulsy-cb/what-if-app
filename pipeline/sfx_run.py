@@ -81,6 +81,8 @@ PLACE_ALIASES = {
     "metro": "subway", "gare": "subway", "aeroport": "airport", "foret": "forest", "bois": "forest",
     "plage": "beach", "mer": "beach", "piscine": "pool", "laverie": "laundromat", "pharmacie": "pharmacy",
     "station": "gas-station", "palier": "porch", "garage": "parking", "motel": "hotel",
+    "placard": "closet", "armoire": "closet", "dressing": "closet", "wardrobe": "closet",
+    "toilettes": "bathroom", "douche": "bathroom",
 }
 QUIET_FOLEY = {"pop", "paper_land", "soft_thud", "clink", "counter_tick", "gasp", "sparkle", "step", "phone_notif", "whoosh_fast"}
 GLASSY = {"glass", "bottle", "mug", "cup", "keys", "key", "plate", "tray", "bucket", "ring", "pills"}

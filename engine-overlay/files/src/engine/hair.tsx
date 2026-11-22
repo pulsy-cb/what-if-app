@@ -65,10 +65,14 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       if (view === 'front') return path(`M -60 ${Y - 14} Q -66 ${Y - 74} 8 ${Y - 72} Q 66 ${Y - 66} 60 ${Y - 14} Q 46 ${Y - 40} 24 ${Y - 48} L 10 ${Y - 66} Q -6 ${Y - 40} -60 ${Y - 14} Z`);
       return cap;
     case 'wavy': {
-      const ys = range(Y - 8, Y + 48, 26);
-      if (view === 'front') return part === 'behind' ? <g>{beads([-66, 66], ys, 22)}</g> : cap;
-      if (view === 'profile') return part === 'behind' ? <g>{beads([-60], ys, 24)}</g> : cap;
-      return part === 'over' ? <g>{path(BOWL)}{beads([-52, 0, 52], ys.slice(1), 22)}</g> : null;
+      // natural textured wavy hair crown (no detached side-puff beads that looked like pigtails on male teens!)
+      if (part !== 'over' && view !== 'back') {
+        if (view === 'profile') return path(`M 6 ${Y - 68} Q -74 ${Y - 68} -68 ${Y + 12} Q -54 ${Y + 26} -40 ${Y + 8} Q -36 ${Y - 18} 6 ${Y - 40} Z`);
+        return path(`M -64 ${Y + 8} Q -74 ${Y - 22} -64 ${Y - 52} Q -42 ${Y - 78} 0 ${Y - 78} Q 42 ${Y - 78} 64 ${Y - 52} Q 74 ${Y - 22} 64 ${Y + 8} Q 52 ${Y + 2} 50 ${Y - 18} Q 0 ${Y - 44} -50 ${Y - 18} Q -52 ${Y + 2} -64 ${Y + 8} Z`);
+      }
+      if (view === 'front') return path(`M -62 ${Y - 12} Q -68 ${Y - 66} -24 ${Y - 74} Q -4 ${Y - 82} 18 ${Y - 74} Q 68 ${Y - 66} 62 ${Y - 12} Q 46 ${Y - 38} 22 ${Y - 40} Q 2 ${Y - 52} -18 ${Y - 38} Q -44 ${Y - 42} -62 ${Y - 12} Z`);
+      if (view === 'profile') return path(`M -62 ${Y + 4} Q -68 ${Y - 72} 10 ${Y - 74} Q 58 ${Y - 66} 60 ${Y - 22} Q 34 ${Y - 44} 6 ${Y - 38} Q -30 ${Y - 36} -62 ${Y + 4} Z`);
+      return path(`M -64 ${Y + 18} Q -76 ${Y - 72} 0 ${Y - 76} Q 76 ${Y - 72} 64 ${Y + 18} Q 28 ${Y + 34} 0 ${Y + 28} Q -28 ${Y + 34} -64 ${Y + 18} Z`);
     }
     case 'fringe':
       if (part !== 'over') return null;

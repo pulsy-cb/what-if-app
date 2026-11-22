@@ -1219,6 +1219,37 @@ Object.assign(PIECES, {
         </g>
       );
     } },
+  'closet-rail': { kind: 'wall', len: 0.76, deep: 0,
+    draw: (c: DrawCtx) => {
+      const { x0, x1 } = back(c);
+      const yShelf = backY(c.r, 0.24);
+      const yRod = backY(c.r, 0.34);
+      const w = x1 - x0;
+      const clothes = ['#4A7FB5', '#D96B52', '#528A62', '#8C5B8E', '#E2B448', '#44586E', '#C95B72'];
+      const n = 7;
+      return (
+        <g>
+          {/* Upper wooden closet shelf + storage boxes */}
+          <rect x={x0} y={yShelf} width={w} height={16} rx={3} fill={c.T.wood.front} stroke={c.T.wood.side} strokeWidth={3} />
+          <rect x={x0 + w * 0.08} y={yShelf - 68} width={w * 0.24} height={68} rx={5} fill="#D8C8AE" stroke="#8C7A60" strokeWidth={3} />
+          <rect x={x0 + w * 0.64} y={yShelf - 58} width={w * 0.26} height={58} rx={5} fill="#6E8296" stroke="#3E5062" strokeWidth={3} />
+          {/* Metal hanging rod */}
+          <line x1={x0 + 8} y1={yRod} x2={x1 - 8} y2={yRod} stroke="#B8C2CC" strokeWidth={9} strokeLinecap="round" />
+          {/* Hanging jackets/shirts on hangers */}
+          {Array.from({ length: n }, (_, i) => {
+            const cx = x0 + ((i + 0.5) * w) / n;
+            const gw = (w / n) * 0.78;
+            const gh = 185 + (i % 3) * 28;
+            return (
+              <g key={i}>
+                <path d={`M ${cx} ${yRod} L ${cx - gw * 0.42} ${yRod + 26} L ${cx + gw * 0.42} ${yRod + 26} Z`} fill="none" stroke="#8E7252" strokeWidth={3.5} />
+                <rect x={cx - gw / 2} y={yRod + 24} width={gw} height={gh} rx={10} fill={clothes[i % clothes.length]} stroke="#241E28" strokeOpacity={0.35} strokeWidth={2.5} />
+              </g>
+            );
+          })}
+        </g>
+      );
+    } },
 });
 Object.assign(PLACES, {
   bathroom: { mood: 'day', floor: 'tiles', wallStyle: 'tiles', palette: { wall: '#CFE0E4', side: '#B8CDD3', floor: '#9FB2B8' }, lights: [{ u: 0.3, w: 0.3 }, { u: 0.7, w: 0.3 }],
@@ -1468,6 +1499,15 @@ Object.assign(PLACES, {
       { p: 'lounger', id: 'l2', at: { u: 0.66, w: 0.64 }, color: '#E06A54' },
     ],
     front: [{ p: 'house', at: { u: 0.24 }, len: 0.52, color: '#F4EFE4' }] },
+  closet: { mood: 'dusk', floor: 'boards', wallStyle: 'panels', palette: { wall: '#9A7C62', side: '#7E634C', ceiling: '#6E5540', floor: '#5C4432', floorLine: '#443224', trim: '#3D2B1E', wood: solid('#B4865C', '#946A44', '#6E4C2E') }, lights: [{ u: 0.5, w: 0.32 }],
+    pieces: [
+      { p: 'closet-rail', id: 'rail', at: { u: 0.12 }, len: 0.76 },
+      { p: 'desk', id: 'shelf', at: { u: 0.24, w: 0.44 }, len: 0.52, deep: 0.14, color: '#A47850' },
+      { p: 'bin', at: { u: 0.84, w: 0.26 }, color: '#7D6852' },
+    ],
+    front: [{ p: 'door', at: { u: 0.42 } }],
+    leftWall: [{ p: 'wall-shelf', at: { u: 0.24 }, len: 0.48 }],
+    rightWall: [{ p: 'wall-shelf', at: { u: 0.24 }, len: 0.48 }] },
 });
 // the reverse views of the first recipes: what was behind the camera
 Object.assign(PLACES.classroom!, { front: [{ p: 'door', at: { u: 0.12 } }, { p: 'pinboard', at: { u: 0.34 } }, { p: 'window', at: { u: 0.62 }, len: 0.26 }] });
@@ -1624,6 +1664,7 @@ const PLACE_ALIASES: Record<string, string> = {
   piscine: 'pool', 'swimming-pool': 'pool',
   station: 'gas-station', essence: 'gas-station',
   mariage: 'reception', wedding: 'reception',
+  placard: 'closet', armoire: 'closet', dressing: 'closet', penderie: 'closet', wardrobe: 'closet',
 };
 /** Build a place from a recipe name (see PLACES) and your changes. */
 export const place = (name: string, opts: PlaceOpts = {}): Placed => {
@@ -1636,9 +1677,9 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
   const moodName = explicitMood ?? base.mood;
   const mood = { ...MOODS[moodName], ...(outdoor ? OUTDOOR_MOODS[moodName] : {}) };
   const pal = opts.palette ?? {};
-  // When the caller overrides a daytime recipe with `time: 'night'` or `mood: 'night'` (e.g. a horror bedroom),
-  // keep the night/dusk room lighting & dark sky instead of letting base.palette clobber wall/side/ceiling/floor back to bright daylight!
-  const moodOverridden = Boolean(explicitMood && explicitMood !== base.mood && (explicitMood === 'night' || explicitMood === 'dusk'));
+  // When the caller overrides a recipe's default time/mood in EITHER direction (e.g. daytime room -> night, OR night bedroom -> time: 'day'),
+  // keep the requested mood's wall/side/ceiling/floor/sky lighting instead of letting base.palette clobber it!
+  const moodOverridden = Boolean(explicitMood && explicitMood !== base.mood);
   const rawBasePal = (base.palette as Partial<RoomTokens> | undefined) ?? {};
   const basePal: Partial<RoomTokens> = moodOverridden
     ? Object.fromEntries(Object.entries(rawBasePal).filter(([k]) => !['wall', 'side', 'ceiling', 'floor', 'floorLine', 'sky', 'veil', 'lamps'].includes(k)))

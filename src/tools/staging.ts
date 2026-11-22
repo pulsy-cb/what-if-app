@@ -186,7 +186,7 @@ export function applyCardAngles(episodeDir: string, shots: any[]): string[] {
 
 const DRAWS_OBJECT = /\bhold\s*:|\bprops\s*:|hand[LR]Prop|\bextra\s*:|\bbehind\s*:|tabletopShot\s*\(|phoneShot\s*\(|screenShot\s*\(|notifShot\s*\(|counterShot\s*\(|polaroidShot\s*\(|\breach\s*:/;
 const WALK_ACT = /\bact\s*[:=]\s*\{?\s*['"](walk|run|sneak)['"]/;
-const REAL_MOVE = /\bwalkTo\s*:|\bat\s*[:=]\s*\{?\s*\(|walkPose\s*\(|\bkf\s*\(/;
+const REAL_MOVE = /\bwalkTo\s*:|\bat\s*[:=]\s*\{?\s*\(|walkPose\s*\(|\bkf\s*\(|\b(?:props|extra|behind)\s*:[\s\S]*?=>|\bdraw\s*:\s*\(/;
 
 /** Does the code of each shot do what its card says? Also catches a walk that goes nowhere. */
 export function stagingCodeProblems(shots: any[], bodies: Record<string, string>, withCards: boolean, aspect: string = '16:9'): string[] {

@@ -594,7 +594,11 @@ export type TabletopItemKind =
   | 'clock'
   | 'card'
   | 'photo'
-  | 'box';
+  | 'box'
+  | 'diary'
+  | 'book'
+  | 'phone'
+  | 'custom';
 
 export type TabletopItemSpec = {
   kind: TabletopItemKind;
@@ -604,14 +608,18 @@ export type TabletopItemSpec = {
   rot?: number;
   scale?: number;
   color?: string;
-  /** Short title/header on a document, bill, badge, card, or clock time ("FACTURE", "URGENCES", "03:14") */
+  /** Short title/header on a document, bill, badge, card, diary, or clock time ("FACTURE", "JOURNAL", "03:14") */
   label?: string;
-  /** Highlighted value / stamp on a bill, document, card, cash stack ("15 000 €", "CONFIDENTIEL") */
+  /** Highlighted value / handwritten message / stamp on a bill, document, diary page, card ("15 000 €", "Pourquoi tu lis ça ?") */
   sub?: string;
   /** Optional alias for `sub` stamp text on a document/bill */
   stamp?: string;
   /** Frame when this item lands / slides onto the surface (0 = already on the table) */
   at?: number;
+  /** For `kind: 'diary' | 'book'`: frame when the cover smoothly opens to reveal the inside double-page spread */
+  openAt?: number;
+  /** Custom static or animated SVG (`(t, len) => ReactNode`) for `kind: 'custom'` or overriding any tabletop item */
+  node?: React.ReactNode | ((t: number, len: number) => React.ReactNode);
   /** Custom SVG override when `kind` alone isn't enough */
   draw?: (t: number, len: number) => React.ReactNode;
 };
@@ -649,8 +657,94 @@ const SURFACE_PALETTE: Record<TabletopSurface, { bg: string; grain: string; acce
 
 function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React.ReactNode {
   if (it.draw) return it.draw(t, len);
+  if (it.node !== undefined) return typeof it.node === 'function' ? it.node(t, len) : it.node;
   const col = it.color;
   switch (it.kind) {
+    case 'diary':
+    case 'book': {
+      const cover = col ?? (it.kind === 'diary' ? '#7E2A3C' : '#2E4C7D');
+      const spine = '#241820';
+      const openP = it.openAt !== undefined ? easeOut3(clamp01((t - it.openAt) / 14)) : 0;
+      const isOpen = openP > 0.02;
+      const coverScaleX = 1 - 2 * openP;
+      const titleText = it.label ?? (it.kind === 'diary' ? 'JOURNAL' : 'LIVRE');
+      const subText = it.sub ?? it.stamp;
+      const titleLines = wrapLines(titleText, 16, 2);
+      const subLines = subText ? wrapLines(subText, 18, 3) : [];
+      return (
+        <g>
+          {/* Drop shadow grows as double-page spread opens */}
+          <rect x={-136 - openP * 124} y={-172} width={272 + openP * 248} height={344} rx={14} fill="#000" opacity={0.26} transform="translate(12 16)" />
+          {/* Back cover + right cream pages (always underneath) */}
+          <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+          <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#FBF6EA" stroke="#D8CEBC" strokeWidth={2.5} />
+          {/* Ruled lines & revealed text on right page */}
+          {[-110, -70, -30, 10, 50, 90, 125].map((ly) => (
+            <line key={ly} x1={-96} y1={ly} x2={98} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
+          ))}
+          {isOpen ? (
+            <g opacity={clamp01((openP - 0.35) / 0.45)}>
+              {titleLines.map((ln, i) => (
+                <text key={i} x={0} y={-76 + i * 38} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={800} fontSize={28} fill={INK}>{ln}</text>
+              ))}
+              {subLines.map((ln, i) => (
+                <text key={`s${i}`} x={0} y={18 + i * 34} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={600} fontSize={23} fill="#8E283B">{ln}</text>
+              ))}
+            </g>
+          ) : null}
+          {/* Red ribbon bookmark */}
+          <polygon points="74,160 94,160 94,202 84,188 74,202" fill="#D9424B" stroke={INK} strokeWidth={2} />
+          {/* Hinged front cover flipping around left spine x = -124 */}
+          <g transform={`translate(-124 0) scale(${coverScaleX} 1) translate(124 0)`}>
+            {coverScaleX >= 0 ? (
+              <g>
+                <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+                <rect x={-136} y={-172} width={30} height={344} rx={6} fill={spine} opacity={0.45} />
+                <rect x={-86} y={-112} width={184} height={82} rx={8} fill="#F5EBDC" stroke="#D4AF5A" strokeWidth={3} />
+                <text x={6} y={-62} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={24} fill={INK}>
+                  {titleText.slice(0, 14).toUpperCase()}
+                </text>
+                {/* Brass lock strap for diary */}
+                {it.kind === 'diary' ? (
+                  <g>
+                    <rect x={106} y={-22} width={36} height={44} rx={8} fill="#D4AF5A" stroke={INK} strokeWidth={3} />
+                    <circle cx={124} cy={0} r={6} fill={INK} />
+                  </g>
+                ) : null}
+              </g>
+            ) : (
+              <g>
+                {/* Inside of left page once flipped past 90 degrees */}
+                <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+                <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#F3ECE0" stroke="#D8CEBC" strokeWidth={2.5} />
+                {[-90, -50, -10, 30, 70].map((ly) => (
+                  <line key={ly} x1={-96} y1={ly} x2={96} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
+                ))}
+              </g>
+            )}
+          </g>
+        </g>
+      );
+    }
+
+    case 'phone': {
+      const lbl = it.label ?? 'MESSAGE';
+      const sub = it.sub ?? '';
+      return (
+        <g>
+          <rect x={-110} y={-196} width={220} height={392} rx={32} fill="#000" opacity={0.28} transform="translate(10 14)" />
+          <rect x={-110} y={-196} width={220} height={392} rx={32} fill={col ?? '#1E2430'} stroke={INK} strokeWidth={4.5} />
+          <rect x={-96} y={-174} width={192} height={348} rx={22} fill="#141A26" />
+          <rect x={-32} y={-186} width={64} height={9} rx={4.5} fill="#080A0F" />
+          <rect x={-82} y={-88} width={164} height={116} rx={16} fill="#25324A" stroke="#4D6894" strokeWidth={2.5} />
+          <text y={-40} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={22} fill="#FFE27A">{lbl.slice(0, 14)}</text>
+          {sub ? <text y={4} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={600} fontSize={20} fill="#F4F6FA">{sub.slice(0, 18)}</text> : null}
+        </g>
+      );
+    }
+
+    case 'custom':
+      return null;
     case 'document':
     case 'bill': {
       const isBill = it.kind === 'bill';
