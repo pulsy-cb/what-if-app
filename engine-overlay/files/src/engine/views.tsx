@@ -34,7 +34,21 @@ export const foldYaw = (yaw: number): number => {
 };
 
 type Ctx = { L: Look; s: 1 | -1; pose: Pose; headShape?: HeadShapeKind };
-const stroke = (L: Look) => ({ stroke: L.line, strokeWidth: 3.6, strokeLinejoin: 'round' as const });
+const tint = (line: string, fill?: string): string => {
+  if (!fill || !fill.startsWith('#') || !line.startsWith('#')) return line;
+  const p = (h: string) => {
+    const r = h.length === 4 ? h[1]! + h[1]! + h[2]! + h[2]! + h[3]! + h[3]! : h.slice(1, 7);
+    if (r.length !== 6) return null;
+    const n = parseInt(r, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255] as const;
+  };
+  const a = p(line);
+  const b = p(fill);
+  if (!a || !b) return line;
+  const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${ch(a[0] * 0.44 + b[0] * 0.36 * 0.56)}${ch(a[1] * 0.44 + b[1] * 0.36 * 0.56)}${ch(a[2] * 0.44 + b[2] * 0.36 * 0.56)}`;
+};
+const stroke = (L: Look, fill?: string) => ({ stroke: tint(L.line, fill), strokeWidth: 2.35, strokeLinejoin: 'round' as const });
 
 const headScaleTransform = (shape?: HeadShapeKind): string | undefined => {
   if (shape === 'oval') return `translate(0 ${Y}) scale(0.95 1.05) translate(0 ${-Y})`;
@@ -50,7 +64,7 @@ const CEL_HEAD_BACK = `M 16 ${Y - 57.8} A 60 60 0 0 1 10 ${Y + 59.1} Q 44 ${Y + 
 
 /** Hair and hats seen from the side, drawn for a character facing screen-right (the caller mirrors for the left). */
 const HairProfile: React.FC<{ L: Look; pose: Pose }> = ({ L, pose }) => {
-  const st = stroke(L);
+  const st = stroke(L, L.hair);
   switch (L.extra) {
     case 'bald':
     case 'hood':
@@ -137,24 +151,25 @@ const eyeShape = (L: Look, pose: Pose, x: number, y: number): React.ReactNode =>
   const e = pose.expr;
   const open = pose.blink >= 0.95 ? 0.08 : e === 'tired' ? 0.5 : e === 'smug' || e === 'cool' ? 0.55 : e === 'disgust' ? 0.58 : e === 'sad' ? 0.68 : e === 'angry' ? 0.76 : e === 'furious' || e === 'shy' ? 0.84 : 1;
   const look = pose.look * 4;
-  if (pose.blink >= 0.95) return <path d={`M ${x - 9} ${y + 1} Q ${x} ${y + 7} ${x + 9} ${y + 1}`} stroke={L.face} strokeWidth={5} fill="none" strokeLinecap="round" />;
-  if (e === 'happy' || e === 'laugh') return <path d={`M ${x - 9} ${y + 3} Q ${x} ${y - 9} ${x + 9} ${y + 3}`} stroke={L.face} strokeWidth={6} fill="none" strokeLinecap="round" />;
+  if (pose.blink >= 0.95) return <path d={`M ${x - 9} ${y + 1} Q ${x} ${y + 6.5} ${x + 9} ${y + 1}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" />;
+  if (e === 'happy' || e === 'laugh') return <path d={`M ${x - 9} ${y + 3} Q ${x} ${y - 8.5} ${x + 9} ${y + 3}`} stroke={L.face} strokeWidth={4.2} fill="none" strokeLinecap="round" />;
   if (e === 'cry')
     return (
       <g>
-        <path d={`M ${x - 10} ${y - 3} Q ${x} ${y + 8} ${x + 10} ${y - 3}`} stroke={L.face} strokeWidth={6} fill="none" strokeLinecap="round" />
+        <path d={`M ${x - 10} ${y - 3} Q ${x} ${y + 7.5} ${x + 10} ${y - 3}`} stroke={L.face} strokeWidth={4.2} fill="none" strokeLinecap="round" />
         <path d={`M ${x - 5} ${y + 9} L ${x - 6} ${y + 32} Q ${x} ${y + 42} ${x + 6} ${y + 32} L ${x + 5} ${y + 9} Z`} fill="#7CC4F2" opacity={0.92} />
       </g>
     );
   if (e === 'scared' || e === 'terrified')
     return (
       <g>
-        <ellipse cx={x} cy={y - 1} rx={e === 'terrified' ? 11 : 10} ry={e === 'terrified' ? 14 : 12} fill="#FFFFFF" stroke={L.face} strokeWidth={4} />
+        <ellipse cx={x} cy={y - 1} rx={e === 'terrified' ? 11 : 10} ry={e === 'terrified' ? 14 : 12} fill="#FBF8F3" stroke={L.face} strokeWidth={2.4} />
         <circle cx={x + 2 + look} cy={y} r={e === 'terrified' ? 3 : 4.2} fill={L.face} />
+        <circle cx={x + 3.2 + look} cy={y - 1.5} r={1.3} fill="#FFFFFF" />
       </g>
     );
-  if (e === 'dizzy') return <path d={`M ${x - 7} ${y - 7} L ${x + 7} ${y + 7} M ${x + 7} ${y - 7} L ${x - 7} ${y + 7}`} stroke={L.face} strokeWidth={5} strokeLinecap="round" />;
-  if (e === 'oops') return <path d={`M ${x - 8} ${y - 6} L ${x + 4} ${y} L ${x - 8} ${y + 6}`} stroke={L.face} strokeWidth={6} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+  if (e === 'dizzy') return <path d={`M ${x - 7} ${y - 7} L ${x + 7} ${y + 7} M ${x + 7} ${y - 7} L ${x - 7} ${y + 7}`} stroke={L.face} strokeWidth={3.8} strokeLinecap="round" />;
+  if (e === 'oops') return <path d={`M ${x - 8} ${y - 6} L ${x + 4} ${y} L ${x - 8} ${y + 6}`} stroke={L.face} strokeWidth={4.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
   const big = e === 'shock';
   const eyeKind = L.cast?.face?.eyes;
   const isAlmond = !big && eyeKind === 'almond';
@@ -169,24 +184,24 @@ const eyeShape = (L: Look, pose: Pose, x: number, y: number): React.ReactNode =>
       {isAlmond ? (
         <path
           d={`M ${x - rx} ${y + 0.5} Q ${x} ${y - ry * 1.45} ${x + rx} ${y - 0.5} Q ${x} ${y + ry * 1.3} ${x - rx} ${y + 0.5} Z`}
-          fill="#FAF8F4"
+          fill="#FBF8F3"
           stroke={L.face}
-          strokeWidth={2.5}
+          strokeWidth={1.8}
           strokeLinejoin="round"
         />
       ) : (
-        <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="#FAF8F4" stroke={L.face} strokeWidth={2.5} />
+        <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="#FBF8F3" stroke={L.face} strokeWidth={1.8} />
       )}
       <circle cx={px} cy={y + 0.5} r={Math.max(2.6, pr)} fill={L.face} />
-      {open > 0.35 ? <circle cx={px + pr * 0.36} cy={y - pr * 0.34} r={big || isWide ? 2.6 : 2.0} fill="#FFFFFF" /> : null}
-      {isWide && open > 0.45 ? <circle cx={px - pr * 0.34} cy={y + pr * 0.36} r={1.2} fill="#FFFFFF" opacity={0.85} /> : null}
-      {isAlmond && open > 0.35 ? (
-        <path d={`M ${x - rx - 1.5} ${y - 1.8} Q ${x} ${y - ry * 1.4} ${x + rx} ${y - 0.5}`} stroke={L.face} strokeWidth={3} strokeLinecap="round" fill="none" />
-      ) : null}
+      {open > 0.35 ? <circle cx={px + pr * 0.34} cy={y - pr * 0.34} r={big || isWide ? 2.5 : 2.0} fill="#FFFFFF" /> : null}
+      {open > 0.42 ? <circle cx={px - pr * 0.32} cy={y + pr * 0.36} r={1.1} fill="#FFFFFF" opacity={0.82} /> : null}
+      {/* Expressive upper lash arc + delicate eyelid crease */}
+      <path d={`M ${x - rx - 1.2} ${y - ry * 0.25} Q ${x} ${y - ry * 1.28} ${x + rx + 1.4} ${y - ry * 0.15}`} stroke={L.face} strokeWidth={2.9} strokeLinecap="round" fill="none" />
+      {open > 0.55 ? <path d={`M ${x - rx * 0.72} ${y - ry - 3.6} Q ${x} ${y - ry - 5.4} ${x + rx * 0.72} ${y - ry - 3.2}`} stroke={L.face} strokeWidth={1.2} strokeLinecap="round" fill="none" opacity={0.3} /> : null}
       {isSleepy && open > 0.35 ? (
-        <path d={`M ${x - rx - 1} ${y - ry * 0.55} Q ${x} ${y - ry * 0.7} ${x + rx + 1} ${y - ry * 0.55}`} stroke={L.face} strokeWidth={3.4} strokeLinecap="round" fill="none" />
+        <path d={`M ${x - rx - 1} ${y - ry * 0.55} Q ${x} ${y - ry * 0.7} ${x + rx + 1} ${y - ry * 0.55}`} stroke={L.face} strokeWidth={3} strokeLinecap="round" fill="none" />
       ) : null}
-      {e === 'smug' || e === 'cool' ? <path d={`M ${x - 12} ${y - 4} L ${x + 11} ${y - 2}`} stroke={L.face} strokeWidth={3.6} strokeLinecap="round" /> : null}
+      {e === 'smug' || e === 'cool' ? <path d={`M ${x - 11} ${y - 4} L ${x + 11} ${y - 2}`} stroke={L.face} strokeWidth={3.1} strokeLinecap="round" /> : null}
     </g>
   );
 };
@@ -232,48 +247,53 @@ const MouthProfile: React.FC<{ L: Look; pose: Pose }> = ({ L, pose }) => {
   if (talk > 0.16 && pose.expr !== 'oops')
     return (
       <g>
-        <ellipse cx={x} cy={y} rx={6 + talk * 3} ry={3 + talk * 9} fill={L.face} />
-        {talk > 0.42 ? <ellipse cx={x} cy={y + 3 + talk * 3} rx={3.5} ry={2.5} fill="#E06A6A" /> : null}
+        <ellipse cx={x} cy={y} rx={6 + talk * 3} ry={3 + talk * 9} fill="#5C2029" stroke={L.face} strokeWidth={1.6} />
+        {talk > 0.42 ? <ellipse cx={x} cy={y + 3 + talk * 3} rx={3.5} ry={2.5} fill="#E06A72" /> : null}
       </g>
     );
   switch (pose.expr) {
     case 'happy':
-      return <path d={`M ${x - 12} ${y - 4} Q ${x} ${y + 16} ${x + 8} ${y - 4} Z`} fill={L.face} />;
+      return (
+        <g>
+          <path d={`M ${x - 12} ${y - 4} Q ${x} ${y + 15} ${x + 8} ${y - 4} Z`} fill="#6A232B" stroke={L.face} strokeWidth={1.6} strokeLinejoin="round" />
+          <path d={`M ${x - 9} ${y - 2.5} L ${x + 6} ${y - 2.5} Q ${x - 1} ${y + 2.5} ${x - 9} ${y - 2.5} Z`} fill="#FFFDF8" />
+        </g>
+      );
     case 'shock':
-      return <ellipse cx={x + 2} cy={y + 2} rx={7} ry={10} fill={L.face} />;
+      return <ellipse cx={x + 2} cy={y + 2} rx={7} ry={10} fill="#5C2029" stroke={L.face} strokeWidth={1.8} />;
     case 'worried':
-      return <path d={`M ${x - 12} ${y + 4} Q ${x - 4} ${y - 4} ${x + 2} ${y + 3} Q ${x + 8} ${y + 10} ${x + 12} ${y + 2}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y + 4} Q ${x - 4} ${y - 4} ${x + 2} ${y + 3} Q ${x + 8} ${y + 10} ${x + 12} ${y + 2}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" />;
     case 'smug':
     case 'cool':
-      return <path d={`M ${x - 12} ${y + 3} Q ${x} ${y + 8} ${x + 10} ${y - 5}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y + 3} Q ${x} ${y + 8} ${x + 10} ${y - 5}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" />;
     case 'sad':
-      return <path d={`M ${x - 12} ${y + 8} Q ${x} ${y - 4} ${x + 10} ${y + 6}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y + 8} Q ${x} ${y - 4} ${x + 10} ${y + 6}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" />;
     case 'angry':
-      return <path d={`M ${x - 12} ${y + 7} Q ${x} ${y - 3} ${x + 10} ${y + 5}`} stroke={L.face} strokeWidth={5.5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y + 7} Q ${x} ${y - 3} ${x + 10} ${y + 5}`} stroke={L.face} strokeWidth={4.2} fill="none" strokeLinecap="round" />;
     case 'determined':
-      return <path d={`M ${x - 12} ${y + 3} L ${x + 9} ${y + 2}`} stroke={L.face} strokeWidth={5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y + 3} L ${x + 9} ${y + 2}`} stroke={L.face} strokeWidth={3.8} fill="none" strokeLinecap="round" />;
     case 'shy':
-      return <g><path d={`M ${x - 8} ${y + 2} Q ${x} ${y + 7} ${x + 7} ${y + 1}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" /><ellipse cx={x - 10} cy={y - 22} rx={10} ry={6} fill="#F08A8A" opacity={0.6} /></g>;
+      return <g><path d={`M ${x - 8} ${y + 2} Q ${x} ${y + 7} ${x + 7} ${y + 1}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" /><ellipse cx={x - 10} cy={y - 22} rx={10} ry={6} fill="#F08A8A" opacity={0.6} /></g>;
     case 'scared':
-      return <path d={`M ${x - 12} ${y + 4} l 5 -6 l 5 6 l 5 -6 l 5 5`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+      return <path d={`M ${x - 12} ${y + 4} l 5 -6 l 5 6 l 5 -6 l 5 5`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
     case 'disgust':
-      return <g><path d={`M ${x - 12} ${y + 6} Q ${x - 5} ${y - 4} ${x + 1} ${y + 3} Q ${x + 6} ${y + 8} ${x + 10} ${y}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" /><path d={`M ${x + 1} ${y + 6} q 2 10 7 8 q 4 -2 2 -10 Z`} fill="#E06A6A" stroke={L.face} strokeWidth={2.5} /></g>;
+      return <g><path d={`M ${x - 12} ${y + 6} Q ${x - 5} ${y - 4} ${x + 1} ${y + 3} Q ${x + 6} ${y + 8} ${x + 10} ${y}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" /><path d={`M ${x + 1} ${y + 6} q 2 10 7 8 q 4 -2 2 -10 Z`} fill="#E06A6A" stroke={L.face} strokeWidth={2} /></g>;
     case 'cry':
-      return <path d={`M ${x - 12} ${y + 11} Q ${x - 10} ${y - 7} ${x} ${y - 7} Q ${x + 8} ${y - 7} ${x + 10} ${y + 10} Q ${x} ${y + 5} ${x - 12} ${y + 11} Z`} fill={L.face} />;
+      return <path d={`M ${x - 12} ${y + 11} Q ${x - 10} ${y - 7} ${x} ${y - 7} Q ${x + 8} ${y - 7} ${x + 10} ${y + 10} Q ${x} ${y + 5} ${x - 12} ${y + 11} Z`} fill="#5C2029" stroke={L.face} strokeWidth={1.8} />;
     case 'terrified':
-      return <path d={`M ${x - 9} ${y - 6} Q ${x} ${y - 11} ${x + 8} ${y - 6} L ${x + 9} ${y + 13} Q ${x} ${y + 20} ${x - 10} ${y + 13} Z`} fill={L.face} />;
+      return <path d={`M ${x - 9} ${y - 6} Q ${x} ${y - 11} ${x + 8} ${y - 6} L ${x + 9} ${y + 13} Q ${x} ${y + 20} ${x - 10} ${y + 13} Z`} fill="#5C2029" stroke={L.face} strokeWidth={1.8} />;
     case 'furious':
-      return <g><path d={`M ${x - 14} ${y - 5} L ${x + 10} ${y - 5} L ${x + 8} ${y + 11} L ${x - 11} ${y + 11} Z`} fill={L.face} stroke={L.face} strokeWidth={3} strokeLinejoin="round" /><path d={`M ${x - 10} ${y - 2} L ${x + 8} ${y - 2} L ${x + 7} ${y + 3} L ${x - 9} ${y + 3} Z`} fill="#FFFFFF" /></g>;
+      return <g><path d={`M ${x - 14} ${y - 5} L ${x + 10} ${y - 5} L ${x + 8} ${y + 11} L ${x - 11} ${y + 11} Z`} fill="#5C2029" stroke={L.face} strokeWidth={2.2} strokeLinejoin="round" /><path d={`M ${x - 10} ${y - 2} L ${x + 8} ${y - 2} L ${x + 7} ${y + 3} L ${x - 9} ${y + 3} Z`} fill="#FFFDF8" /></g>;
     case 'laugh':
-      return <g><path d={`M ${x - 16} ${y - 7} Q ${x} ${y + 28} ${x + 10} ${y - 7} Z`} fill={L.face} /><path d={`M ${x - 12} ${y - 4} L ${x + 8} ${y - 4} Q ${x - 2} ${y + 3} ${x - 12} ${y - 4} Z`} fill="#FFFFFF" /></g>;
+      return <g><path d={`M ${x - 16} ${y - 7} Q ${x} ${y + 27} ${x + 10} ${y - 7} Z`} fill="#6A232B" stroke={L.face} strokeWidth={1.8} strokeLinejoin="round" /><path d={`M ${x - 12} ${y - 4.5} L ${x + 8} ${y - 4.5} Q ${x - 2} ${y + 2.5} ${x - 12} ${y - 4.5} Z`} fill="#FFFDF8" /></g>;
     default:
-      return <path d={`M ${x - 12} ${y} Q ${x} ${y + 4} ${x + 9} ${y}`} stroke={L.face} strokeWidth={4.5} fill="none" strokeLinecap="round" />;
+      return <path d={`M ${x - 12} ${y} Q ${x} ${y + 4} ${x + 9} ${y}`} stroke={L.face} strokeWidth={3.6} fill="none" strokeLinecap="round" />;
   }
 };
 
 /** A head in profile facing screen-right: skull, nose, ear, one eye, mouth, hair and gear. */
 const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
-  const st = stroke(L);
+  const st = stroke(L, L.skin);
   const ex = 32;
   const ey = Y - 5;
   const hairBehind = L.extra === 'afro' || L.extra === 'ponytail';
@@ -284,20 +304,20 @@ const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
       {hairBehind ? <HairProfile L={L} pose={pose} /> : null}
       {shape === 'square' ? <path d={SQUARE_PROFILE_SKULL} fill={L.skin} {...st} /> : <circle cx={0} cy={Y} r={HEAD.r} fill={L.skin} {...st} />}
       <path d={`M -4 ${Y + 60} A ${HEAD.r} ${HEAD.r} 0 0 0 -58 ${Y + 20} A 70 70 0 0 1 -4 ${Y + 60} Z`} fill={L.skinShade} />
-      <path d={CEL_HEAD_PROFILE} fill="rgba(26, 14, 38, 0.14)" />
-      {/* subtle sunlit rim highlight along the brow/forehead and warm editorial cheek blush */}
-      <path d={`M 12 ${Y - 56} A 57 57 0 0 1 56 ${Y - 12}`} stroke="#FFF6E2" strokeWidth={4.5} strokeLinecap="round" fill="none" opacity={0.34} />
-      <ellipse cx={30} cy={Y + 14} rx={12} ry={6.5} fill="#E87B74" opacity={0.22} />
+      <path d={CEL_HEAD_PROFILE} fill="rgba(26, 18, 44, 0.16)" />
+      {/* sunlit rim highlight along brow/forehead and warm editorial cheek blush */}
+      <path d={`M 12 ${Y - 56} A 57 57 0 0 1 56 ${Y - 12}`} stroke="#FFF5DC" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.44} />
+      <ellipse cx={30} cy={Y + 14} rx={12} ry={6.5} fill="#E87B74" opacity={0.26} />
       {/* the nose, in front of the skull */}
       <g transform={`translate(57 ${Y + 6}) scale(${L.cast?.noseK ?? 1}) translate(-57 ${-(Y + 6)})`}>
         <path d={`M 54 ${Y - 7} Q 85 ${Y + 6} 54 ${Y + 18} Z`} fill={L.skin} />
         <path d={`M 57 ${Y - 7} Q 85 ${Y + 6} 57 ${Y + 18}`} fill="none" {...st} />
       </g>
       {/* the ear, set slightly back on the jaw hinge */}
-      <ellipse cx={-16} cy={Y + 6} rx={8} ry={11.5} fill={L.skinShade} {...st} strokeWidth={3.5} />
-      <path d={`M -18 ${Y + 1} Q -12 ${Y + 6} -17 ${Y + 13}`} stroke={L.line} strokeWidth={2.5} fill="none" strokeLinecap="round" opacity={0.6} />
+      <ellipse cx={-16} cy={Y + 6} rx={8} ry={11.5} fill={L.skinShade} {...st} strokeWidth={2.2} />
+      <path d={`M -18 ${Y + 1} Q -12 ${Y + 6} -17 ${Y + 13}`} stroke={tint(L.line, L.skin)} strokeWidth={1.8} fill="none" strokeLinecap="round" opacity={0.62} />
       {hairBehind ? null : <HairProfile L={L} pose={pose} />}
-      {browPath(pose.brow ?? pose.expr, ex, ey) ? <path d={browPath(pose.brow ?? pose.expr, ex, ey)} stroke={L.face} strokeWidth={L.cast?.browW ?? 5} fill="none" strokeLinecap="round" /> : null}
+      {browPath(pose.brow ?? pose.expr, ex, ey) ? <path d={browPath(pose.brow ?? pose.expr, ex, ey)} stroke={L.face} strokeWidth={Math.min(4.4, L.cast?.browW ?? 4.2)} fill="none" strokeLinecap="round" /> : null}
       {eyeShape(L, pose, ex, ey)}
       <MouthProfile L={L} pose={pose} />
       {L.accessory === 'beard' ? <path d={`M 4 ${Y + 20} Q 6 ${Y + 64} 44 ${Y + 62} Q 62 ${Y + 56} 60 ${Y + 28} Q 40 ${Y + 38} 20 ${Y + 34} Z`} fill={L.hair} opacity={0.92} /> : null}
@@ -329,21 +349,22 @@ const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
 
 /** The back of a head: ears at the sides, hair or hat over the whole skull. No face. */
 const BackHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
-  const st = stroke(L);
   const hair = L.extra === 'hood' ? L.jacket : L.hair;
+  const st = stroke(L, hair);
+  const skinSt = stroke(L, L.skin);
   const shape = headShape ?? L.cast?.headShape ?? 'round';
   const scaleT = headScaleTransform(shape);
   const bowl = `M -60 ${Y + 16} A 62 62 0 1 1 60 ${Y + 16} Q 40 ${Y + 46} 0 ${Y + 48} Q -40 ${Y + 46} -60 ${Y + 16} Z`;
   const ears = (
     <g>
-      <circle cx={-61} cy={Y + 8} r={11} fill={L.skin} {...st} />
-      <circle cx={61} cy={Y + 8} r={11} fill={L.skin} {...st} />
+      <circle cx={-61} cy={Y + 8} r={11} fill={L.skin} {...skinSt} />
+      <circle cx={61} cy={Y + 8} r={11} fill={L.skin} {...skinSt} />
     </g>
   );
   const skull = (
     <g>
-      {shape === 'square' ? <path d={SQUARE_BACK_SKULL} fill={L.skin} {...st} /> : <circle cx={0} cy={Y} r={HEAD.r} fill={L.skin} {...st} />}
-      <path d={CEL_HEAD_BACK} fill="rgba(18, 12, 34, 0.13)" />
+      {shape === 'square' ? <path d={SQUARE_BACK_SKULL} fill={L.skin} {...skinSt} /> : <circle cx={0} cy={Y} r={HEAD.r} fill={L.skin} {...skinSt} />}
+      <path d={CEL_HEAD_BACK} fill="rgba(22, 16, 40, 0.16)" />
     </g>
   );
   const body = (() => {
@@ -460,12 +481,12 @@ const Nose: React.FC<{ L: Look; yaw: number }> = ({ L, yaw }) => {
   const s = yaw > 0 ? 1 : -1;
   const a = Math.min(1, Math.abs(yaw) / 0.72);
   const x = yaw * 40 + s * 6;
-  const y = Y + 8;
-  const len = (7 + a * 13) * (L.cast?.noseK ?? 1);
+  const y = Y + 10.5;
+  const len = (7 + a * 12) * (L.cast?.noseK ?? 1);
   return (
     <g>
-      <path d={`M ${x + s * 1} ${y - 6} Q ${x + s * (len * 0.92)} ${y + 3} ${x + s * 1} ${y + 9} Z`} fill={L.skinShade} opacity={0.55} />
-      <path d={`M ${x} ${y - 8} Q ${x + s * len} ${y + 2} ${x + s * 2} ${y + 8}`} stroke={L.line} strokeWidth={3.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={`M ${x + s * 1} ${y - 5} Q ${x + s * (len * 0.9)} ${y + 3} ${x + s * 1} ${y + 8} Z`} fill={L.skinShade} opacity={0.54} />
+      <path d={`M ${x} ${y - 7} Q ${x + s * len} ${y + 2} ${x + s * 2} ${y + 7.5}`} stroke={tint(L.line, L.skin)} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
     </g>
   );
 };
@@ -499,12 +520,14 @@ export const ViewHead: React.FC<{ pose: Pose; L: Look; head: React.ReactNode; he
 export const ViewTorso: React.FC<{ pose: Pose; L: Look; torso: React.ReactNode }> = ({ pose, L, torso }) => {
   if (viewOf(pose.yaw) !== 'back') return <>{torso}</>;
   const kw = 1 - 0.4 * foldYaw(pose.yaw);
+  const jLine = tint(L.line, L.jacket);
   return (
     <g transform={`rotate(${pose.tilt}) scale(${kw} 1)`}>
-      <path d="M -46 -112 Q 0 -124 46 -112 L 40 2 Q 0 12 -40 2 Z" fill={L.jacket} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
-      <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={L.jacketShade} opacity={0.55} />
-      <path d="M 18 -116 Q 32 -114 44 -111 L 38 1 Q 28 6 16 7 Q 22 -52 18 -116 Z" fill="rgba(18, 12, 34, 0.11)" />
-      <path d="M 0 -108 L 0 4" stroke={L.jacketShade} strokeWidth={3} opacity={0.7} />
+      <path d="M -46 -112 Q 0 -124 46 -112 L 40 2 Q 0 12 -40 2 Z" fill={L.jacket} stroke={jLine} strokeWidth={2.3} strokeLinejoin="round" />
+      <path d="M 10 -116 Q 30 -114 46 -112 L 40 2 Q 26 8 12 9 Z" fill={L.jacketShade} opacity={0.65} />
+      <path d="M 18 -116 Q 32 -114 44 -111 L 38 1 Q 28 6 16 7 Q 22 -52 18 -116 Z" fill="rgba(22, 16, 40, 0.14)" />
+      <path d="M -41 -108 L -36 -2" stroke="#FFF5DC" strokeWidth={2.8} strokeLinecap="round" fill="none" opacity={0.38} />
+      <path d="M 0 -108 L 0 4" stroke={L.jacketShade} strokeWidth={2.4} opacity={0.68} />
     </g>
   );
 };

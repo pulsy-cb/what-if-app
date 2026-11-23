@@ -7,16 +7,45 @@ import { STUDIO } from '../studio.config';
 
 const PORTRAIT = STUDIO.height > STUDIO.width;
 const VB = PORTRAIT ? { x: 510, y: -260, w: 900, h: 1600 } : { x: 0, y: 0, w: 1920, h: 1080 };
+const SERIF_FONT = "'Noto Serif', 'Liberation Serif', Georgia, serif";
 const DISPLAY_FONT = "'Bricolage Grotesque', system-ui, -apple-system, Segoe UI, sans-serif";
 const MONO_FONT = "'Fragment Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+const HAND_FONT = "'Kalam', 'Noto Serif', Georgia, cursive";
 
-const INK = '#1A1230';
-const PILL = '#0B0816';
-const CREAM = '#F6EFE3';
-const LIVE = '#FF8A3D';
+// DA 1 « Cinéma Éclat » tokens (inlined to keep accents.tsx zero-external-import safe)
+const INK = '#2C1F26';
+const PILL = '#111726';
+const CREAM = '#FAF5EC';
+const LIVE = '#F07A42';
 const GOLD = '#FFE27A';
 const GOOD = '#5BE08A';
 const BAD = '#FF5A4A';
+
+function tintInk(fill: string, base = INK): string {
+  const s = fill.trim();
+  if (!s.startsWith('#')) return base;
+  let r0 = s.slice(1);
+  if (r0.length === 3) r0 = r0[0]! + r0[0]! + r0[1]! + r0[1]! + r0[2]! + r0[2]!;
+  if (r0.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(r0)) return base;
+  const n = parseInt(r0, 16);
+  const b = parseInt(base.slice(1), 16);
+  const mix = (a: number, c: number) => Math.max(0, Math.min(255, Math.round(a * 0.44 + c * 0.56))).toString(16).padStart(2, '0');
+  const cr = ((n >> 16) & 255) * 0.42;
+  const cg = ((n >> 8) & 255) * 0.38;
+  const cb = (n & 255) * 0.46;
+  return `#${mix((b >> 16) & 255, cr)}${mix((b >> 8) & 255, cg)}${mix(b & 255, cb)}`;
+}
+
+function shadeHex(fill: string, factor = 0.78): string {
+  const s = fill.trim();
+  if (!s.startsWith('#')) return fill;
+  let r0 = s.slice(1);
+  if (r0.length === 3) r0 = r0[0]! + r0[0]! + r0[1]! + r0[1]! + r0[2]! + r0[2]!;
+  if (r0.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(r0)) return fill;
+  const n = parseInt(r0, 16);
+  const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * factor))).toString(16).padStart(2, '0');
+  return `#${ch((n >> 16) & 255)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
+}
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const easeOut3 = (v: number) => 1 - Math.pow(1 - clamp01(v), 3);
@@ -148,10 +177,13 @@ export const StampCard: React.FC<StampSpec & { t: number }> = ({ text, sub, at =
 
   return (
     <g transform={`translate(${x} ${y}) scale(${0.86 + 0.14 * enter})`} opacity={op}>
-      <rect x={boxX} y={-36} width={w} height={h} rx={18} fill={PILL} opacity={0.82} />
-      <rect x={boxX} y={-36} width={w} height={h} rx={18} fill="none" stroke={CREAM} strokeWidth={2.5} opacity={0.45} />
-      <rect x={boxX + 14} y={-20} width={6} height={h - 32} rx={3} fill={accent} />
-      <circle cx={boxX + 38} cy={sub ? -4 : 0} r={7} fill={accent} opacity={blink} />
+      <rect x={boxX + 3} y={-31} width={w} height={h} rx={16} fill="#050812" opacity={0.34} />
+      <rect x={boxX} y={-36} width={w} height={h} rx={16} fill={PILL} opacity={0.86} />
+      <rect x={boxX} y={-36} width={w} height={h} rx={16} fill="none" stroke={accent} strokeWidth={1.7} opacity={0.62} />
+      <rect x={boxX + 2} y={-34} width={w - 4} height={h - 4} rx={14} fill="none" stroke={CREAM} strokeWidth={0.8} opacity={0.18} />
+      <rect x={boxX + 14} y={-20} width={5} height={h - 32} rx={2.5} fill={accent} />
+      <circle cx={boxX + 37} cy={sub ? -4 : 0} r={10} fill={accent} opacity={blink * 0.24} />
+      <circle cx={boxX + 37} cy={sub ? -4 : 0} r={5.5} fill={accent} opacity={blink} />
       <text
         x={boxX + 58}
         y={sub ? 7 : 12}
@@ -243,14 +275,16 @@ export const ValueTag: React.FC<ValueTagSpec & { t: number }> = ({
 
   return (
     <g transform={`translate(${cx} ${cy}) scale(${s})`} opacity={fade}>
-      <rect x={-w / 2} y={-44} width={w} height={88} rx={44} fill={PILL} opacity={0.84} />
-      <rect x={-w / 2} y={-44} width={w} height={88} rx={44} fill="none" stroke={CREAM} strokeWidth={3} opacity={0.85} />
+      <rect x={-w / 2 + 4} y={-38} width={w} height={88} rx={44} fill="#050812" opacity={0.34} />
+      <rect x={-w / 2} y={-44} width={w} height={88} rx={44} fill={PILL} opacity={0.88} />
+      <rect x={-w / 2} y={-44} width={w} height={88} rx={44} fill="none" stroke={accent} strokeWidth={2.2} opacity={0.78} />
+      <rect x={-w / 2 + 3} y={-41} width={w - 6} height={82} rx={41} fill="none" stroke={CREAM} strokeWidth={0.9} opacity={0.2} />
       <text x={textX} y={17} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={700} fontSize={fs} fill={accent}>
         {display}
       </text>
       {sub ? (
         <g>
-          <rect x={-Math.min(w, sub.length * 17 + 44) / 2} y={50} width={Math.min(w, sub.length * 17 + 44)} height={40} rx={20} fill={PILL} opacity={0.84} />
+          <rect x={-Math.min(w, sub.length * 17 + 44) / 2} y={50} width={Math.min(w, sub.length * 17 + 44)} height={40} rx={20} fill={PILL} opacity={0.88} stroke={CREAM} strokeWidth={1} strokeOpacity={0.22} />
           <text y={78} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={700} fontSize={PORTRAIT ? 24 : 26} fill={CREAM} letterSpacing={2}>{sub}</text>
         </g>
       ) : null}
@@ -369,14 +403,27 @@ export const HookTitle: React.FC<HookTitleSpec & { t: number }> = ({ lines, acce
     <g opacity={fade}>
       <g transform={`translate(960 ${topY}) scale(${pop(2)})`}>
         <text
+          y={4}
           textAnchor="middle"
-          fontFamily={DISPLAY_FONT}
+          fontFamily={SERIF_FONT}
+          fontWeight={700}
+          fontSize={topSize}
+          letterSpacing={3}
+          fill="#090C16"
+          opacity={0.55}
+        >
+          {lines[0]}
+        </text>
+        <text
+          textAnchor="middle"
+          fontFamily={SERIF_FONT}
           fontWeight={700}
           fontSize={topSize}
           letterSpacing={3}
           fill={CREAM}
-          stroke={INK}
-          strokeWidth={8}
+          stroke="#141824"
+          strokeWidth={4.5}
+          strokeLinejoin="round"
           paintOrder="stroke"
         >
           {lines[0]}
@@ -385,19 +432,31 @@ export const HookTitle: React.FC<HookTitleSpec & { t: number }> = ({ lines, acce
       {rows.map((row, r) => (
         <g key={r} transform={`translate(960 ${topY + effSize * (0.98 + r * 1.02)}) scale(${pop(5 + r * 2)})`}>
           <text
+            y={6}
             textAnchor="middle"
-            fontFamily={DISPLAY_FONT}
+            fontFamily={SERIF_FONT}
+            fontWeight={800}
+            fontSize={effSize}
+            fill="#090C16"
+            opacity={0.62}
+          >
+            {row.join(' ')}
+          </text>
+          <text
+            textAnchor="middle"
+            fontFamily={SERIF_FONT}
             fontWeight={800}
             fontSize={effSize}
             fill={LIVE}
-            stroke={INK}
-            strokeWidth={11}
+            stroke="#141824"
+            strokeWidth={6}
+            strokeLinejoin="round"
             paintOrder="stroke"
           >
             {row.map((w, i) => {
               const hit = Boolean(target && cleanWord(w) === target);
               return (
-                <tspan key={i} fontSize={hit ? Math.round(effSize * pulse) : undefined} fill={hit ? GOLD : undefined}>
+                <tspan key={i} fontStyle={hit ? 'italic' : undefined} fontSize={hit ? Math.round(effSize * pulse) : undefined} fill={hit ? GOLD : undefined}>
                   {(i ? ' ' : '') + w}
                 </tspan>
               );
@@ -468,10 +527,10 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
                 <path
                   key={rIdx}
                   transform={`rotate(${deg})`}
-                  d="M 0 -10 L -5 -36 L 5 -36 Z"
+                  d="M 0 -10 L -4.5 -36 L 4.5 -36 Z"
                   fill={col}
-                  stroke={INK}
-                  strokeWidth={2.5}
+                  stroke={tintInk(col)}
+                  strokeWidth={1.8}
                   strokeLinejoin="round"
                 />
               ))}
@@ -487,10 +546,10 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
               <path
                 d="M 0 -16 C 8 -4 11 4 11 10 A 11 11 0 1 1 -11 10 C -11 4 -8 -4 0 -16 Z"
                 fill="#7FD4FF"
-                stroke={INK}
-                strokeWidth={2.8}
+                stroke={tintInk('#7FD4FF')}
+                strokeWidth={2}
               />
-              <ellipse cx={-3.5} cy={8} rx={2.5} ry={4.5} fill="#FFFFFF" opacity={0.75} />
+              <ellipse cx={-3.5} cy={8} rx={2.5} ry={4.5} fill="#FFFFFF" opacity={0.82} />
             </g>
           );
         }
@@ -502,14 +561,15 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
                 const a = dt * 0.24 + (sIdx * Math.PI * 2) / 3;
                 const sx = Math.cos(a) * 52;
                 const sy = -66 + Math.sin(a) * 16;
+                const col = item.color ?? GOLD;
                 return (
                   <path
                     key={sIdx}
                     transform={`translate(${sx} ${sy}) scale(0.32)`}
                     d="M 0 -36 L 9 -11 L 36 -11 L 14 5 L 22 32 L 0 16 L -22 32 L -14 5 L -36 -11 L -9 -11 Z"
-                    fill={item.color ?? GOLD}
-                    stroke={INK}
-                    strokeWidth={6}
+                    fill={col}
+                    stroke={tintInk(col)}
+                    strokeWidth={4}
                     strokeLinejoin="round"
                   />
                 );
@@ -519,6 +579,7 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
 
         case 'sparkle': {
           const k = Math.sin(clamp01(dt / 18) * Math.PI);
+          const col = item.color ?? GOLD;
           return (
             <g key={idx} opacity={fade}>
               {[
@@ -529,9 +590,9 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
                   key={sIdx}
                   transform={`translate(${sp.x} ${sp.y}) scale(${k * sp.sc}) rotate(${dt * 5})`}
                   d="M 0 -36 Q 5 -5 36 0 Q 5 5 0 36 Q -5 5 -36 0 Q -5 -5 0 -36 Z"
-                  fill={item.color ?? GOLD}
-                  stroke={INK}
-                  strokeWidth={3}
+                  fill={col}
+                  stroke={tintInk(col)}
+                  strokeWidth={2}
                 />
               ))}
             </g>
@@ -546,7 +607,7 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
                 d="M -12 -4 Q -4 -4 -4 -12 M 4 -12 Q 4 -4 12 -4 M 12 4 Q 4 4 4 12 M -4 12 Q -4 4 -12 4"
                 fill="none"
                 stroke={item.color ?? BAD}
-                strokeWidth={4.2}
+                strokeWidth={3.2}
                 strokeLinecap="round"
               />
             </g>
@@ -560,9 +621,9 @@ export const HeadVfx: React.FC<{ items: PersonVfxSpec[]; t: number }> = ({ items
           const bw = Math.max(76, txt.length * 18 + 38);
           return (
             <g key={idx} transform={`translate(46 -98) scale(${s})`} opacity={fade}>
-              <circle cx={-26} cy={38} r={5} fill={CREAM} stroke={INK} strokeWidth={2.5} />
-              <circle cx={-16} cy={24} r={8} fill={CREAM} stroke={INK} strokeWidth={2.5} />
-              <rect x={-bw / 2} y={-28} width={bw} height={48} rx={24} fill={CREAM} stroke={INK} strokeWidth={3} />
+              <circle cx={-26} cy={38} r={5} fill={CREAM} stroke={tintInk(CREAM)} strokeWidth={1.9} />
+              <circle cx={-16} cy={24} r={8} fill={CREAM} stroke={tintInk(CREAM)} strokeWidth={1.9} />
+              <rect x={-bw / 2} y={-28} width={bw} height={48} rx={24} fill={CREAM} stroke={tintInk(CREAM)} strokeWidth={2.2} />
               <text y={5} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={700} fontSize={26} fill={INK}>
                 {txt}
               </text>
@@ -676,59 +737,68 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
       const edgeFlip = Math.abs(coverScaleX) < 0.14;
       return (
         <g>
-          {/* Drop shadow grows as double-page spread opens */}
-          <rect x={-136 - openP * 124} y={-172} width={272 + openP * 248} height={344} rx={14} fill="#000" opacity={0.26} transform="translate(12 16)" />
+          {/* Soft realistic drop shadow growing as double-page spread opens */}
+          <rect x={-136 - openP * 124} y={-172} width={272 + openP * 248} height={344} rx={14} fill="#080B14" opacity={0.36} transform="translate(14 18)" />
           {/* Back cover + right cream pages (always underneath) */}
-          <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
-          <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#FBF6EA" stroke="#D8CEBC" strokeWidth={2.5} />
-          {/* Ruled lines & revealed text on right page (kept cleanly in upper/mid area so lower margin holds hands) */}
-          {[-110, -74, -38, -2, 34, 70, 106].map((ly) => (
-            <line key={ly} x1={-96} y1={ly} x2={98} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
+          <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={tintInk(cover)} strokeWidth={2.8} />
+          {/* Layered paper page-block edges */}
+          <rect x={-120} y={-157} width={248} height={322} rx={6} fill="#E6DAC4" />
+          <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#FBF6EA" stroke="#D2C5AF" strokeWidth={1.8} />
+          {/* Notebook red vertical margin rule + subtle ruled lines */}
+          <line x1={-98} y1={-156} x2={-98} y2={156} stroke="#DC8D8D" strokeWidth={1.4} opacity={0.55} />
+          {[-112, -78, -44, -10, 24, 58, 92, 126].map((ly) => (
+            <line key={ly} x1={-114} y1={ly} x2={112} y2={ly} stroke="#C7CFD8" strokeWidth={1.5} opacity={0.65} />
           ))}
+          {/* Center gutter crease shadow */}
+          <rect x={-124} y={-160} width={24} height={320} fill="#5C4438" opacity={isOpen ? 0.14 : 0.08} />
           {isOpen ? (
             <g opacity={clamp01((openP - 0.35) / 0.45)}>
               {titleLines.map((ln, i) => (
-                <text key={i} x={0} y={-82 + i * 32} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={800} fontSize={titleSize} fill={INK}>{ln}</text>
+                <text key={i} x={8} y={-84 + i * 32} textAnchor="middle" fontFamily={HAND_FONT} fontWeight={700} fontSize={titleSize + 2} fill="#2A2029">{ln}</text>
               ))}
               {subLines.map((ln, i) => (
-                <text key={`s${i}`} x={0} y={-2 + i * 28} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={700} fontSize={subSize} fill="#8E283B">{ln}</text>
+                <text key={`s${i}`} x={8} y={-4 + i * 30} textAnchor="middle" fontFamily={HAND_FONT} fontWeight={700} fontSize={subSize + 2} fill="#962C3E">{ln}</text>
               ))}
             </g>
           ) : null}
-          {/* Red ribbon bookmark */}
-          <polygon points="74,160 94,160 94,202 84,188 74,202" fill="#D9424B" stroke={INK} strokeWidth={2} />
+          {/* Crimson silk ribbon bookmark */}
+          <polygon points="74,160 94,160 94,204 84,189 74,204" fill="#C93B47" stroke={tintInk('#C93B47')} strokeWidth={1.8} />
           {/* Hinged front cover flipping around left spine x = -124 (visible spine thickness even near 90 deg!) */}
           {edgeFlip ? (
             <g>
-              <rect x={-136} y={-176} width={26} height={352} rx={7} fill={cover} stroke={INK} strokeWidth={4} />
-              <rect x={-114} y={-166} width={10} height={332} rx={3} fill="#F5EBDC" stroke={INK} strokeWidth={2} />
+              <rect x={-136} y={-176} width={26} height={352} rx={7} fill={cover} stroke={tintInk(cover)} strokeWidth={2.6} />
+              <rect x={-114} y={-166} width={10} height={332} rx={3} fill="#F5EBDC" stroke="#C5B8A0" strokeWidth={1.5} />
             </g>
           ) : (
             <g transform={`translate(-124 0) scale(${coverScaleX} 1) translate(124 0)`}>
               {coverScaleX >= 0 ? (
                 <g>
-                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
+                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={tintInk(cover)} strokeWidth={2.8} />
                   <rect x={-136} y={-172} width={30} height={344} rx={6} fill={spine} opacity={0.45} />
-                  <rect x={-86} y={-112} width={184} height={82} rx={8} fill="#F5EBDC" stroke="#D4AF5A" strokeWidth={3} />
-                  <text x={6} y={-62} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={24} fill={INK}>
+                  <rect x={-122} y={-158} width={244} height={316} rx={7} fill="none" stroke="#E4C47A" strokeWidth={1.4} opacity={0.45} />
+                  <rect x={-86} y={-112} width={184} height={82} rx={8} fill="#FBF5E8" stroke="#D4AF5A" strokeWidth={2.2} />
+                  <text x={6} y={-62} textAnchor="middle" fontFamily={SERIF_FONT} fontWeight={700} fontSize={23} fill={INK}>
                     {titleText.slice(0, 14).toUpperCase()}
                   </text>
                   {/* Brass lock strap for diary */}
                   {it.kind === 'diary' ? (
                     <g>
-                      <rect x={106} y={-22} width={36} height={44} rx={8} fill="#D4AF5A" stroke={INK} strokeWidth={3} />
-                      <circle cx={124} cy={0} r={6} fill={INK} />
+                      <rect x={106} y={-22} width={36} height={44} rx={8} fill="#D9B25A" stroke={tintInk('#D9B25A')} strokeWidth={2.2} />
+                      <circle cx={124} cy={0} r={5.5} fill={INK} />
                     </g>
                   ) : null}
                 </g>
               ) : (
                 <g>
                   {/* Inside of left page once flipped past 90 degrees */}
-                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={INK} strokeWidth={4.5} />
-                  <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#F3ECE0" stroke="#D8CEBC" strokeWidth={2.5} />
-                  {[-90, -50, -10, 30, 70].map((ly) => (
-                    <line key={ly} x1={-96} y1={ly} x2={96} y2={ly} stroke="#D4C9B4" strokeWidth={2} />
+                  <rect x={-136} y={-172} width={272} height={344} rx={12} fill={cover} stroke={tintInk(cover)} strokeWidth={2.8} />
+                  <rect x={-124} y={-160} width={248} height={320} rx={6} fill="#F3ECE0" stroke="#D2C5AF" strokeWidth={1.8} />
+                  {[-112, -78, -44, -10, 24, 58, 92].map((ly) => (
+                    <line key={ly} x1={-104} y1={ly} x2={104} y2={ly} stroke="#C7CFD8" strokeWidth={1.5} opacity={0.62} />
                   ))}
+                  {/* Soft handwritten scribbles on left page for tactile realism */}
+                  <path d="M -86 -82 Q -40 -88 -8 -80 M -86 -48 Q -24 -54 22 -46 M -86 -14 Q -46 -19 -14 -12" fill="none" stroke="#5A4B56" strokeWidth={2} strokeLinecap="round" opacity={0.34} />
+                  <rect x={100} y={-160} width={24} height={320} fill="#5C4438" opacity={0.14} />
                 </g>
               )}
             </g>
@@ -740,13 +810,14 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
     case 'phone': {
       const lbl = it.label ?? 'MESSAGE';
       const sub = it.sub ?? '';
+      const pCol = col ?? '#1A202E';
       return (
         <g>
-          <rect x={-110} y={-196} width={220} height={392} rx={32} fill="#000" opacity={0.28} transform="translate(10 14)" />
-          <rect x={-110} y={-196} width={220} height={392} rx={32} fill={col ?? '#1E2430'} stroke={INK} strokeWidth={4.5} />
-          <rect x={-96} y={-174} width={192} height={348} rx={22} fill="#141A26" />
+          <rect x={-110} y={-196} width={220} height={392} rx={32} fill="#080B14" opacity={0.34} transform="translate(12 16)" />
+          <rect x={-110} y={-196} width={220} height={392} rx={32} fill={pCol} stroke={tintInk(pCol)} strokeWidth={2.6} />
+          <rect x={-96} y={-174} width={192} height={348} rx={22} fill="#111622" />
           <rect x={-32} y={-186} width={64} height={9} rx={4.5} fill="#080A0F" />
-          <rect x={-82} y={-88} width={164} height={116} rx={16} fill="#25324A" stroke="#4D6894" strokeWidth={2.5} />
+          <rect x={-82} y={-88} width={164} height={116} rx={16} fill="#23314A" stroke="#5372A6" strokeWidth={2} />
           <text y={-40} textAnchor="middle" fontFamily={MONO_FONT} fontWeight={800} fontSize={22} fill="#FFE27A">{lbl.slice(0, 14)}</text>
           {sub ? <text y={4} textAnchor="middle" fontFamily={DISPLAY_FONT} fontWeight={600} fontSize={20} fill="#F4F6FA">{sub.slice(0, 18)}</text> : null}
         </g>
@@ -764,9 +835,9 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
       const subFit = subText ? fitMonoText(subText, 240, 34, 13, 0) : null;
       return (
         <g>
-          <rect x={-165} y={-220} width={330} height={440} rx={12} fill="#000" opacity={0.24} transform="translate(12 16)" />
-          <rect x={-165} y={-220} width={330} height={440} rx={12} fill="#F9F5EB" stroke={INK} strokeWidth={4} />
-          <rect x={-140} y={-190} width={280} height={48} rx={8} fill={col ?? (isBill ? '#D94848' : '#3C5A99')} />
+          <rect x={-165} y={-220} width={330} height={440} rx={12} fill="#080B14" opacity={0.32} transform="translate(14 18)" />
+          <rect x={-165} y={-220} width={330} height={440} rx={12} fill="#FAF5EA" stroke={tintInk('#FAF5EA')} strokeWidth={2.4} />
+          <rect x={-140} y={-190} width={280} height={48} rx={8} fill={col ?? (isBill ? '#CF4646' : '#35558F')} />
           <text
             x={0}
             y={-166 + Math.round(headFit.fontSize * 0.35)}
@@ -782,11 +853,11 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
             {head}
           </text>
           {[-105, -72, -39, -6].map((ly, i) => (
-            <rect key={i} x={-132} y={ly} width={i % 2 === 0 ? 250 : 190} height={11} rx={5} fill="#C9C2B2" />
+            <rect key={i} x={-132} y={ly} width={i % 2 === 0 ? 250 : 190} height={11} rx={5} fill="#CFC7B6" />
           ))}
           {subText && subFit ? (
             <g transform="translate(0 92)">
-              <rect x={-132} y={-36} width={264} height={72} rx={12} fill="#FFF0D6" stroke={isBill ? '#D94848' : INK} strokeWidth={3} />
+              <rect x={-132} y={-36} width={264} height={72} rx={12} fill="#FFF0D6" stroke={isBill ? '#CF4646' : tintInk('#FFF0D6')} strokeWidth={2.2} />
               <text
                 y={Math.round(subFit.fontSize * 0.34)}
                 textAnchor="middle"
@@ -807,12 +878,13 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
 
     case 'envelope': {
       const envFit = it.label ? fitMonoText(it.label, 312, 26, 13, 0) : null;
+      const eCol = col ?? '#F4E8D1';
       return (
         <g>
-          <rect x={-180} y={-115} width={360} height={230} rx={12} fill="#000" opacity={0.24} transform="translate(10 14)" />
-          <rect x={-180} y={-115} width={360} height={230} rx={12} fill={col ?? '#F4E8D1'} stroke={INK} strokeWidth={4} />
-          <path d="M -176 -111 L 0 24 L 176 -111" fill="none" stroke={INK} strokeWidth={4} strokeLinejoin="round" />
-          <circle cx={0} cy={18} r={24} fill="#C83E3E" stroke={INK} strokeWidth={3.5} />
+          <rect x={-180} y={-115} width={360} height={230} rx={12} fill="#080B14" opacity={0.32} transform="translate(12 16)" />
+          <rect x={-180} y={-115} width={360} height={230} rx={12} fill={eCol} stroke={tintInk(eCol)} strokeWidth={2.4} />
+          <path d="M -176 -111 L 0 24 L 176 -111" fill="none" stroke={tintInk(eCol)} strokeWidth={2.2} strokeLinejoin="round" />
+          <circle cx={0} cy={18} r={24} fill="#C83E3E" stroke={tintInk('#C83E3E')} strokeWidth={2.2} />
           {it.label && envFit ? (
             <text
               y={82}
@@ -834,10 +906,10 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
     case 'ring':
       return (
         <g>
-          <ellipse cx={8} cy={12} rx={58} ry={58} fill="#000" opacity={0.25} />
+          <ellipse cx={10} cy={14} rx={58} ry={58} fill="#080B14" opacity={0.3} />
           <circle r={56} fill="none" stroke={col ?? '#F5C451'} strokeWidth={18} />
-          <circle r={56} fill="none" stroke={INK} strokeWidth={3.5} />
-          <polygon points="0,-84 20,-62 0,-44 -20,-62" fill="#B8F2FF" stroke={INK} strokeWidth={3.5} />
+          <circle r={56} fill="none" stroke={tintInk(col ?? '#F5C451')} strokeWidth={2.2} />
+          <polygon points="0,-84 20,-62 0,-44 -20,-62" fill="#B8F2FF" stroke={tintInk('#B8F2FF')} strokeWidth={2.2} />
         </g>
       );
 
@@ -845,22 +917,23 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
       return (
         <g>
           <circle cx={-34} cy={0} r={38} fill="none" stroke={col ?? '#D8DCE6'} strokeWidth={10} />
-          <circle cx={-34} cy={0} r={38} fill="none" stroke={INK} strokeWidth={3.5} />
+          <circle cx={-34} cy={0} r={38} fill="none" stroke={tintInk(col ?? '#D8DCE6')} strokeWidth={2.2} />
           <g transform="rotate(14)">
-            <rect x={-4} y={-10} width={128} height={20} rx={6} fill="#E6C265" stroke={INK} strokeWidth={3.5} />
-            <rect x={86} y={10} width={14} height={22} fill="#E6C265" stroke={INK} strokeWidth={3.5} />
-            <rect x={108} y={10} width={14} height={16} fill="#E6C265" stroke={INK} strokeWidth={3.5} />
+            <rect x={-4} y={-10} width={128} height={20} rx={6} fill="#E6C265" stroke={tintInk('#E6C265')} strokeWidth={2.2} />
+            <rect x={86} y={10} width={14} height={22} fill="#E6C265" stroke={tintInk('#E6C265')} strokeWidth={2.2} />
+            <rect x={108} y={10} width={14} height={16} fill="#E6C265" stroke={tintInk('#E6C265')} strokeWidth={2.2} />
           </g>
         </g>
       );
 
     case 'pills': {
       const pillFit = it.label ? fitMonoText(it.label, 102, 22, 11, 0) : null;
+      const bCol = col ?? '#E08A3C';
       return (
         <g>
-          <rect x={-72} y={-108} width={144} height={216} rx={26} fill="#000" opacity={0.24} transform="translate(10 14)" />
-          <rect x={-72} y={-82} width={144} height={190} rx={24} fill={col ?? '#E08A3C'} stroke={INK} strokeWidth={4} />
-          <rect x={-80} y={-114} width={160} height={42} rx={12} fill="#F7F4EE" stroke={INK} strokeWidth={4} />
+          <rect x={-72} y={-108} width={144} height={216} rx={26} fill="#080B14" opacity={0.32} transform="translate(12 16)" />
+          <rect x={-72} y={-82} width={144} height={190} rx={24} fill={bCol} stroke={tintInk(bCol)} strokeWidth={2.4} />
+          <rect x={-80} y={-114} width={160} height={42} rx={12} fill="#F7F4EE" stroke={tintInk('#F7F4EE')} strokeWidth={2.4} />
           <rect x={-58} y={-24} width={116} height={82} rx={8} fill="#F7F4EE" />
           {it.label && pillFit ? (
             <text
@@ -881,8 +954,8 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
             { x: 158, y: 88, r: -35 },
           ].map((p, i) => (
             <g key={i} transform={`translate(${p.x} ${p.y}) rotate(${p.r})`}>
-              <rect x={-26} y={-12} width={52} height={24} rx={12} fill="#F7F4EE" stroke={INK} strokeWidth={3} />
-              <rect x={-26} y={-12} width={26} height={24} rx={12} fill="#FF5A4A" stroke={INK} strokeWidth={3} />
+              <rect x={-26} y={-12} width={52} height={24} rx={12} fill="#F7F4EE" stroke={tintInk('#F7F4EE')} strokeWidth={2} />
+              <rect x={-26} y={-12} width={26} height={24} rx={12} fill="#FF5A4A" stroke={tintInk('#FF5A4A')} strokeWidth={2} />
             </g>
           ))}
         </g>
@@ -892,13 +965,14 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
     case 'mug':
     case 'glass': {
       const isMug = it.kind === 'mug';
+      const mCol = col ?? (isMug ? '#F4EFE6' : '#BCE7F7');
       return (
         <g>
-          <circle cx={10} cy={14} r={82} fill="#000" opacity={0.25} />
-          {isMug ? <rect x={68} y={-18} width={38} height={36} rx={14} fill={col ?? '#F4EFE6'} stroke={INK} strokeWidth={4} /> : null}
-          <circle r={80} fill={col ?? (isMug ? '#F4EFE6' : '#BCE7F7')} stroke={INK} strokeWidth={4} />
+          <circle cx={12} cy={16} r={82} fill="#080B14" opacity={0.32} />
+          {isMug ? <rect x={68} y={-18} width={38} height={36} rx={14} fill={mCol} stroke={tintInk(mCol)} strokeWidth={2.4} /> : null}
+          <circle r={80} fill={mCol} stroke={tintInk(mCol)} strokeWidth={2.4} />
           <circle r={62} fill={isMug ? '#4A2C1B' : '#7BCBE8'} />
-          <path d="M -32 -28 A 46 46 0 0 1 24 -36" fill="none" stroke="#FFF" strokeWidth={6} strokeLinecap="round" opacity={0.45} />
+          <path d="M -32 -28 A 46 46 0 0 1 24 -36" fill="none" stroke="#FFF" strokeWidth={5} strokeLinecap="round" opacity={0.5} />
         </g>
       );
     }
@@ -908,14 +982,15 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
       const isCard = it.kind === 'card';
       const cardText = it.label ?? (isCard ? 'CARTE' : '100 €');
       const cardFit = fitMonoText(cardText, 252, 32, 13, 0);
+      const cCol = col ?? (isCard ? '#22304A' : '#65A868');
       return (
         <g>
-          <rect x={-145} y={-90} width={290} height={180} rx={16} fill="#000" opacity={0.25} transform="translate(10 14)" />
-          <rect x={-145} y={-90} width={290} height={180} rx={16} fill={col ?? (isCard ? '#22304A' : '#65A868')} stroke={INK} strokeWidth={4} />
+          <rect x={-145} y={-90} width={290} height={180} rx={16} fill="#080B14" opacity={0.32} transform="translate(12 16)" />
+          <rect x={-145} y={-90} width={290} height={180} rx={16} fill={cCol} stroke={tintInk(cCol)} strokeWidth={2.4} />
           {isCard ? (
-            <rect x={-110} y={-36} width={52} height={40} rx={6} fill="#F0C75E" stroke={INK} strokeWidth={2.5} />
+            <rect x={-110} y={-36} width={52} height={40} rx={6} fill="#F0C75E" stroke={tintInk('#F0C75E')} strokeWidth={1.8} />
           ) : (
-            <circle r={44} fill="#84C287" stroke={INK} strokeWidth={3} />
+            <circle r={44} fill="#84C287" stroke={tintInk('#84C287')} strokeWidth={2} />
           )}
           <text
             y={isCard ? 52 : 12}
@@ -936,8 +1011,8 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
     case 'clock':
       return (
         <g>
-          <circle cx={10} cy={14} r={104} fill="#000" opacity={0.25} />
-          <circle r={102} fill="#F7F4EE" stroke={INK} strokeWidth={8} />
+          <circle cx={12} cy={16} r={104} fill="#080B14" opacity={0.32} />
+          <circle r={102} fill="#FAF5EA" stroke={INK} strokeWidth={5.5} />
           {Array.from({ length: 12 }, (_, i) => {
             const a = (i / 12) * Math.PI * 2;
             return (
@@ -948,21 +1023,21 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
                 x2={Math.cos(a) * 90}
                 y2={Math.sin(a) * 90}
                 stroke={INK}
-                strokeWidth={i % 3 === 0 ? 5 : 2.5}
+                strokeWidth={i % 3 === 0 ? 4.2 : 2}
               />
             );
           })}
-          <line x1={0} y1={0} x2={26} y2={-44} stroke={INK} strokeWidth={7} strokeLinecap="round" />
+          <line x1={0} y1={0} x2={26} y2={-44} stroke={INK} strokeWidth={5.5} strokeLinecap="round" />
           <line
             x1={0}
             y1={0}
             x2={Math.cos(t * 0.12) * 68}
             y2={Math.sin(t * 0.12) * 68}
             stroke={BAD}
-            strokeWidth={4}
+            strokeWidth={3.2}
             strokeLinecap="round"
           />
-          <circle r={7} fill={INK} />
+          <circle r={6.5} fill={INK} />
         </g>
       );
 
@@ -971,11 +1046,12 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
     case 'box':
     default: {
       const boxFit = it.label ? fitMonoText(it.label, 224, 26, 13, 0) : null;
+      const xCol = col ?? '#F4EFE6';
       return (
         <g>
-          <rect x={-130} y={-150} width={260} height={300} rx={16} fill="#000" opacity={0.25} transform="translate(10 14)" />
-          <rect x={-130} y={-150} width={260} height={300} rx={16} fill={col ?? '#F4EFE6'} stroke={INK} strokeWidth={4} />
-          <rect x={-104} y={-120} width={208} height={168} rx={10} fill="#D6DFEB" stroke={INK} strokeWidth={3} />
+          <rect x={-130} y={-150} width={260} height={300} rx={16} fill="#080B14" opacity={0.32} transform="translate(12 16)" />
+          <rect x={-130} y={-150} width={260} height={300} rx={16} fill={xCol} stroke={tintInk(xCol)} strokeWidth={2.4} />
+          <rect x={-104} y={-120} width={208} height={168} rx={10} fill="#D6DFEB" stroke={tintInk('#D6DFEB')} strokeWidth={2} />
           {it.label && boxFit ? (
             <text
               y={98}
@@ -998,6 +1074,8 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
 
 /** A top-down macro insert of objects and reaching/pointing hands on a surface, 16:9 & 9:16 safe. Set `"size": "insert"` in episode.json. */
 export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: number; f?: number }> => {
+  const lampId = makeInsertId('ttLamp', spec.surface ?? 'wood');
+  const vigId = makeInsertId('ttVig', spec.surface ?? 'wood');
   const TabletopComp: React.FC<{ t: number; len: number; f?: number }> = ({ t, len }) => {
     const pal = SURFACE_PALETTE[spec.surface ?? 'wood'] ?? SURFACE_PALETTE.wood;
     const prog = clamp01(t / Math.max(1, len));
@@ -1007,20 +1085,39 @@ export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: num
 
     return (
       <g>
+        <defs>
+          <radialGradient id={lampId} cx="46%" cy="42%" r="54%">
+            <stop offset="0%" stopColor="#FFF0C4" stopOpacity={0.34} />
+            <stop offset="48%" stopColor={pal.accent} stopOpacity={0.14} />
+            <stop offset="100%" stopColor={pal.bg} stopOpacity={0} />
+          </radialGradient>
+          <radialGradient id={vigId} cx="50%" cy="46%" r="72%">
+            <stop offset="46%" stopColor="#080B14" stopOpacity={0} />
+            <stop offset="100%" stopColor="#080B14" stopOpacity={0.58} />
+          </radialGradient>
+        </defs>
         <g transform={`translate(${960 + panX} ${540 + panY}) scale(${zoom}) translate(-960 -540)`}>
           <rect x={VB.x - 160} y={VB.y - 160} width={VB.w + 320} height={VB.h + 320} fill={pal.bg} />
-          {[-420, -210, 0, 210, 420].map((dy, i) => (
-            <rect
-              key={i}
-              x={VB.x - 160}
-              y={540 + dy}
-              width={VB.w + 320}
-              height={8}
-              fill={pal.grain}
-              opacity={0.32}
-            />
+          {[-520, -340, -170, 0, 170, 340, 520].map((dy, i) => (
+            <g key={i}>
+              <rect
+                x={VB.x - 160}
+                y={540 + dy}
+                width={VB.w + 320}
+                height={i % 2 === 0 ? 5 : 3}
+                fill={pal.grain}
+                opacity={0.34}
+              />
+              <path
+                d={`M ${VB.x - 160} ${540 + dy + 46} Q 960 ${540 + dy + (i % 2 ? 32 : 62)} ${VB.x + VB.w + 160} ${540 + dy + 42}`}
+                fill="none"
+                stroke={pal.grain}
+                strokeWidth={2}
+                opacity={0.18}
+              />
+            </g>
           ))}
-          <ellipse cx={960} cy={540} rx={VB.w * 0.46} ry={VB.h * 0.42} fill={pal.accent} opacity={0.18} />
+          <rect x={VB.x - 160} y={VB.y - 160} width={VB.w + 320} height={VB.h + 320} fill={`url(#${lampId})`} />
 
           {spec.items.map((it, idx) => {
             const at = it.at ?? 0;
@@ -1075,6 +1172,10 @@ export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: num
             const side = h.side ?? 'bottom';
             const skin = h.skin ?? h.who?.skin ?? '#E9BE9A';
             const sleeve = h.sleeve ?? h.who?.cast?.over?.color ?? h.who?.cast?.top?.color ?? h.who?.jacket ?? '#2F3D5C';
+            const skinStroke = tintInk(skin);
+            const skinShade = shadeHex(skin, 0.85);
+            const sleeveStroke = tintInk(sleeve);
+            const sleeveShade = shadeHex(sleeve, 0.78);
 
             const isBookLike = (target as TabletopItemSpec)?.kind === 'diary' || (target as TabletopItemSpec)?.kind === 'book';
             const startX = side === 'left' ? VB.x - 140 : side === 'right' ? VB.x + VB.w + 140 : tx + (isBookLike ? 68 : 40);
@@ -1087,31 +1188,65 @@ export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: num
 
             return (
               <g key={idx} transform={`translate(${hx} ${hy}) rotate(${ang})`}>
-                <ellipse cx={8} cy={40} rx={52} ry={160} fill="#000" opacity={0.2} />
-                <ellipse cx={0} cy={0} rx={44} ry={52} fill={skin} stroke={INK} strokeWidth={4} />
-                {[-24, -8, 10, 26].map((fx, fIdx) => {
+                {/* Soft contact shadow on surface */}
+                <ellipse cx={12} cy={46} rx={54} ry={162} fill="#080B14" opacity={0.28} />
+                {/* Tapered natural thumb */}
+                <path
+                  d="M -34 12 Q -58 -6 -52 -30 Q -44 -42 -32 -30 Q -24 -14 -24 6 Z"
+                  fill={skin}
+                  stroke={skinStroke}
+                  strokeWidth={2.4}
+                  strokeLinejoin="round"
+                />
+                {/* Sculpted palm + wrist */}
+                <path
+                  d="M -38 42 Q -46 8 -40 -18 Q -32 -38 0 -40 Q 32 -38 40 -16 Q 45 10 38 42 Z"
+                  fill={skin}
+                  stroke={skinStroke}
+                  strokeWidth={2.4}
+                  strokeLinejoin="round"
+                />
+                {/* Subtle palm cel-shading along right edge */}
+                <path d="M 14 -36 Q 36 -30 39 -12 Q 43 10 36 40 L 14 40 Q 22 4 14 -36 Z" fill={skinShade} opacity={0.42} />
+                {/* Tapered natural fingers with subtle nail highlight */}
+                {[
+                  { fx: -25, len: 52, w: 14 },
+                  { fx: -8, len: 62, w: 15 },
+                  { fx: 10, len: 59, w: 14.5 },
+                  { fx: 26, len: 47, w: 13 },
+                ].map((fg, fIdx) => {
                   const spread = (fIdx - 1.5) * openK;
+                  const fl = h.action === 'point' && fIdx !== 1 ? fg.len * 0.54 : fg.len + openK * 4;
+                  const topY = -24 - fl;
+                  const hw = fg.w / 2;
+                  const tw = hw * 0.78;
+                  const cx = fg.fx + spread * 6;
                   return (
-                    <rect
-                      key={fIdx}
-                      x={fx - 8 + spread * 6}
-                      y={h.action === 'point' && fIdx !== 1 ? -46 : -78 - openK * 4}
-                      width={16}
-                      height={h.action === 'point' && fIdx !== 1 ? 34 : 58 + openK * 4}
-                      rx={8}
-                      fill={skin}
-                      stroke={INK}
-                      strokeWidth={3.5}
-                      transform={openK > 0 ? `rotate(${spread * 8} ${fx} -20)` : undefined}
-                    />
+                    <g key={fIdx} transform={openK > 0 ? `rotate(${spread * 8} ${fg.fx} -20)` : undefined}>
+                      <path
+                        d={`M ${cx - hw} -20 L ${cx - tw} ${topY + 8} Q ${cx} ${topY - 2} ${cx + tw} ${topY + 8} L ${cx + hw} -20 Z`}
+                        fill={skin}
+                        stroke={skinStroke}
+                        strokeWidth={2.3}
+                        strokeLinejoin="round"
+                      />
+                      <ellipse cx={cx} cy={topY + 9} rx={tw * 0.56} ry={4.2} fill="#FFF5EA" opacity={0.48} />
+                    </g>
                   );
                 })}
-                <rect x={-48} y={38} width={96} height={380} rx={28} fill={sleeve} stroke={INK} strokeWidth={4} />
+                {/* Ribbed cuff + tailored sleeve */}
+                <rect x={-48} y={38} width={96} height={380} rx={26} fill={sleeve} stroke={sleeveStroke} strokeWidth={2.6} />
+                <path d="M 16 40 L 46 40 L 46 416 L 16 416 Z" fill={sleeveShade} opacity={0.36} />
+                <rect x={-48} y={38} width={96} height={24} rx={10} fill={sleeveShade} opacity={0.42} />
+                {[-32, -16, 0, 16, 32].map((rx) => (
+                  <line key={rx} x1={rx} y1={40} x2={rx} y2={60} stroke={sleeveStroke} strokeWidth={1.6} opacity={0.35} />
+                ))}
               </g>
             );
           })}
         </g>
 
+        <rect x={VB.x - 20} y={VB.y - 20} width={VB.w + 40} height={VB.h + 40} fill={`url(#${vigId})`} pointerEvents="none" />
         {spec.stamp ? <StampCard {...spec.stamp} t={t} /> : null}
         {spec.tag ? <ValueTag {...spec.tag} t={t} /> : null}
       </g>
@@ -1131,6 +1266,21 @@ export type NarrativeLookDef = {
 };
 
 export const EPISODE_LOOKS: Record<string, NarrativeLookDef> = {
+  /** DA 1 Cinema Éclat — bright, colourful, sunlit indie-film vibrancy */
+  vibrant: {
+    grade: (lv) => `saturate(${1 + 0.14 * lv}) contrast(${1 + 0.06 * lv}) brightness(${1 + 0.02 * lv})`,
+  },
+
+  /** DA 1 Cinema Crépuscule — rich dramatic emotional depth with subtle warm-cool contrast */
+  drama: {
+    grade: (lv) => `saturate(${1 - 0.06 * lv}) contrast(${1 + 0.14 * lv}) brightness(${1 - 0.05 * lv})`,
+    Overlay: () => (
+      <g pointerEvents="none">
+        <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} fill="#0D162E" opacity={0.08} />
+      </g>
+    ),
+  },
+
   /** Warm desaturated flashback / memory look */
   memory: {
     grade: (lv) => `saturate(${1 - 0.42 * lv}) sepia(${0.28 * lv}) contrast(${1 + 0.05 * lv})`,
@@ -1861,7 +2011,7 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
             opacity={0.34 - 0.08 * (1 - dropP)}
           />
           {/* Polaroid frame */}
-          <rect x={-cardW / 2} y={-cardH / 2} width={cardW} height={cardH} rx={10} fill="#FAF6EE" stroke={INK} strokeWidth={4.5} />
+          <rect x={-cardW / 2} y={-cardH / 2} width={cardW} height={cardH} rx={10} fill="#FAF6EE" stroke={tintInk('#FAF6EE')} strokeWidth={2.6} />
 
           {/* Masking tape accent */}
           <rect x={-76} y={-cardH / 2 - 18} width={152} height={38} rx={4} fill="#F2E2B6" opacity={0.78} transform="rotate(-2)" />
@@ -1895,7 +2045,7 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
               opacity={0.12}
             />
           </g>
-          <rect x={-photoW / 2} y={photoTop} width={photoW} height={photoH} rx={6} fill="none" stroke={INK} strokeWidth={3} />
+          <rect x={-photoW / 2} y={photoTop} width={photoW} height={photoH} rx={6} fill="none" stroke={tintInk('#D0C4B4')} strokeWidth={2.2} />
 
           {/* Caption */}
           {captionLines.map((line, i) => {
@@ -1905,8 +2055,9 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
                 key={i}
                 y={photoTop + photoH + 62 + i * 42}
                 textAnchor="middle"
-                fontFamily={DISPLAY_FONT}
+                fontFamily={SERIF_FONT}
                 fontWeight={700}
+                fontStyle="italic"
                 fontSize={capFit.fontSize}
                 fill={INK}
                 textLength={capFit.textLength}

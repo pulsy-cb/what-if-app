@@ -197,27 +197,58 @@ const fxAt = (tl: Timeline, f: number): FxState => {
   return { flash, x, y, scale, blurPx, glitch, vigPulse, freezeAt, blackout };
 };
 
-/** Crisp vignette, subtle film grain, plus dynamic tension vignette pulse & chromatic glitch scanlines. */
-const Grade: React.FC<{ f: number; grain: boolean; vignette: boolean; vigPulse?: number; glitch?: number }> = ({
+/** DA 1 Cinema Éclat envelope: indigo-slate filmic vignette, authentic 16mm monochrome grain, optional subtitle scrim, & glitch/pulse FX. */
+const Grade: React.FC<{ f: number; grain: boolean; vignette: boolean; vigPulse?: number; glitch?: number; hasSubtitles?: boolean }> = ({
   f,
   grain,
   vignette,
   vigPulse = 0,
   glitch = 0,
+  hasSubtitles = false,
 }) => (
   <svg width={STUDIO.width} height={STUDIO.height} viewBox={VIEW_BOX} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
     <defs>
-      <radialGradient id="epVig" cx="50%" cy="50%" r="75%">
-        <stop offset="55%" stopColor="#000" stopOpacity={0} />
-        <stop offset="100%" stopColor="#000" stopOpacity={Math.min(0.82, 0.2 + vigPulse * 0.6)} />
+      <radialGradient id="epVig" cx="50%" cy="46%" r="76%">
+        <stop offset="52%" stopColor="#090C16" stopOpacity={0} />
+        <stop offset="86%" stopColor="#090C16" stopOpacity={Math.min(0.45, 0.1 + vigPulse * 0.28)} />
+        <stop offset="100%" stopColor="#090C16" stopOpacity={Math.min(0.84, 0.28 + vigPulse * 0.56)} />
       </radialGradient>
+      <linearGradient id="epTopShade" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#0C1120" stopOpacity={0.18} />
+        <stop offset="100%" stopColor="#0C1120" stopOpacity={0} />
+      </linearGradient>
+      <linearGradient id="epSubScrim" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#090C16" stopOpacity={0} />
+        <stop offset="44%" stopColor="#090C16" stopOpacity={0.26} />
+        <stop offset="100%" stopColor="#090C16" stopOpacity={0.48} />
+      </linearGradient>
       <filter id="epGrain" x="0" y="0" width="100%" height="100%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves={2} seed={Math.floor(f / 2) % 97} />
-        <feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.015 0" />
+        <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves={2} seed={Math.floor(f / 2) % 97} />
+        <feColorMatrix type="saturate" values="0" />
+        <feComponentTransfer>
+          <feFuncA type="linear" slope={0.055} />
+        </feComponentTransfer>
       </filter>
     </defs>
-    {vignette || vigPulse > 0 ? <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} fill="url(#epVig)" /> : null}
-    {grain ? <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} filter="url(#epGrain)" /> : null}
+    {vignette || vigPulse > 0 ? (
+      <g>
+        <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h} fill="url(#epVig)" />
+        <rect x={VB.x} y={VB.y} width={VB.w} height={VB.h * 0.16} fill="url(#epTopShade)" />
+      </g>
+    ) : null}
+    {hasSubtitles ? (
+      <rect x={VB.x} y={VB.y + VB.h * 0.56} width={VB.w} height={VB.h * 0.44} fill="url(#epSubScrim)" />
+    ) : null}
+    {grain ? (
+      <rect
+        x={VB.x}
+        y={VB.y}
+        width={VB.w}
+        height={VB.h}
+        filter="url(#epGrain)"
+        style={{ mixBlendMode: 'overlay' }}
+      />
+    ) : null}
     {glitch > 0.02 ? (
       <g opacity={glitch * 0.65}>
         {[0, 1, 2, 3, 4].map((i) => {
@@ -279,7 +310,7 @@ export const Episode: React.FC<EpisodeProps> = ({ timeline: tl, shots, looks = {
       ) : (
         <AbsoluteFill style={{ backgroundColor: '#05040A' }} />
       )}
-      <Grade f={f} grain={grain} vignette={vignette} vigPulse={vigPulse} glitch={glitch} />
+      <Grade f={f} grain={grain} vignette={vignette} vigPulse={vigPulse} glitch={glitch} hasSubtitles={Boolean(tl.subtitles?.length)} />
       {def?.Overlay && run && !blackout ? (
         <svg width={STUDIO.width} height={STUDIO.height} viewBox={VIEW_BOX} style={{ position: 'absolute', inset: 0, opacity: lv }}>
           <def.Overlay f={f} lv={lv} p={clamp((f - run.a) / Math.max(1, run.b - run.a))} n={run.n} />

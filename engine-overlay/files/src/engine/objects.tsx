@@ -4,8 +4,8 @@ import React from 'react';
 // same drawing for a handRProp / handLProp slot or for `props` on a piece. Drawn in the hand's own space: the palm is
 // at (0, 10), y grows away from the wrist, about 11 units is half a hand. Flat fills, one dark line, like the people.
 
-const INK = '#1F1B2E';
-const SW = 4;
+const INK = '#2C1F26';
+const SW = 2.4;
 
 export type HeldName = 'phone' | 'handset' | 'bag' | 'paper' | 'crumpled' | 'cup' | 'keys' | 'book' | 'pen' | 'folder' | 'box' | 'tray' | 'plate' | 'bottle' | 'bucket' | 'glass' | 'mic' | 'money' | 'letter' | 'key' | 'contract' | 'pills';
 export const HELD_NAMES: HeldName[] = ['phone', 'handset', 'bag', 'paper', 'crumpled', 'cup', 'keys', 'book', 'pen', 'folder', 'box', 'tray', 'plate', 'bottle', 'bucket', 'glass', 'mic', 'money', 'letter', 'key', 'contract', 'pills'];

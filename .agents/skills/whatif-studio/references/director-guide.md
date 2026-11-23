@@ -1,7 +1,7 @@
 # What If Studio — Complete 2D Director & Engine Guide
 
 ## shot(): describe a shot, the engine draws it (the default in this project)
-import { shot, phoneShot, tabletopShot, place, cast, definePiece } from '../../engine';
+import { shot, phoneShot, tabletopShot, place, cast, definePiece, DA_THEME, daInk, daShade, daStroke } from '../../engine';
 
 const ROOM = place('classroom', { mood: 'day', slots: { board: <text y={20} textAnchor="middle" fontSize={64} fill="#EDE8DE">x = 2y + 3</text> } });
 const LOU = cast({ seed: 'lou', body: 'teen', kind: 'fem', hair: 'long', outfit: ['hoodie:rose', 'jeans'] });
@@ -64,7 +64,9 @@ Once the board exists, the card of a coded shot is frozen: when a check says the
   - `tag` on numbers/amounts/key facts (`accent="tag"`): `tag: { text: '15 000 €', sub?: 'FACTURE', mark?: 'x' | 'check', at?: 12 }` or animated counter `tag: { count: { from: 0, to: 15000, suffix: ' €', dur: 24 }, at: 8 }`.
   - `burst` on sudden twists: `burst: { at: 16, dur?: 16 }` (radial frame-edge impact lines).
   - `overlay: (t, len) => <g>…</g>`: screen-space overlays (`Toast`, `HudChip`, `Gauge`, `Dial` from `../../engine`).
-  - Episode colour-grade `look` in `episode.json.edit`: `"look": "memory" | "tension" | "revelation" | "nightmare" | "rewind"` shifts the grade on flashbacks, panic beats, or twists.
+  - Episode colour-grade `look` in `episode.json.edit`: `"look": "vibrant" | "drama" | "memory" | "tension" | "revelation" | "nightmare" | "rewind"` shifts the grade (`"vibrant"` for colourful dynamic daylight, `"drama"` for emotional twilight, plus flashbacks/tension/twists). Optional `tilt: -3.5` (Dutch angle in degrees) is available on `shot({ tilt })` and `beats: [{ at, tilt }]`.
+- **Studio Art Direction (« Cinéma Éclat / Crépuscule ») — mandatory cohesion for custom SVG**:
+  - Whenever you draw custom SVG in `extra`, `behind`, `hold.node`, `props.node`, `definePiece`, or `slots`, ALWAYS style shapes with `{...daStroke(fillColor, 'prop')}` (or `stroke={daInk(fillColor)} strokeWidth={2.2}` + `daShade(fillColor)` cel-shading) from `../../engine` — NEVER heavy `#000`/`#1A1230` `strokeWidth={4}` outlines that clash with the studio's fine tinted-line characters and sets.
 **Multi-wall perspectives, OTS/POV, angles & inserts**
 - `view`: `'front'` (back wall) | `'reverse'` (opposite wall: true champ/contrechamp) | `'3/4-left'` & `'3/4-right'` (diagonal 3/4 room perspective opening a side wall) | `'left'` & `'right'` (90-degree side walls, ideal for corridors, entrances and lateral walks). People keep their `at`; the engine places the furniture. **`yaw` is always read on screen, in every view**: 0 faces the viewer, 0.4 looks toward screen-right, a back is something you ask for (`yaw: 1.6`) — so in `reverse` the opposite wall is behind people whose faces you still see. From a side wall (`left` / `right`) two people standing side by side end up one behind the other: use those for one person, or people at different `w`. Outdoors `left` / `right` render as the diagonal views. In a dialogue, mix `view: 'front'`, `'3/4-left'`, `'3/4-right'` and `cam: 'ots'` (over the interlocutor's blurred shoulder). Use `zone: 'window' | 'door' | 'sofa' | 'counter'` to isolate sub-areas when several shots stay in one room.
 - `angle: 'low'` (looking up: the person looms, for power or threat) or `'high'` (looking down: small, alone, crushed); also as a camera beat. Use one whenever the shot list says "low angle" or "high angle".

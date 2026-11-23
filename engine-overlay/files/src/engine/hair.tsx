@@ -1,4 +1,5 @@
 import React from 'react';
+import { tintInk } from './wardrobe';
 
 // The hairstyles the rig's own head does not have. Each is two layers, `behind` the head and `over` it, drawn for the
 // front, for a profile facing screen-right (the caller mirrors for the left) and for the back. Three-quarter uses the front.
@@ -389,9 +390,10 @@ const WovenBraid: React.FC<{ x: number; y0: number; len?: number; color: string;
   }
   const yTip = y0 + len;
   const outline = `${ptsL.join(' ')} Q ${x.toFixed(1)} ${(yTip + 16).toFixed(1)} ${(x + 5).toFixed(1)} ${yTip.toFixed(1)} ${ptsR.join(' ')} Z`;
+  const hLine = tintInk(line, color);
   return (
     <g>
-      <path d={outline} fill={color} stroke={line} strokeWidth={3} strokeLinejoin="round" />
+      <path d={outline} fill={color} stroke={hLine} strokeWidth={2.1} strokeLinejoin="round" />
       {[0, 1, 2, 3].map((i) => {
         const yy = y0 + (i + 0.5) * step;
         const w = 9 - i * 1.1;
@@ -399,20 +401,21 @@ const WovenBraid: React.FC<{ x: number; y0: number; len?: number; color: string;
           <path
             key={i}
             d={`M ${(x - w + 1).toFixed(1)} ${(yy - 3).toFixed(1)} Q ${x.toFixed(1)} ${(yy + 5).toFixed(1)} ${(x + w - 1).toFixed(1)} ${(yy - 3).toFixed(1)}`}
-            stroke={line}
-            strokeWidth={1.8}
+            stroke={hLine}
+            strokeWidth={1.5}
             fill="none"
             opacity={0.55}
             strokeLinecap="round"
           />
         );
       })}
-      <rect x={x - 6.5} y={yTip - 4} width={13} height={5.5} rx={2.5} fill={line} opacity={0.85} />
+      <rect x={x - 6.5} y={yTip - 4} width={13} height={5.5} rx={2.5} fill={hLine} opacity={0.85} />
     </g>
   );
 };
 
 export const HairLayer: React.FC<{ style: string; view: View; part: Part; color: string; line: string; yaw?: number }> = ({ style, view, part, color, line, yaw = 0 }) => {
+  const hLine = tintInk(line, color);
   const v2 = V2_CUTS[style];
   if (v2) {
     if (style === 'high-bun' && part === 'behind') {
@@ -424,8 +427,8 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const rot = -bx * 0.24;
       return (
         <g transform={`translate(${bx.toFixed(1)} ${(Y + by).toFixed(1)}) rotate(${rot.toFixed(1)})`}>
-          <path d={BUN_MASS_V2} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          <path d={BUN_SHADE_V2} fill="#fff0d8" opacity={0.16} />
+          <path d={BUN_MASS_V2} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          <path d={BUN_SHADE_V2} fill="#FFF4D8" opacity={0.24} />
         </g>
       );
     }
@@ -442,9 +445,9 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
         const sx = view === 'profile' ? 1 : (0.72 + 0.28 * sinFold) * (side < 0 ? 1 : -1);
         return (
           <g transform={`translate(${bx.toFixed(1)} ${(Y + by).toFixed(1)}) scale(${sx.toFixed(3)} 1)`}>
-            <path d={PONYTAIL_MASS_V2} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-            <path d={PONYTAIL_SHADE_V2} fill="#fff0d8" opacity={0.16} />
-            <ellipse cx={-2} cy={-4} rx={7} ry={9} fill={line} opacity={0.85} />
+            <path d={PONYTAIL_MASS_V2} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+            <path d={PONYTAIL_SHADE_V2} fill="#FFF4D8" opacity={0.24} />
+            <ellipse cx={-2} cy={-4} rx={7} ry={9} fill={hLine} opacity={0.85} />
           </g>
         );
       }
@@ -453,13 +456,13 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const art = v2[angle] ?? v2.front;
       return (
         <g transform={`translate(0 ${Y})`}>
-          <path d={art.over} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          {art.shade ? <path d={art.shade} fill="#fff0d8" opacity={0.16} /> : null}
+          <path d={art.over} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          {art.shade ? <path d={art.shade} fill="#FFF4D8" opacity={0.24} /> : null}
           {view === 'back' ? (
             <g transform="translate(0 -12)">
-              <path d={PONYTAIL_BACK_V2} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-              <path d="M -8 4 Q -14 38 -8 72 Q -2 40 -2 4 Z" fill="#fff0d8" opacity={0.16} />
-              <rect x={-13} y={-22} width={26} height={9} rx={4.5} fill={line} opacity={0.85} />
+              <path d={PONYTAIL_BACK_V2} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+              <path d="M -8 4 Q -14 38 -8 72 Q -2 40 -2 4 Z" fill="#FFF4D8" opacity={0.24} />
+              <rect x={-13} y={-22} width={26} height={9} rx={4.5} fill={hLine} opacity={0.85} />
             </g>
           ) : null}
         </g>
@@ -475,8 +478,8 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
         const by = view === 'profile' ? -36 : -66 + sinFold * 28;
         return (
           <g transform={`translate(${bx.toFixed(1)} ${(Y + by).toFixed(1)})`}>
-            <path d={BUN_LOW_V2} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-            <path d="M-16-8Q-2-20 16-14Q2-10-16-8Z" fill="#fff0d8" opacity={0.16} />
+            <path d={BUN_LOW_V2} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+            <path d="M-16-8Q-2-20 16-14Q2-10-16-8Z" fill="#FFF4D8" opacity={0.24} />
           </g>
         );
       }
@@ -484,13 +487,13 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const art = v2[angle] ?? v2.front;
       return (
         <g transform={`translate(0 ${Y})`}>
-          <path d={art.over} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          {art.shade ? <path d={art.shade} fill="#fff0d8" opacity={0.16} /> : null}
+          <path d={art.over} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          {art.shade ? <path d={art.shade} fill="#FFF4D8" opacity={0.24} /> : null}
           {view === 'back' ? (
             <g transform="translate(0 -24)">
-              <path d={BUN_LOW_V2} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-              <path d="M-16-8Q-2-20 16-14Q2-10-16-8Z" fill="#fff0d8" opacity={0.16} />
-              <rect x={-16} y={14} width={32} height={6.5} rx={3} fill={line} opacity={0.8} />
+              <path d={BUN_LOW_V2} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+              <path d="M-16-8Q-2-20 16-14Q2-10-16-8Z" fill="#FFF4D8" opacity={0.24} />
+              <rect x={-16} y={14} width={32} height={6.5} rx={3} fill={hLine} opacity={0.8} />
             </g>
           ) : null}
         </g>
@@ -518,8 +521,8 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const art = v2[angle] ?? v2.front;
       return (
         <g transform={`translate(0 ${Y})`}>
-          <path d={art.over} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          {art.shade ? <path d={art.shade} fill="#fff0d8" opacity={0.16} /> : null}
+          <path d={art.over} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          {art.shade ? <path d={art.shade} fill="#FFF4D8" opacity={0.24} /> : null}
           {view === 'back' ? (
             <>
               <WovenBraid x={-26} y0={28} len={78} color={color} line={line} />
@@ -532,8 +535,8 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
     if (style === 'bunches') {
       const puff = (cx: number, cy: number, k = 1) => (
         <g key={`${cx}-${cy}`} transform={`translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${k.toFixed(2)})`}>
-          <path d="M-20 14Q-30 0-22-16Q-8-28 10-22Q28-18 26 2Q24 18 8 22Q-8 24-20 14Z" fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          <path d="M-12-8Q0-18 14-12Q2-8-12-8Z" fill="#fff0d8" opacity={0.16} />
+          <path d="M-20 14Q-30 0-22-16Q-8-28 10-22Q28-18 26 2Q24 18 8 22Q-8 24-20 14Z" fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          <path d="M-12-8Q0-18 14-12Q2-8-12-8Z" fill="#FFF4D8" opacity={0.24} />
         </g>
       );
       if (part === 'behind') {
@@ -546,8 +549,8 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const art = v2[angle] ?? v2.front;
       return (
         <g transform={`translate(0 ${Y})`}>
-          <path d={art.over} fill={color} stroke={line} strokeWidth={3.2} strokeLinejoin="round" />
-          {art.shade ? <path d={art.shade} fill="#fff0d8" opacity={0.16} /> : null}
+          <path d={art.over} fill={color} stroke={hLine} strokeWidth={2.2} strokeLinejoin="round" />
+          {art.shade ? <path d={art.shade} fill="#FFF4D8" opacity={0.24} /> : null}
           {view === 'back' ? <>{puff(-58, -24, 0.95)}{puff(58, -24, 0.95)}</> : null}
         </g>
       );
@@ -562,13 +565,13 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
       const d = part === 'over' ? art.over : art.behind!;
       return (
         <g transform={`translate(0 ${Y})`}>
-          <path d={d} fill={color} stroke={line} strokeWidth={style === 'buzz' ? 2.4 : 3.2} strokeLinejoin="round" />
-          {part === 'over' && art.shade ? <path d={art.shade} fill="#fff0d8" opacity={0.16} /> : null}
+          <path d={d} fill={color} stroke={hLine} strokeWidth={style === 'buzz' ? 1.8 : 2.2} strokeLinejoin="round" />
+          {part === 'over' && art.shade ? <path d={art.shade} fill="#FFF4D8" opacity={0.24} /> : null}
         </g>
       );
     }
   }
-  const st = { fill: color, stroke: line, strokeWidth: 3.5, strokeLinejoin: 'round' as const };
+  const st = { fill: color, stroke: hLine, strokeWidth: 2.2, strokeLinejoin: 'round' as const };
   const flat = { fill: color };
   const path = (d: string) => <path d={d} {...st} />;
   const cap = view === 'front' ? path(CAP_FRONT) : view === 'profile' ? path(CAP_SIDE) : path(BOWL);
@@ -578,11 +581,11 @@ export const HairLayer: React.FC<{ style: string; view: View; part: Part; color:
     part === 'over' && style !== 'buzz' && style !== 'hijab' ? (
       <path
         d={view === 'profile' ? `M -10 ${Y - 56} Q 18 ${Y - 62} 36 ${Y - 46}` : `M -34 ${Y - 52} Q -10 ${Y - 64} 16 ${Y - 58}`}
-        stroke="#FFF8E8"
-        strokeWidth={5}
+        stroke="#FFF6DF"
+        strokeWidth={4.5}
         strokeLinecap="round"
         fill="none"
-        opacity={0.18}
+        opacity={0.26}
       />
     ) : null;
   const layer = ((): React.ReactNode => {

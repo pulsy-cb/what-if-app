@@ -7886,3 +7886,79 @@ test('Lot 10 — voice-clear SFX ducking, fast --remix-audio, dynamic insert pan
   assert.match(appJs, /feedback-card/);
   assert.match(appJs, /--remix-audio/);
 });
+
+test('DA 1 Cinéma Éclat / Crépuscule — theme tokens, cinema subtitles/grain, ceiling depth, Dutch tilt, fine tinted characters & guide cohesion', async () => {
+  const ts = await import('typescript');
+  const { applyEngineOverlay } = await import('../dist/tools/engine-overlay.js');
+  const { SHOT_GUIDE } = await import('../dist/orchestrator/director-guide.js');
+  const { reviewerSystemPrompt } = await import('../dist/orchestrator/reviewer.js');
+
+  const engDir = path.resolve('engine-overlay/files/src/engine');
+
+  // 1. Transpile & verify theme.ts helpers (daInk, daShade, daStroke, daMoodFrom, DA_THEME)
+  const themeSrc = fs.readFileSync(path.join(engDir, 'theme.ts'), 'utf8');
+  const themeJs = ts.default.transpileModule(themeSrc, {
+    compilerOptions: { module: ts.default.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const themeMod = { exports: {} };
+  new Function('exports', 'require', 'module', themeJs)(themeMod.exports, () => ({}), themeMod);
+  const { DA_THEME, daInk, daShade, daHighlight, daStroke, daMoodFrom } = themeMod.exports;
+  assert.equal(DA_THEME.name, 'cinema-eclat');
+  assert.equal(DA_THEME.strokes.prop, 2.2);
+  assert.match(daInk('#E87D55'), /^#[0-9a-f]{6}$/i);
+  assert.notEqual(daInk('#E87D55'), daInk('#3A84B8'), 'daInk harmonizes contour colour with shape fill');
+  assert.match(daShade('#E87D55', 'drama'), /^#[0-9a-f]{6}$/i);
+  assert.match(daHighlight('#3A84B8'), /^#[0-9a-f]{6}$/i);
+  const st = daStroke('#D98B4E', 'prop');
+  assert.equal(st.strokeWidth, 2.2);
+  assert.equal(st.strokeLinejoin, 'round');
+  assert.equal(daMoodFrom('dusk'), 'drama');
+  assert.equal(daMoodFrom('night'), 'tension');
+  assert.equal(daMoodFrom('day'), 'vibrant');
+
+  // 2. Engine overlay installs theme.ts and exports it from index.ts without altering legacy rig..ui ordering
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-da1-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'src', 'engine'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'engine', 'index.ts'), "export * from './rig';\nexport * from './furnish';\nexport * from './ui';\n");
+    const rep = applyEngineOverlay(dir);
+    assert.ok(rep.added.includes('src/engine/theme.ts'), 'overlay copies theme.ts');
+    const idx = fs.readFileSync(path.join(dir, 'src', 'engine', 'index.ts'), 'utf8');
+    assert.match(idx, /export \* from '\.\/ui';\nexport \* from '\.\/theme';/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 3. Cinema envelope, Noto Serif subtitles, vibrant/drama EPISODE_LOOKS, ceiling depth, Dutch tilt, fine tinted lineart
+  const epSrc = fs.readFileSync(path.join(engDir, 'episode.tsx'), 'utf8');
+  assert.match(epSrc, /id="epSubScrim"/);
+  assert.match(epSrc, /mixBlendMode:\s*'overlay'/);
+
+  const subSrc = fs.readFileSync(path.join(engDir, 'subtitles.tsx'), 'utf8');
+  assert.match(subSrc, /Noto Serif/);
+  assert.match(subSrc, /fontStyle:\s*sem \? 'italic' : 'normal'/);
+
+  const accSrc = fs.readFileSync(path.join(engDir, 'accents.tsx'), 'utf8');
+  assert.match(accSrc, /\bvibrant:\s*\{/);
+  assert.match(accSrc, /\bdrama:\s*\{/);
+  assert.match(accSrc, /HAND_FONT = "'Kalam'/);
+
+  const roomsSrc = fs.readFileSync(path.join(engDir, 'rooms.tsx'), 'utf8');
+  assert.match(roomsSrc, /ceil_\$\{skySuffix\}/);
+
+  const shotSrc = fs.readFileSync(path.join(engDir, 'shot.tsx'), 'utf8');
+  assert.match(shotSrc, /tilt\?: number/);
+  assert.match(shotSrc, /rotate\(\$\{tilt\}\)/);
+
+  const wardSrc = fs.readFileSync(path.join(engDir, 'wardrobe.tsx'), 'utf8');
+  assert.match(wardSrc, /const SW = 2\.2;/);
+
+  const personSrc = fs.readFileSync(path.join(engDir, 'person.tsx'), 'utf8');
+  assert.match(personSrc, /fill="#6A232B"/);
+
+  // 4. Director guide & reviewer enforce DA 1 custom-SVG cohesion
+  assert.match(SHOT_GUIDE, /daStroke/);
+  assert.match(SHOT_GUIDE, /Cinéma Éclat/);
+  assert.match(reviewerSystemPrompt('fr'), /Cinéma Éclat/);
+  assert.match(reviewerSystemPrompt('fr'), /daStroke/);
+});

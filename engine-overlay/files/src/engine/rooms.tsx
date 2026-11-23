@@ -31,19 +31,19 @@ export type Mood = 'day' | 'dusk' | 'night';
 const solid = (top: string, front: string, side: string): Solid => ({ top, front, side });
 export const MOODS: Record<Mood, RoomTokens> = {
   day: {
-    wall: '#EFE8D8', side: '#DDD4C0', ceiling: '#FBF8F0', floor: '#C4AE8E', floorLine: '#A89172', floorKind: 'tiles', trim: '#7A6852',
-    wood: solid('#E8BE7D', '#D4A15A', '#AE7E3E'), fabric: solid('#66A7C7', '#4E90B2', '#3B7494'), metal: '#929BA8',
-    sky: ['#5DB4F2', '#A8DCF8', '#EFF8EE'], frame: '#F7F4EC', curtain: '#D4BEA0', board: '#266350', boardFrame: '#9B7449', veil: 0.02, dust: 0.16, lamps: false,
+    wall: '#F2E6D0', side: '#DFCEB4', ceiling: '#EAE0CE', floor: '#C89F70', floorLine: '#A67F52', floorKind: 'tiles', trim: '#7A6248',
+    wood: solid('#E6B873', '#CF984E', '#A37033'), fabric: solid('#54A3C4', '#3E89AA', '#2C6985'), metal: '#8894A4',
+    sky: ['#3B9BE8', '#8AD0FA', '#F7F1DE'], frame: '#FAF5EC', curtain: '#D6B792', board: '#1F5C4A', boardFrame: '#9A6C40', veil: 0.03, dust: 0.2, lamps: false,
   },
   dusk: {
-    wall: '#5A4664', side: '#473650', ceiling: '#2D2238', floor: '#4D3D4E', floorLine: '#382B3A', floorKind: 'boards', trim: '#2B2032',
-    wood: solid('#A47154', '#86563E', '#5F3A2A'), fabric: solid('#6E6EA4', '#58588A', '#44446E'), metal: '#747088',
-    sky: ['#5E3B8A', '#ED8854', '#FFD07A'], frame: '#261D30', curtain: '#6B3B54', board: '#264A40', boardFrame: '#784E44', veil: 0.28, dust: 0.38, lamps: true,
+    wall: '#38465C', side: '#2A3548', ceiling: '#1B2333', floor: '#323446', floorLine: '#232433', floorKind: 'boards', trim: '#202636',
+    wood: solid('#AC754F', '#8D5A39', '#613B24'), fabric: solid('#5E749E', '#485B82', '#334363'), metal: '#737D94',
+    sky: ['#223254', '#865A76', '#F4A25E'], frame: '#212736', curtain: '#5B3E56', board: '#1E463F', boardFrame: '#784E3C', veil: 0.26, dust: 0.42, lamps: true,
   },
   night: {
-    wall: '#2D3F68', side: '#233254', ceiling: '#121A2E', floor: '#1E2A44', floorLine: '#151E33', floorKind: 'boards', trim: '#141D30',
-    wood: solid('#725C62', '#5A474E', '#403239'), fabric: solid('#4E629C', '#3E4F82', '#2F3D68'), metal: '#5D6A86',
-    sky: ['#071026', '#132859', '#284582'], frame: '#141626', curtain: '#343A64', board: '#1E3634', boardFrame: '#3A3E52', veil: 0.4, dust: 0.25, lamps: true,
+    wall: '#243559', side: '#1A2844', ceiling: '#0F172B', floor: '#18223A', floorLine: '#10182B', floorKind: 'boards', trim: '#121B2E',
+    wood: solid('#725A5C', '#584448', '#3E2F34'), fabric: solid('#465E96', '#364A7A', '#27375E'), metal: '#5A6988',
+    sky: ['#060D20', '#112550', '#294580'], frame: '#13192B', curtain: '#2F3862', board: '#1A3434', boardFrame: '#383E54', veil: 0.38, dust: 0.28, lamps: true,
   },
 };
 
@@ -534,9 +534,9 @@ Object.assign(PIECES, {
     ); } },
 });
 
-const OUT_DAY: Partial<RoomTokens> = { sky: ['#6FAEE3', '#B6DAF2', '#F2EEDC'], floor: '#8DBF6A', veil: 0.02, dust: 0.1, lamps: false };
-const OUT_DUSK: Partial<RoomTokens> = { sky: ['#4A3A7A', '#E08A5E', '#FFC27A'], floor: '#6A7A52', veil: 0.3, dust: 0.3, lamps: true };
-const OUT_NIGHT: Partial<RoomTokens> = { sky: ['#050914', '#0F1B3C', '#22335E'], floor: '#2E3A2E', veil: 0.5, dust: 0.2, lamps: true };
+const OUT_DAY: Partial<RoomTokens> = { sky: ['#3B9BE8', '#8FD0F8', '#F6EED8'], floor: '#7BB65E', veil: 0.02, dust: 0.14, lamps: false };
+const OUT_DUSK: Partial<RoomTokens> = { sky: ['#27345E', '#9C5E72', '#F5A664'], floor: '#586A4D', veil: 0.28, dust: 0.34, lamps: true };
+const OUT_NIGHT: Partial<RoomTokens> = { sky: ['#050A18', '#101F44', '#243A6B'], floor: '#27342E', veil: 0.48, dust: 0.22, lamps: true };
 export const OUTDOOR_MOODS: Record<Mood, Partial<RoomTokens>> = { day: OUT_DAY, dusk: OUT_DUSK, night: OUT_NIGHT };
 
 Object.assign(PLACES, {
@@ -1793,11 +1793,11 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
     const weather = opts.weather;
     const beamStyle =
       moodName === 'night'
-        ? { c0: '#A8CCFF', c1: '#7AA6F0', o0: 0.18, o1: 0.06 }
+        ? { c0: '#A8CCFF', c1: '#7AA6F0', o0: 0.22, o1: 0.07 }
         : moodName === 'dusk'
-          ? { c0: '#FFB86C', c1: '#FF8E4A', o0: 0.22, o1: 0.08 }
-          : { c0: '#FFF3C4', c1: '#FFE8A3', o0: 0.24, o1: 0.09 };
-    const lampConeColor = moodName === 'dusk' ? '#FFD59A' : '#FFE4B5';
+          ? { c0: '#FFC27A', c1: '#F59452', o0: 0.26, o1: 0.09 }
+          : { c0: '#FFF4C6', c1: '#FFE496', o0: 0.28, o1: 0.1 };
+    const lampConeColor = moodName === 'dusk' ? '#FFD79A' : '#FFE4B5';
     const clouds: readonly [number, number, number, number][] = [
       [120, 120, 1.15, 0.55],
       [620, 190, 0.9, 0.8],
@@ -1916,6 +1916,16 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
       ) : (
         <g>
           <defs>
+            <linearGradient id={`${id}ceil_${skySuffix}`} gradientUnits="userSpaceOnUse" x1={0} y1={r.back.y0 - 440} x2={0} y2={r.back.y0 + 18}>
+              <stop offset="0%" stopColor={moodName === 'day' ? '#4A3C32' : '#090D1A'} stopOpacity={moodName === 'day' ? 0.36 : 0.64} />
+              <stop offset="56%" stopColor={moodName === 'day' ? '#5E4E42' : '#0F1526'} stopOpacity={moodName === 'day' ? 0.16 : 0.3} />
+              <stop offset="100%" stopColor={moodName === 'day' ? '#6B5A4C' : '#0F1526'} stopOpacity={moodName === 'day' ? 0.04 : 0} />
+            </linearGradient>
+            <linearGradient id={`${id}wallG_${skySuffix}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={moodName === 'day' ? '#FFF6DD' : '#18223A'} stopOpacity={moodName === 'day' ? 0.14 : 0.24} />
+              <stop offset="65%" stopColor={moodName === 'day' ? '#FFE9B8' : '#0F1526'} stopOpacity={0} />
+              <stop offset="100%" stopColor="#1B1624" stopOpacity={moodName === 'day' ? 0.12 : 0.24} />
+            </linearGradient>
             {windows.map((x, i) => (
               <linearGradient key={`wbg${i}`} id={`${id}wbeam_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={beamStyle.c0} stopOpacity={beamStyle.o0} />
@@ -1926,16 +1936,26 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
             {(moodName === 'dusk' || moodName === 'night')
               ? lamps.map((_, i) => (
                   <linearGradient key={`lcg${i}`} id={`${id}lcone_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={lampConeColor} stopOpacity={0.18} />
-                    <stop offset="55%" stopColor={lampConeColor} stopOpacity={0.07} />
+                    <stop offset="0%" stopColor={lampConeColor} stopOpacity={0.22} />
+                    <stop offset="55%" stopColor={lampConeColor} stopOpacity={0.08} />
                     <stop offset="100%" stopColor={lampConeColor} stopOpacity={0} />
                   </linearGradient>
                 ))
               : null}
           </defs>
           <RoomShell r={r} id={id} wall={T.wall} side={T.side} floorC={T.floor} ceiling={T.ceiling} lines={T.floorLine} floor={T.floorKind} />
-          {/* soften the back-wall noise texture without flattening the side-wall depth gradients */}
+          {/* DA 1 architectural ceiling depth & subtle perspective beams so tall 9:16 and low-angle frames never show a stark flat white void */}
+          <rect x={-1500} y={-1500} width={5000} height={1500 + r.back.y0 + 16} fill={`url(#${id}ceil_${skySuffix})`} pointerEvents="none" />
+          <g pointerEvents="none" opacity={moodName === 'day' ? 0.1 : 0.16}>
+            {[0.25, 0.5, 0.75].map((u) => {
+              const a = r.P(u, 0, 0);
+              const b = r.P(u, 0, 1);
+              return <line key={`cb${u}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={T.trim} strokeWidth={4} />;
+            })}
+          </g>
+          {/* soften the back-wall noise texture and add directional top-to-bottom light falloff */}
           <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={r.back.y1 - r.back.y0} fill={T.wall} opacity={0.45} />
+          <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={r.back.y1 - r.back.y0} fill={`url(#${id}wallG_${skySuffix})`} pointerEvents="none" />
           {/* Architectural back-wall finish: wainscot, ceramic tiles, brick, wallpaper stripes, cabin panels, concrete */}
           {(() => {
             const ws = opts.wallStyle ?? base.wallStyle ?? 'plain';

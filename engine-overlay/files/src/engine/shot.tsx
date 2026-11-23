@@ -59,8 +59,8 @@ export type PersonBeat = {
   /** pose fields from this frame on (over `act`), until another beat gives a pose: { armR: { a: 128, b: 124 }, tilt: -2 } */
   pose?: Record<string, unknown>;
 };
-/** from frame `at`, the camera changes: another size, another person, a reverse/side-angle cut, a zone shift, or a shake */
-export type CamBeat = { at: number; cam?: CamSpec; on?: number; shake?: number; angle?: 'low' | 'high' | 'level'; view?: PlaceView; zone?: string; cut?: boolean };
+/** from frame `at`, the camera changes: another size, another person, a reverse/side-angle cut, a zone shift, a Dutch tilt, or a shake */
+export type CamBeat = { at: number; cam?: CamSpec; on?: number; shake?: number; angle?: 'low' | 'high' | 'level'; view?: PlaceView; zone?: string; cut?: boolean; tilt?: number };
 export type PersonSpec = {
   who: PersonLook;
   /** turn toward this person (index in people); the eyes go there too */ look?: number;
@@ -119,6 +119,8 @@ export type ShotSpec = {
   foreground?: ForegroundSpec;
   /** 'low': the camera looks up, the person looms and the ceiling shows; 'high': it looks down, the person shrinks over the floor */
   angle?: 'low' | 'high';
+  /** Optional Dutch-angle camera roll in degrees (e.g. -3.5 or 3.5 for tension/impact beats; 0 by default) */
+  tilt?: number;
   /** camera changes during the shot: a punch-in on the key word, a switch to the other person, a shake */ beats?: CamBeat[];
   people?: PersonSpec[];
   duo?: DuoSpec;
@@ -188,7 +190,11 @@ export const frameOn = (size: CamSize, p: { x: number; y: number; scale: number 
   return { x: p.x + look * lookRoom, y: p.y - 378 * s * c.chest + (PORTRAIT ? 40 / zoom : 0), zoom };
 };
 
-const camT = (cx: number, cy: number, z: number) => `translate(960 540) scale(${z}) translate(${-cx} ${-cy})`;
+const camT = (cx: number, cy: number, z: number, tilt = 0) => {
+  const tiltZoom = tilt ? 1 + Math.min(0.18, Math.abs(tilt) * 0.016) : 1;
+  const tiltPrefix = tilt ? `translate(960 540) rotate(${tilt}) scale(${tiltZoom.toFixed(4)}) translate(-960 -540) ` : '';
+  return `${tiltPrefix}translate(960 540) scale(${z}) translate(${-cx} ${-cy})`;
+};
 
 const legsOf = (p: { who: PersonLook }) => bodyOf((p.who as { cast?: { body?: never } }).cast?.body);
 
@@ -387,11 +393,13 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     let camCut = false;
     let shake = 0;
     let angle: 'low' | 'high' | 'level' = spec.angle ?? 'level';
+    let tiltNow = spec.tilt ?? 0;
     let viewNow: PlaceView = spec.view ?? 'front';
     let zoneNow: string | undefined = spec.zone;
     for (const b of sortBeats(spec.beats)) {
       if (b.at > t) break;
       if (b.angle) angle = b.angle;
+      if (b.tilt !== undefined) tiltNow = b.tilt;
       const viewChanged = b.view !== undefined && b.view !== viewNow;
       if (b.view) viewNow = b.view;
       const zoneChanged = b.zone !== undefined && b.zone !== zoneNow;
@@ -765,7 +773,7 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     return (
       <g>
       <defs><filter id={blurSoftId} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={1.4} /></filter></defs>
-      <g transform={camT(base.x + panX + jolt.x / zoom, base.y + panY + lift * viewH + jolt.y / zoom, zoom)}>
+      <g transform={camT(base.x + panX + jolt.x / zoom, base.y + panY + lift * viewH + jolt.y / zoom, zoom, tiltNow)}>
       <g transform={angleT}>
         <Stage ground={pl.ground} t={t} focus={focus}>
           <g filter={shellFilter}>
@@ -1241,8 +1249,10 @@ export const phoneShot = (spec: PhoneSpec): React.FC<ShotProps> => {
           </radialGradient>
         </defs>
         <g transform={`translate(960 540) scale(${zoom}) translate(-960 -540) rotate(${tilt} ${cx} ${cy})`}>
-          <rect x={cx - W / 2 + 14} y={cy - H / 2 + 22} width={W} height={H} rx={W * 0.12} fill="#000" opacity={0.35} />
-          <rect x={cx - W / 2} y={cy - H / 2} width={W} height={H} rx={W * 0.12} fill={spec.case ?? '#1F2430'} />
+          {/* Soft ambient screen glow + realistic drop shadow */}
+          <rect x={cx - W / 2 - 18} y={cy - H / 2 - 18} width={W + 36} height={H + 36} rx={W * 0.14} fill="#7CA8FF" opacity={0.12} filter="url(#blur6)" />
+          <rect x={cx - W / 2 + 16} y={cy - H / 2 + 26} width={W} height={H} rx={W * 0.12} fill="#050812" opacity={0.44} />
+          <rect x={cx - W / 2} y={cy - H / 2} width={W} height={H} rx={W * 0.12} fill={spec.case ?? '#1B202C'} stroke="#485670" strokeWidth={2.2} />
           <svg x={cx - W / 2 + bezel} y={cy - H / 2 + bezel} width={W - bezel * 2} height={H - bezel * 2} viewBox={`0 0 ${W - bezel * 2} ${H - bezel * 2}`}>
             <rect width={W - bezel * 2} height={H - bezel * 2} rx={W * 0.09} fill="#10141C" />
             <PhoneScreenUI spec={spec} t={t} W={W - bezel * 2} H={H - bezel * 2} uid={uid} />
@@ -1250,12 +1260,15 @@ export const phoneShot = (spec: PhoneSpec): React.FC<ShotProps> => {
           <rect x={cx - W * 0.12} y={cy - H / 2 + bezel * 1.6} width={W * 0.24} height={bezel * 1.1} rx={bezel * 0.55} fill="#05070A" />
           {skin ? (
             <g>
-              {/* the hand holding it: fingers on the left edge, the thumb over the bottom input bar */}
+              {/* Sculpted fingers wrapping left edge & tapered thumb over bottom bar */}
               {[0.18, 0.3, 0.42].map((v, i) => (
-                <rect key={i} x={cx - W / 2 - W * 0.07} y={cy - H / 2 + H * (0.45 + v * 0.6)} width={W * 0.12} height={H * 0.06} rx={H * 0.03} fill={skin} />
+                <g key={i}>
+                  <rect x={cx - W / 2 - W * 0.068} y={cy - H / 2 + H * (0.45 + v * 0.6)} width={W * 0.118} height={H * 0.056} rx={H * 0.028} fill={skin} stroke="#2C1F26" strokeWidth={2.4} />
+                  <ellipse cx={cx - W / 2 + W * 0.025} cy={cy - H / 2 + H * (0.45 + v * 0.6) + H * 0.028} rx={W * 0.016} ry={H * 0.016} fill="#FFF5EA" opacity={0.38} />
+                </g>
               ))}
-              <path d={`M ${cx - W * 0.28} ${cy + H * 0.66} Q ${cx - W * 0.08} ${cy + H * 0.38} ${cx + W * 0.62} ${cy + H * 0.43} L ${cx + W * 0.7} ${cy + H * 0.74} Z`} fill={skin} />
-              <ellipse cx={cx + W * 0.16} cy={cy + H * 0.42 - tap} rx={W * 0.12} ry={W * 0.068} fill={skin} transform={`rotate(-26 ${cx + W * 0.16} ${cy + H * 0.42 - tap})`} />
+              <path d={`M ${cx - W * 0.28} ${cy + H * 0.66} Q ${cx - W * 0.08} ${cy + H * 0.38} ${cx + W * 0.62} ${cy + H * 0.43} L ${cx + W * 0.7} ${cy + H * 0.74} Z`} fill={skin} stroke="#2C1F26" strokeWidth={2.4} strokeLinejoin="round" />
+              <ellipse cx={cx + W * 0.16} cy={cy + H * 0.42 - tap} rx={W * 0.116} ry={W * 0.064} fill={skin} stroke="#2C1F26" strokeWidth={2.4} transform={`rotate(-26 ${cx + W * 0.16} ${cy + H * 0.42 - tap})`} />
             </g>
           ) : null}
         </g>

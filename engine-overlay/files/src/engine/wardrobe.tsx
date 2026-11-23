@@ -33,8 +33,8 @@ export const darken = (c: string, k: number): string => {
   const x = parse(c);
   return x ? hex(x[0] * k, x[1] * k, x[2] * k) : c;
 };
-/** the line of a coloured shape: the ink, warmed a little toward the colour it surrounds (tinted lineart) */
-export const tintInk = (line: string, fill: string): string => mixHex(line, darken(fill, 0.45), 0.28);
+/** the line of a coloured shape: DA 1 tinted lineart harmonized deeply with the shape fill (never harsh pure black) */
+export const tintInk = (line: string, fill: string): string => mixHex(line, darken(fill, 0.36), 0.56);
 
 const f1 = (v: number) => (Math.abs(v) < 1e-9 ? '0' : v.toFixed(1));
 const poly = (pts: P[], close = true) => pts.map((p, i) => `${i ? 'L' : 'M'} ${f1(p.x)} ${f1(p.y)}`).join(' ') + (close ? ' Z' : '');
@@ -52,20 +52,20 @@ const smooth = (pts: P[], close = false): string => {
 };
 const lin = (a: number, b: number, n: number) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / Math.max(1, n - 1));
 
-const SW = 3.4;
-const RIM = '#FFF6E2';
-const SHADE_INK = 'rgba(40, 18, 30, 0.13)';
+const SW = 2.2;
+const RIM = '#FFF5DC';
+const SHADE_INK = 'rgba(34, 22, 42, 0.16)';
 
-/** A cel-shade band on the side away from the light (screen-right), and a thin rim of light on the lit edge. */
+/** A cel-shade band on the side away from the light (screen-right), and a crisp sunlit rim on the lit edge. */
 const CelAndRim: React.FC<{ fr: TorsoFrame; top: number; bottom: number; loose?: number; flare?: number; shade: string }> = ({ fr, top, bottom, loose = 0, flare = 0, shade }) => {
   const { left, right } = fr.edges({ top: top + 2, bottom: bottom - 1, loose: loose - 0.5, flare });
-  const inner = right.map((p, i) => ({ x: p.x - (p.x - left[i]!.x) * 0.3, y: p.y }));
+  const inner = right.map((p, i) => ({ x: p.x - (p.x - left[i]!.x) * 0.32, y: p.y }));
   const band = smooth([...right, ...[...inner].reverse()], true);
   const rim = left.map((p, i) => ({ x: p.x + Math.min(4, (right[i]!.x - p.x) * 0.08), y: p.y }));
   return (
     <g>
-      <path d={band} fill={shade} opacity={0.6} />
-      <path d={smooth(rim.slice(1, -1))} stroke={RIM} strokeWidth={3} strokeLinecap="round" fill="none" opacity={0.3} />
+      <path d={band} fill={shade} opacity={0.68} />
+      <path d={smooth(rim.slice(1, -1))} stroke={RIM} strokeWidth={2.8} strokeLinecap="round" fill="none" opacity={0.44} />
     </g>
   );
 };

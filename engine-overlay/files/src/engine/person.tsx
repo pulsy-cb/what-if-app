@@ -354,7 +354,7 @@ const Face: React.FC<{
     if (expr === 'cry')
       return (
         <g>
-          <path d={`M ${cx - 11} ${eyeY - 3} Q ${cx} ${eyeY + 8} ${cx + 11} ${eyeY - 3}`} stroke={ink} strokeWidth={6} fill="none" strokeLinecap="round" />
+          <path d={`M ${cx - 11} ${eyeY - 3} Q ${cx} ${eyeY + 7.5} ${cx + 11} ${eyeY - 3}`} stroke={ink} strokeWidth={4.2} fill="none" strokeLinecap="round" />
           <path d={`M ${cx - 5} ${eyeY + 9} L ${cx - 6} ${eyeY + 34} Q ${cx} ${eyeY + 44} ${cx + 6} ${eyeY + 34} L ${cx + 5} ${eyeY + 9} Z`} fill={TEAR} opacity={0.92} />
         </g>
       );
@@ -362,20 +362,21 @@ const Face: React.FC<{
       const big2 = expr === 'terrified' ? 1.12 : 1;
       return (
         <g>
-          <ellipse cx={cx} cy={eyeY - 1} rx={11 * big2} ry={13 * big2} fill="#FFFFFF" stroke={ink} strokeWidth={4} />
+          <ellipse cx={cx} cy={eyeY - 1} rx={11 * big2} ry={13 * big2} fill="#FBF8F3" stroke={ink} strokeWidth={2.4} />
           <circle cx={cx + ex * 0.6} cy={eyeY} r={expr === 'terrified' ? 3.2 : 4.4} fill={ink} />
+          <circle cx={cx + ex * 0.6 + 1.4} cy={eyeY - 1.5} r={1.3} fill="#FFFFFF" />
         </g>
       );
     }
-    if (expr === 'happy' || expr === 'laugh') return <path d={`M ${cx - 10} ${eyeY + 3} Q ${cx} ${eyeY - 9} ${cx + 10} ${eyeY + 3}`} stroke={ink} strokeWidth={6} fill="none" strokeLinecap="round" />;
-    if (expr === 'oops') return <path d={`M ${cx - 9} ${eyeY - 6} L ${cx + 4} ${eyeY} L ${cx - 9} ${eyeY + 6}`} transform={cx > 0 ? `translate(${2 * cx},0) scale(-1,1)` : undefined} stroke={ink} strokeWidth={6} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
-    if (expr === 'dizzy') return <g stroke={ink} strokeWidth={5} strokeLinecap="round"><path d={`M ${cx - 7} ${eyeY - 7} L ${cx + 7} ${eyeY + 7} M ${cx + 7} ${eyeY - 7} L ${cx - 7} ${eyeY + 7}`} /></g>;
+    if (expr === 'happy' || expr === 'laugh') return <path d={`M ${cx - 10} ${eyeY + 3} Q ${cx} ${eyeY - 8.5} ${cx + 10} ${eyeY + 3}`} stroke={ink} strokeWidth={4.2} fill="none" strokeLinecap="round" />;
+    if (expr === 'oops') return <path d={`M ${cx - 9} ${eyeY - 6} L ${cx + 4} ${eyeY} L ${cx - 9} ${eyeY + 6}`} transform={cx > 0 ? `translate(${2 * cx},0) scale(-1,1)` : undefined} stroke={ink} strokeWidth={4.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+    if (expr === 'dizzy') return <g stroke={ink} strokeWidth={3.8} strokeLinecap="round"><path d={`M ${cx - 7} ${eyeY - 7} L ${cx + 7} ${eyeY + 7} M ${cx + 7} ${eyeY - 7} L ${cx - 7} ${eyeY + 7}`} /></g>;
     // shut (a blink's middle frame, or asleep): the closed lid's curve, with the tired rings kept
     if (blink >= 0.95)
       return (
         <g>
-          <path d={`M ${cx - 12} ${eyeY + 1} Q ${cx} ${eyeY + 8} ${cx + 12} ${eyeY + 1}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />
-          {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 15} Q ${cx} ${eyeY + 22} ${cx + 12} ${eyeY + 15}`} stroke="#8C7AA6" strokeWidth={4.5} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
+          <path d={`M ${cx - 12} ${eyeY + 1} Q ${cx} ${eyeY + 7.5} ${cx + 12} ${eyeY + 1}`} stroke={ink} strokeWidth={3.8} fill="none" strokeLinecap="round" />
+          {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 15} Q ${cx} ${eyeY + 22} ${cx + 12} ${eyeY + 15}`} stroke="#8C7AA6" strokeWidth={3.4} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
         </g>
       );
     const big = expr === 'shock';
@@ -386,39 +387,77 @@ const Face: React.FC<{
     const ry = (big ? 13.5 : isAlmond ? 8.3 : isWide ? 12.2 : isSleepy ? 7.6 : Math.max(8.5, (eyeR?.[1] ?? 10) + 1)) * open;
     const cy = eyeY + (lid ? 2.5 : isSleepy ? 1.5 : 0);
     const px = cx + ex * 0.85;
-    const pr = Math.max(2.6, Math.min(rx, ry) * (big ? 0.54 : isWide ? 0.65 : 0.62));
+    const pr = Math.max(2.6, Math.min(rx, ry) * (big ? 0.54 : lid ? 0.58 : isWide ? 0.65 : 0.62));
     const outer = cx < 0 ? -1 : 1;
+    // When a heavy/slanted lid is active (sad, angry, smug, tired...), cut the sclera's top edge cleanly along the lid line
+    // so white sclera never pokes out above the slanted upper eyelid.
+    const xOut = cx - rx * inner;
+    const xIn = cx + rx * inner;
+    const yLidBase = cy - ry * 0.68;
+    const yOut = yLidBase - slant * 0.5;
+    const yIn = yLidBase + slant * 0.5;
+    const yBot = cy + ry * 1.04;
+    const py = lid ? Math.max((yOut + yIn) / 2 + pr * 0.78, cy + 1.4) : cy + 0.5;
     return (
       <g>
-        {isAlmond ? (
+        {lid ? (
+          <path
+            d={
+              expr === 'tired'
+                ? `M ${xOut} ${yOut} Q ${cx} ${yLidBase - 3.2} ${xIn} ${yIn} C ${xIn + rx * 0.1 * inner} ${yBot} ${xOut - rx * 0.1 * inner} ${yBot} ${xOut} ${yOut} Z`
+                : `M ${xOut} ${yOut} L ${xIn} ${yIn} C ${xIn + rx * 0.1 * inner} ${yBot} ${xOut - rx * 0.1 * inner} ${yBot} ${xOut} ${yOut} Z`
+            }
+            fill="#FBF8F3"
+            stroke={ink}
+            strokeWidth={1.75}
+            strokeLinejoin="round"
+          />
+        ) : isAlmond ? (
           <path
             d={`M ${cx - outer * rx} ${cy + 0.5} Q ${cx} ${cy - ry * 1.45} ${cx + outer * rx} ${cy - 0.5} Q ${cx} ${cy + ry * 1.3} ${cx - outer * rx} ${cy + 0.5} Z`}
-            fill="#FAF8F4"
+            fill="#FBF8F3"
             stroke={ink}
-            strokeWidth={2.5}
+            strokeWidth={1.75}
             strokeLinejoin="round"
           />
         ) : (
-          <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill="#FAF8F4" stroke={ink} strokeWidth={2.5} />
+          <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill="#FBF8F3" stroke={ink} strokeWidth={1.75} />
         )}
-        <circle cx={px} cy={cy + 0.5} r={pr} fill={iris ? iris[cx < 0 ? 0 : 1] : ink} />
-        {iris && open > 0.35 ? <circle cx={px} cy={cy + 0.5} r={pr * 0.52} fill={ink} /> : null}
-        {open > 0.35 ? <circle cx={px + pr * 0.36} cy={cy - pr * 0.34} r={big || isWide ? 2.6 : 2.0} fill="#FFFFFF" /> : null}
-        {isWide && open > 0.45 ? <circle cx={px - pr * 0.34} cy={cy + pr * 0.36} r={1.2} fill="#FFFFFF" opacity={0.85} /> : null}
-        {isAlmond && !lid && open > 0.35 ? (
+        <circle cx={px} cy={py} r={pr} fill={iris ? iris[cx < 0 ? 0 : 1] : ink} />
+        {iris && open > 0.35 ? <circle cx={px} cy={py} r={pr * 0.52} fill={ink} /> : null}
+        {/* Double cinema catchlight sparkles */}
+        {open > 0.35 ? <circle cx={px + pr * 0.34} cy={py - pr * 0.32} r={big || isWide ? 2.4 : 1.85} fill="#FFFFFF" /> : null}
+        {open > 0.42 && !lid ? <circle cx={px - pr * 0.34} cy={py + pr * 0.36} r={1.1} fill="#FFFFFF" opacity={0.82} /> : null}
+        {/* Crisp upper lash/eyelid arc + delicate eyelid crease */}
+        {!lid && open > 0.35 ? (
           <path
-            d={`M ${cx - outer * rx * 0.88} ${cy + 0.3} Q ${cx} ${cy - ry * 1.42} ${cx + outer * (rx + 2.2)} ${cy - 2.0}`}
+            d={isAlmond ? `M ${cx - outer * rx * 0.88} ${cy + 0.3} Q ${cx} ${cy - ry * 1.42} ${cx + outer * (rx + 2.2)} ${cy - 2.0}` : `M ${cx - outer * (rx + 1)} ${cy - ry * 0.25} Q ${cx} ${cy - ry * 1.28} ${cx + outer * (rx + 1.8)} ${cy - ry * 0.18}`}
             stroke={ink}
-            strokeWidth={3.1}
+            strokeWidth={2.9}
             strokeLinecap="round"
             fill="none"
           />
         ) : null}
-        {isSleepy && !lid && open > 0.35 ? (
-          <path d={`M ${cx - rx - 1.5} ${cy - ry * 0.55} Q ${cx} ${cy - ry * 0.72} ${cx + rx + 1.5} ${cy - ry * 0.55}`} stroke={ink} strokeWidth={3.6} strokeLinecap="round" fill="none" />
+        {!lid && open > 0.55 ? (
+          <path d={`M ${cx - rx * 0.72} ${cy - ry - 3.6} Q ${cx} ${cy - ry - 5.4} ${cx + rx * 0.72} ${cy - ry - 3.4}`} stroke={ink} strokeWidth={1.2} strokeLinecap="round" fill="none" opacity={0.3} />
         ) : null}
-        {lid ? <path d={expr === 'tired' ? `M ${cx - 13} ${eyeY - 1} Q ${cx} ${eyeY - 5} ${cx + 13} ${eyeY - 1}` : slant ? `M ${cx - 13 * inner} ${eyeY - 4 - slant} L ${cx + 13 * inner} ${eyeY - 3 + slant}` : `M ${cx - 12} ${eyeY - 4} L ${cx + 12} ${eyeY - 2}`} stroke={ink} strokeWidth={3.6} strokeLinecap="round" fill="none" /> : null}
-        {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 14} Q ${cx} ${eyeY + 21} ${cx + 12} ${eyeY + 14}`} stroke="#8C7AA6" strokeWidth={4} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
+        {isSleepy && !lid && open > 0.35 ? (
+          <path d={`M ${cx - rx - 1.5} ${cy - ry * 0.55} Q ${cx} ${cy - ry * 0.72} ${cx + rx + 1.5} ${cy - ry * 0.55}`} stroke={ink} strokeWidth={3.1} strokeLinecap="round" fill="none" />
+        ) : null}
+        {lid ? (
+          <path
+            d={
+              expr === 'tired'
+                ? `M ${xOut - 2.2 * inner} ${yOut} Q ${cx} ${yLidBase - 3.6} ${xIn + 2.2 * inner} ${yIn}`
+                : `M ${xOut - 2.4 * inner} ${yOut - slant * 0.1} L ${xIn + 2.4 * inner} ${yIn + slant * 0.1}`
+            }
+            stroke={ink}
+            strokeWidth={3.0}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : null}
+        {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 14} Q ${cx} ${eyeY + 21} ${cx + 12} ${eyeY + 14}`} stroke="#8C7AA6" strokeWidth={3.2} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
       </g>
     );
   };
@@ -447,31 +486,31 @@ const Face: React.FC<{
   const mY = HEAD.y + 28;
   const mouthOpen = Math.max(0, Math.min(1, talk));
   const mouth: Record<string, React.ReactNode> = {
-    neutral: <path d={`M -10 ${mY} Q 0 ${mY + 4} 10 ${mY}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    happy: <path d={`M -18 ${mY - 4} Q 0 ${mY + 20} 18 ${mY - 4} Z`} fill={ink} />,
-    smug: <path d={`M -12 ${mY + 2} Q 4 ${mY + 8} 16 ${mY - 6}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    shock: <ellipse cx={0} cy={mY + 4} rx={10} ry={14} fill={ink} />,
-    worried: <path d={`M -16 ${mY + 4} Q -8 ${mY - 4} 0 ${mY + 4} Q 8 ${mY + 12} 16 ${mY + 4}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    oops: <g><rect x={-18} y={mY - 6} width={36} height={16} rx={6} fill={ink} /><path d={`M -14 ${mY + 2} L 14 ${mY + 2}`} stroke="#fff" strokeWidth={3} /></g>,
-    cool: <path d={`M -12 ${mY + 2} Q 4 ${mY + 8} 16 ${mY - 6}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    dizzy: <path d={`M -14 ${mY + 4} Q -7 ${mY - 4} 0 ${mY + 4} Q 7 ${mY + 12} 14 ${mY + 4}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    tired: <path d={`M -11 ${mY + 4} Q 0 ${mY} 11 ${mY + 4}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    sad: <path d={`M -15 ${mY + 9} Q 0 ${mY - 5} 15 ${mY + 9}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    cry: <g><path d={`M -17 ${mY + 13} Q -14 ${mY - 8} 0 ${mY - 8} Q 14 ${mY - 8} 17 ${mY + 13} Q 0 ${mY + 6} -17 ${mY + 13} Z`} fill={ink} /><path d={`M -9 ${mY + 8} Q 0 ${mY + 2} 9 ${mY + 8}`} stroke="#E06A6A" strokeWidth={4} fill="none" strokeLinecap="round" /></g>,
-    angry: <path d={`M -15 ${mY + 8} Q 0 ${mY - 3} 15 ${mY + 8}`} stroke={ink} strokeWidth={6} fill="none" strokeLinecap="round" />,
-    furious: <g><path d={`M -19 ${mY - 5} L 19 ${mY - 5} L 15 ${mY + 13} L -15 ${mY + 13} Z`} fill={ink} strokeLinejoin="round" stroke={ink} strokeWidth={4} /><path d={`M -15 ${mY - 2} L 15 ${mY - 2} L 13 ${mY + 4} L -13 ${mY + 4} Z`} fill="#FFFFFF" /><path d={`M -5 ${mY - 2} L -5 ${mY + 4} M 5 ${mY - 2} L 5 ${mY + 4}`} stroke={ink} strokeWidth={2} /></g>,
-    determined: <path d={`M -13 ${mY + 4} L 6 ${mY + 4} Q 12 ${mY + 4} 14 ${mY}`} stroke={ink} strokeWidth={5.5} fill="none" strokeLinecap="round" />,
-    scared: <path d={`M -15 ${mY + 5} l 5 -6 l 5 6 l 5 -6 l 5 6 l 5 -6`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" strokeLinejoin="round" />,
-    terrified: <g><path d={`M -13 ${mY - 6} Q 0 ${mY - 12} 13 ${mY - 6} L 15 ${mY + 16} Q 0 ${mY + 24} -15 ${mY + 16} Z`} fill={ink} /><path d={`M -8 ${mY + 13} Q 0 ${mY + 6} 8 ${mY + 13}`} stroke="#E06A6A" strokeWidth={4} fill="none" strokeLinecap="round" /></g>,
-    disgust: <g><path d={`M -15 ${mY + 7} Q -8 ${mY - 4} -1 ${mY + 4} Q 6 ${mY + 11} 15 ${mY + 1}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" /><path d={`M 1 ${mY + 7} q 2 11 8 9 q 5 -2 3 -11 Z`} fill="#E06A6A" stroke={ink} strokeWidth={3} strokeLinejoin="round" /></g>,
-    shy: <path d={`M -9 ${mY + 3} Q -3 ${mY + 8} 2 ${mY + 3} Q 6 ${mY - 1} 10 ${mY + 4}`} stroke={ink} strokeWidth={5} fill="none" strokeLinecap="round" />,
-    laugh: <g><path d={`M -23 ${mY - 8} Q 0 ${mY + 34} 23 ${mY - 8} Z`} fill={ink} /><path d={`M -17 ${mY - 5} L 17 ${mY - 5} Q 0 ${mY + 3} -17 ${mY - 5} Z`} fill="#FFFFFF" /><path d={`M -9 ${mY + 13} Q 0 ${mY + 5} 9 ${mY + 13} Q 0 ${mY + 21} -9 ${mY + 13} Z`} fill="#E06A6A" /></g>,
+    neutral: <path d={`M -10 ${mY} Q 0 ${mY + 4} 10 ${mY}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    happy: <g><path d={`M -18 ${mY - 4} Q 0 ${mY + 19} 18 ${mY - 4} Z`} fill="#6A232B" stroke={ink} strokeWidth={1.7} strokeLinejoin="round" /><path d={`M -14 ${mY - 2.5} L 14 ${mY - 2.5} Q 0 ${mY + 3} -14 ${mY - 2.5} Z`} fill="#FFFDF8" /></g>,
+    smug: <path d={`M -12 ${mY + 2} Q 4 ${mY + 8} 16 ${mY - 6}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    shock: <ellipse cx={0} cy={mY + 4} rx={10} ry={14} fill="#5C2029" stroke={ink} strokeWidth={1.8} />,
+    worried: <path d={`M -16 ${mY + 4} Q -8 ${mY - 4} 0 ${mY + 4} Q 8 ${mY + 12} 16 ${mY + 4}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    oops: <g><rect x={-18} y={mY - 6} width={36} height={16} rx={6} fill="#5C2029" stroke={ink} strokeWidth={1.8} /><path d={`M -14 ${mY + 2} L 14 ${mY + 2}`} stroke="#FFFDF8" strokeWidth={2.6} /></g>,
+    cool: <path d={`M -12 ${mY + 2} Q 4 ${mY + 8} 16 ${mY - 6}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    dizzy: <path d={`M -14 ${mY + 4} Q -7 ${mY - 4} 0 ${mY + 4} Q 7 ${mY + 12} 14 ${mY + 4}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    tired: <path d={`M -11 ${mY + 4} Q 0 ${mY} 11 ${mY + 4}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    sad: <path d={`M -15 ${mY + 9} Q 0 ${mY - 5} 15 ${mY + 9}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    cry: <g><path d={`M -17 ${mY + 13} Q -14 ${mY - 8} 0 ${mY - 8} Q 14 ${mY - 8} 17 ${mY + 13} Q 0 ${mY + 6} -17 ${mY + 13} Z`} fill="#5C2029" stroke={ink} strokeWidth={1.8} /><path d={`M -9 ${mY + 8} Q 0 ${mY + 2} 9 ${mY + 8}`} stroke="#E06A72" strokeWidth={3.5} fill="none" strokeLinecap="round" /></g>,
+    angry: <path d={`M -15 ${mY + 8} Q 0 ${mY - 3} 15 ${mY + 8}`} stroke={ink} strokeWidth={4.2} fill="none" strokeLinecap="round" />,
+    furious: <g><path d={`M -19 ${mY - 5} L 19 ${mY - 5} L 15 ${mY + 13} L -15 ${mY + 13} Z`} fill="#5C2029" strokeLinejoin="round" stroke={ink} strokeWidth={2.4} /><path d={`M -15 ${mY - 2} L 15 ${mY - 2} L 13 ${mY + 4} L -13 ${mY + 4} Z`} fill="#FFFDF8" /><path d={`M -5 ${mY - 2} L -5 ${mY + 4} M 5 ${mY - 2} L 5 ${mY + 4}`} stroke={ink} strokeWidth={1.6} /></g>,
+    determined: <path d={`M -13 ${mY + 4} L 6 ${mY + 4} Q 12 ${mY + 4} 14 ${mY}`} stroke={ink} strokeWidth={4.0} fill="none" strokeLinecap="round" />,
+    scared: <path d={`M -15 ${mY + 5} l 5 -6 l 5 6 l 5 -6 l 5 6 l 5 -6`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" strokeLinejoin="round" />,
+    terrified: <g><path d={`M -13 ${mY - 6} Q 0 ${mY - 12} 13 ${mY - 6} L 15 ${mY + 16} Q 0 ${mY + 24} -15 ${mY + 16} Z`} fill="#5C2029" stroke={ink} strokeWidth={1.8} /><path d={`M -8 ${mY + 13} Q 0 ${mY + 6} 8 ${mY + 13}`} stroke="#E06A72" strokeWidth={3.5} fill="none" strokeLinecap="round" /></g>,
+    disgust: <g><path d={`M -15 ${mY + 7} Q -8 ${mY - 4} -1 ${mY + 4} Q 6 ${mY + 11} 15 ${mY + 1}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" /><path d={`M 1 ${mY + 7} q 2 11 8 9 q 5 -2 3 -11 Z`} fill="#E06A72" stroke={ink} strokeWidth={2} strokeLinejoin="round" /></g>,
+    shy: <path d={`M -9 ${mY + 3} Q -3 ${mY + 8} 2 ${mY + 3} Q 6 ${mY - 1} 10 ${mY + 4}`} stroke={ink} strokeWidth={3.6} fill="none" strokeLinecap="round" />,
+    laugh: <g><path d={`M -23 ${mY - 8} Q 0 ${mY + 33} 23 ${mY - 8} Z`} fill="#6A232B" stroke={ink} strokeWidth={1.8} strokeLinejoin="round" /><path d={`M -17 ${mY - 5.5} L 17 ${mY - 5.5} Q 0 ${mY + 2.5} -17 ${mY - 5.5} Z`} fill="#FFFDF8" /><path d={`M -9 ${mY + 13} Q 0 ${mY + 5} 9 ${mY + 13} Q 0 ${mY + 21} -9 ${mY + 13} Z`} fill="#E46D74" /></g>,
   };
   const talkingMouth =
     mouthOpen > 0.16 && expr !== 'oops' ? (
       <g>
-        <ellipse cx={0} cy={mY + 2} rx={9 + mouthOpen * 6} ry={3 + mouthOpen * 10} fill={ink} />
-        {mouthOpen > 0.42 ? <ellipse cx={0} cy={mY + 5 + mouthOpen * 3} rx={5 + mouthOpen * 3} ry={2.5 + mouthOpen * 2.5} fill="#E06A6A" /> : null}
+        <ellipse cx={0} cy={mY + 2} rx={9 + mouthOpen * 6} ry={3 + mouthOpen * 10} fill="#5C2029" stroke={ink} strokeWidth={1.6} />
+        {mouthOpen > 0.42 ? <ellipse cx={0} cy={mY + 5 + mouthOpen * 3} rx={5 + mouthOpen * 3} ry={2.5 + mouthOpen * 2.5} fill="#E06A72" /> : null}
       </g>
     ) : (
       mouth[expr] ?? mouth.neutral
@@ -482,7 +521,7 @@ const Face: React.FC<{
         const width = Math.sign(x) === farSide ? 1 - ay * 0.68 : 1 - ay * 0.09;
         return <g key={x} transform={`translate(${x} 0) scale(${width} 1) translate(${-x} 0)`}>{eye(x)}</g>;
       })}
-      {brows[brow ?? expr] ? <path d={brows[brow ?? expr]} stroke={ink} strokeWidth={browW} fill="none" strokeLinecap="round" /> : null}
+      {brows[brow ?? expr] ? <path d={brows[brow ?? expr]} stroke={ink} strokeWidth={Math.min(4.4, browW)} fill="none" strokeLinecap="round" /> : null}
       {talkingMouth}
       {expr === 'shock' || expr === 'oops' || expr === 'scared' || expr === 'terrified' ? <path d={`M 52 ${HEAD.y - 30} q 6 10 0 16 q -6 -6 0 -16 Z`} fill="#8FD3FF" /> : null}
       {/* what a mouth and two eyes cannot say alone: red cheeks, a vein of anger, the cold lines of dread, a tear of laughter */}
@@ -531,6 +570,8 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
     L.extra === 'spiky' ||
     L.extra === 'afro' ||
     L.extra === 'helmet';
+  const skinLine = tintInk(L.line, L.skin);
+  const hairLine = tintInk(L.line, L.hair);
   const head = (
     <g transform={`rotate(${pose.tilt}) rotate(${pose.headTilt} 0 ${HEAD.y + 40})`}>
       {L.extra === 'ponytail' ? (
@@ -538,25 +579,25 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
           <path
             d={`M ${-f * 48} ${HEAD.y - 24} Q ${-f * 92} ${HEAD.y - 42} ${-f * 88} ${HEAD.y + 14} Q ${-f * 64} ${HEAD.y + 8} ${-f * 48} ${HEAD.y - 10} Z`}
             fill={L.hair}
-            stroke={L.line}
-            strokeWidth={4}
+            stroke={hairLine}
+            strokeWidth={2.3}
           />
           <circle cx={-f * 52} cy={HEAD.y - 18} r={8} fill={L.accent} />
         </g>
       ) : null}
       {L.extra === 'afro' ? (
-        <circle cx={HEAD.x - pose.yaw * 8} cy={HEAD.y - 14} r={HEAD.r + 22} fill={L.hair} stroke={L.line} strokeWidth={4} />
+        <circle cx={HEAD.x - pose.yaw * 8} cy={HEAD.y - 14} r={HEAD.r + 22} fill={L.hair} stroke={hairLine} strokeWidth={2.3} />
       ) : null}
       {shape === 'square' ? (
-        <path d={SQUARE_FRONT_SKULL} fill={L.skin} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
+        <path d={SQUARE_FRONT_SKULL} fill={L.skin} stroke={skinLine} strokeWidth={2.4} strokeLinejoin="round" />
       ) : (
-        <circle cx={HEAD.x} cy={HEAD.y} r={HEAD.r} fill={L.skin} stroke={L.line} strokeWidth={4} />
+        <circle cx={HEAD.x} cy={HEAD.y} r={HEAD.r} fill={L.skin} stroke={skinLine} strokeWidth={2.4} />
       )}
       <path d={`M ${HEAD.x + 14} ${HEAD.y + 58} A ${HEAD.r} ${HEAD.r} 0 0 0 ${HEAD.x + 60} ${HEAD.y + 14} A 70 70 0 0 1 ${HEAD.x + 14} ${HEAD.y + 58} Z`} fill={L.skinShade} />
-      <path d={shape === 'square' ? CEL_HEAD_SQUARE : CEL_HEAD_FRONT} fill="rgba(26, 14, 38, 0.14)" />
-      {/* subtle sunlit rim highlight along the lit left cheek/forehead and soft warm editorial cheek blush */}
-      <path d={`M -55 ${HEAD.y + 10} A 57 57 0 0 1 -10 ${HEAD.y - 56}`} stroke="#FFF6E2" strokeWidth={4.5} strokeLinecap="round" fill="none" opacity={0.34} />
-      <g transform={`translate(${pose.yaw * 26} 0) scale(${1 - 0.28 * Math.min(1, Math.abs(pose.yaw))} 1)`} fill="#E87B74" opacity={0.2}>
+      <path d={shape === 'square' ? CEL_HEAD_SQUARE : CEL_HEAD_FRONT} fill="rgba(26, 18, 44, 0.16)" />
+      {/* sunlit rim highlight along the lit left cheek/forehead and warm editorial cheek blush */}
+      <path d={`M -55 ${HEAD.y + 10} A 57 57 0 0 1 -10 ${HEAD.y - 56}`} stroke="#FFF5DC" strokeWidth={4} strokeLinecap="round" fill="none" opacity={0.44} />
+      <g transform={`translate(${pose.yaw * 26} 0) scale(${1 - 0.28 * Math.min(1, Math.abs(pose.yaw))} 1)`} fill="#E87B74" opacity={0.26}>
         <ellipse cx={-30} cy={HEAD.y + 16} rx={11.5} ry={6} />
         <ellipse cx={30} cy={HEAD.y + 16} rx={11.5} ry={6} />
       </g>
@@ -568,8 +609,8 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
           transform={`translate(${-pose.yaw * 12} 0)`}
           d={`M -56 ${HEAD.y - 26} L -66 ${HEAD.y - 58} L -36 ${HEAD.y - 52} L -32 ${HEAD.y - 84} L -4 ${HEAD.y - 58} L 16 ${HEAD.y - 88} L 28 ${HEAD.y - 54} L 58 ${HEAD.y - 72} L 54 ${HEAD.y - 28} Q 0 ${HEAD.y - 48} -56 ${HEAD.y - 26} Z`}
           fill={L.hair}
-          stroke={L.line}
-          strokeWidth={3.5}
+          stroke={hairLine}
+          strokeWidth={2.3}
           strokeLinejoin="round"
         />
       ) : null}
@@ -578,7 +619,7 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
         <g>
           {[-1, 1].map((sd) => (
             <g key={sd} transform={`rotate(${pose.sway * 0.5} ${sd * 58} ${HEAD.y - 30})`}>
-              <circle cx={sd * 72 - pose.yaw * 10} cy={HEAD.y - 24} r={24} fill={L.hair} stroke={L.line} strokeWidth={4} />
+              <circle cx={sd * 72 - pose.yaw * 10} cy={HEAD.y - 24} r={24} fill={L.hair} stroke={hairLine} strokeWidth={2.3} />
               <circle cx={sd * 55 - pose.yaw * 10} cy={HEAD.y - 30} r={8} fill={L.accent} />
             </g>
           ))}
@@ -591,8 +632,8 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
           transform={`translate(${-pose.yaw * 12} 0)`}
           d={`M -74 ${HEAD.y + 34} Q -84 ${HEAD.y - 70} 0 ${HEAD.y - 72} Q 84 ${HEAD.y - 70} 74 ${HEAD.y + 34} L 56 ${HEAD.y + 34} Q 60 ${HEAD.y - 20} 40 ${HEAD.y - 40} Q 10 ${HEAD.y - 34} -16 ${HEAD.y - 48} Q -52 ${HEAD.y - 30} -56 ${HEAD.y + 34} Z`}
           fill={L.hair}
-          stroke={L.line}
-          strokeWidth={4}
+          stroke={hairLine}
+          strokeWidth={2.3}
           strokeLinejoin="round"
         />
       ) : null}
@@ -602,21 +643,21 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
       ) : null}
       {L.extra === 'cap' ? (
         <g transform={`translate(${-pose.yaw * 8} 0)`}>
-          <path d={`M -62 ${HEAD.y - 22} A 62 56 0 0 1 62 ${HEAD.y - 22} Z`} fill={L.accent} stroke={L.line} strokeWidth={4} />
-          <path d={`M ${f > 0 ? -10 : -82} ${HEAD.y - 22} L ${f > 0 ? 82 : 10} ${HEAD.y - 22} Q ${f * 92} ${HEAD.y - 12} ${f * 50} ${HEAD.y - 10} L ${f > 0 ? -10 : -50} ${HEAD.y - 14} Z`} fill={L.jacket} stroke={L.line} strokeWidth={4} />
+          <path d={`M -62 ${HEAD.y - 22} A 62 56 0 0 1 62 ${HEAD.y - 22} Z`} fill={L.accent} stroke={tintInk(L.line, L.accent)} strokeWidth={2.3} />
+          <path d={`M ${f > 0 ? -10 : -82} ${HEAD.y - 22} L ${f > 0 ? 82 : 10} ${HEAD.y - 22} Q ${f * 92} ${HEAD.y - 12} ${f * 50} ${HEAD.y - 10} L ${f > 0 ? -10 : -50} ${HEAD.y - 14} Z`} fill={L.jacket} stroke={tintInk(L.line, L.jacket)} strokeWidth={2.3} />
         </g>
       ) : null}
       {L.extra === 'beanie' ? (
         <g transform={`translate(${-pose.yaw * 8} 0)`}>
-          <path d={`M -62 ${HEAD.y - 20} Q -64 ${HEAD.y - 76} 0 ${HEAD.y - 76} Q 64 ${HEAD.y - 76} 62 ${HEAD.y - 20} Z`} fill={L.accent} stroke={L.line} strokeWidth={4} />
-          <rect x={-65} y={HEAD.y - 32} width={130} height={18} rx={7} fill={L.jacket} stroke={L.line} strokeWidth={4} />
-          <circle cx={0} cy={HEAD.y - 82} r={12} fill={L.accent} stroke={L.line} strokeWidth={3.5} />
+          <path d={`M -62 ${HEAD.y - 20} Q -64 ${HEAD.y - 76} 0 ${HEAD.y - 76} Q 64 ${HEAD.y - 76} 62 ${HEAD.y - 20} Z`} fill={L.accent} stroke={tintInk(L.line, L.accent)} strokeWidth={2.3} />
+          <rect x={-65} y={HEAD.y - 32} width={130} height={18} rx={7} fill={L.jacket} stroke={tintInk(L.line, L.jacket)} strokeWidth={2.3} />
+          <circle cx={0} cy={HEAD.y - 82} r={12} fill={L.accent} stroke={tintInk(L.line, L.accent)} strokeWidth={2.2} />
         </g>
       ) : null}
       {L.extra === 'helmet' ? (
         <g>
-          <path d={`M -68 ${HEAD.y + 8} A 68 68 0 1 1 68 ${HEAD.y + 8} L 54 ${HEAD.y + 28} L -54 ${HEAD.y + 28} Z`} fill={L.accent} stroke={L.line} strokeWidth={4} />
-          <rect x={-52} y={HEAD.y - 24} width={104} height={36} rx={12} fill="#1A2639" opacity={0.75} stroke={L.line} strokeWidth={3.5} />
+          <path d={`M -68 ${HEAD.y + 8} A 68 68 0 1 1 68 ${HEAD.y + 8} L 54 ${HEAD.y + 28} L -54 ${HEAD.y + 28} Z`} fill={L.accent} stroke={tintInk(L.line, L.accent)} strokeWidth={2.4} />
+          <rect x={-52} y={HEAD.y - 24} width={104} height={36} rx={12} fill="#1A2639" opacity={0.75} stroke={L.line} strokeWidth={2.2} />
         </g>
       ) : null}
       <Face
@@ -825,11 +866,11 @@ const LimbDraw: React.FC<{ g: LimbGeo; p: Paint; open?: P | null; ink?: boolean 
   return (
     <g>
       <path d={pathOf(g.closed, true)} fill={p.fill} />
-      <path d={pathOf(band, true)} fill={p.shade} opacity={0.62} />
-      <path d={pathOf(rim, false)} stroke="#FFF6E2" strokeWidth={2.4} strokeLinecap="round" fill="none" opacity={0.26} />
-      {p.crease ? <path d={pathOf([lerpP(g.root, g.mid, 0.3), g.mid, lerpP(g.mid, g.end, 0.8)], false)} stroke={p.line} strokeWidth={1.4} fill="none" opacity={0.22} strokeLinecap="round" /> : null}
+      <path d={pathOf(band, true)} fill={p.shade} opacity={0.68} />
+      <path d={pathOf(rim, false)} stroke="#FFF5DC" strokeWidth={2.4} strokeLinecap="round" fill="none" opacity={0.42} />
+      {p.crease ? <path d={pathOf([lerpP(g.root, g.mid, 0.3), g.mid, lerpP(g.mid, g.end, 0.8)], false)} stroke={p.line} strokeWidth={1.3} fill="none" opacity={0.22} strokeLinecap="round" /> : null}
       {p.stripe ? <path d={pathOf(lit.map((q, i) => lerpP(q, sh[i]!, 0.2)), false)} stroke={p.stripe} strokeWidth={Math.max(2.5, g.r1 * 0.32)} fill="none" strokeLinecap="round" strokeLinejoin="round" /> : null}
-      {ink ? <path d={open ? openInk(g, open) : pathOf(g.closed, true)} fill="none" stroke={p.line} strokeWidth={3.3} strokeLinejoin="round" strokeLinecap="round" /> : null}
+      {ink ? <path d={open ? openInk(g, open) : pathOf(g.closed, true)} fill="none" stroke={p.line} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" /> : null}
     </g>
   );
 };
@@ -1041,7 +1082,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
         d={pathOf([...g.plus, ...g.capEnd(1), ...[...g.minus].reverse()], false)}
         fill="none"
         stroke={line}
-        strokeWidth={3.3}
+        strokeWidth={2.2}
         strokeLinejoin="round"
         strokeLinecap="round"
       />
@@ -1122,7 +1163,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           )
         ) : null}
         {kind === 'formal' && sideView ? <path d={`M ${2 * d} -5 Q ${12 * d} -2 ${26 * d} 0`} stroke="#FFFFFF" strokeWidth={1.6} fill="none" opacity={0.25} strokeLinecap="round" /> : null}
-        <path d={shape} fill="none" stroke={sline} strokeWidth={3.2} strokeLinejoin="round" />
+        <path d={shape} fill="none" stroke={sline} strokeWidth={2.2} strokeLinejoin="round" />
       </g>
     );
   };
@@ -1137,7 +1178,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     const kind: HandKind = prop && (kindIn === 'open' || kindIn === 'fist' || !kindIn) ? 'grip' : kindIn ?? 'open';
     const hc = L.hand;
     const hl = skinInk;
-    const st = { stroke: hl, strokeWidth: 3, strokeLinejoin: 'round' as const };
+    const st = { stroke: hl, strokeWidth: 2.0, strokeLinejoin: 'round' as const };
     const cap = (a: P, bb: P, r: number) => taperedSeg(a, bb, r, r * 0.92);
     // up on the screen, in the hand's own space (for a thumb up)
     const upL = { x: Math.sin(ar), y: -Math.cos(ar) };
@@ -1163,7 +1204,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       const fs = fingers(spread);
       drawn = (
         <g>
-          <g fill={hl} stroke={hl} strokeWidth={3.2} strokeLinejoin="round">
+          <g fill={hl} stroke={hl} strokeWidth={2.2} strokeLinejoin="round">
             <path d={PALM} />
             {fs.map((d, i) => <path key={i} d={d} />)}
           </g>
@@ -1218,7 +1259,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       });
       drawn = (
         <g>
-          <g fill={hl} stroke={hl} strokeWidth={3.2} strokeLinejoin="round">
+          <g fill={hl} stroke={hl} strokeWidth={2.2} strokeLinejoin="round">
             <path d={PALM} />
             {cfs.map((d, i) => <path key={i} d={d} />)}
           </g>
@@ -1348,7 +1389,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)} Z`} fill={L.skin} />
       <path d={`M ${f1(neckX + m.neckW * 0.15)} ${f1(m.chinY - 6)} L ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 6)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX + m.neckW * 0.3)} ${f1(m.neckY + 8)} Z`} fill={L.skinShade} opacity={0.7} />
       <ellipse cx={neckX} cy={m.chinY + 1} rx={m.neckW * 1.05} ry={5 * (m.S / 110)} fill={darken(L.skinShade, 0.88)} opacity={0.75} />
-      <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 4)} M ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 4)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)}`} stroke={skinInk} strokeWidth={3.1} strokeLinecap="round" fill="none" />
+      <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 4)} M ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 4)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)}`} stroke={skinInk} strokeWidth={2.1} strokeLinecap="round" fill="none" />
     </g>
   );
   // hair and face parts turn with the head: mirrored in a left profile, slid a little at three-quarter
@@ -1546,23 +1587,23 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
                 <path
                   d={`M ${-bw} ${topY} Q 0 ${topY - 8} ${bw} ${topY} L ${bwBot} ${botY - 12} Q ${bwBot} ${botY + 6} 0 ${botY + 8} Q ${-bwBot} ${botY + 6} ${-bwBot} ${botY - 12} Z`}
                   fill={blanket}
-                  stroke={L.line}
-                  strokeWidth={4}
+                  stroke={tintInk(L.line, blanket)}
+                  strokeWidth={2.4}
                   strokeLinejoin="round"
                 />
                 {/* subtle cel-shading strip on the shaded side */}
-                <path d={`M ${bw * 0.42} ${topY} L ${bw} ${topY} L ${bwBot} ${botY - 12} Q ${bwBot} ${botY + 4} ${bwBot * 0.45} ${botY + 6} Z`} fill="rgba(18, 12, 34, 0.12)" />
+                <path d={`M ${bw * 0.42} ${topY} L ${bw} ${topY} L ${bwBot} ${botY - 12} Q ${bwBot} ${botY + 4} ${bwBot * 0.45} ${botY + 6} Z`} fill="rgba(18, 12, 34, 0.14)" />
                 {/* subtle fabric fold creases */}
                 <path
                   d={`M ${-bw * 0.55} ${topY + cuffH + 26} Q ${-bw * 0.1} ${topY + cuffH + 34} ${bw * 0.35} ${topY + cuffH + 22} M ${-bw * 0.35} ${topY + cuffH + 78} Q ${bw * 0.08} ${topY + cuffH + 86} ${bw * 0.52} ${topY + cuffH + 74}`}
-                  stroke={L.line}
-                  strokeWidth={2.5}
+                  stroke={tintInk(L.line, blanket)}
+                  strokeWidth={1.8}
                   strokeLinecap="round"
                   fill="none"
                   opacity={0.28}
                 />
                 {/* folded top cuff */}
-                <path d={`M ${-bw - 4} ${topY - 6} Q 0 ${topY - 14} ${bw + 4} ${topY - 6} L ${bw + 2} ${topY + cuffH} Q 0 ${topY + cuffH - 6} ${-bw - 2} ${topY + cuffH} Z`} fill={blanket} stroke={L.line} strokeWidth={4} strokeLinejoin="round" />
+                <path d={`M ${-bw - 4} ${topY - 6} Q 0 ${topY - 14} ${bw + 4} ${topY - 6} L ${bw + 2} ${topY + cuffH} Q 0 ${topY + cuffH - 6} ${-bw - 2} ${topY + cuffH} Z`} fill={blanket} stroke={tintInk(L.line, blanket)} strokeWidth={2.4} strokeLinejoin="round" />
                 <path d={`M ${-bw - 2} ${topY - 4} Q 0 ${topY - 12} ${bw + 2} ${topY - 4} L ${bw} ${topY + cuffH - 2} Q 0 ${topY + cuffH - 8} ${-bw} ${topY + cuffH - 2} Z`} fill="#FFFFFF" opacity={0.22} />
               </g>
             );

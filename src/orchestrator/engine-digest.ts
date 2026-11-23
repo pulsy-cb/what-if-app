@@ -12,7 +12,7 @@ import path from 'node:path';
  *   export type Pose = {...}                                            ->  type Pose
  */
 /** Types whose fields the agent needs to write a shot (the digest shows their body, not just their name). */
-const INLINE_TYPES = new Set(['Pose', 'Limb', 'Expr', 'ActKind', 'HandKind', 'ClassTokens', 'DeskRow', 'KidLook', 'Furniture', 'Place', 'Body', 'BodyId', 'FaceSpec']);
+const INLINE_TYPES = new Set(['Pose', 'Limb', 'Expr', 'ActKind', 'HandKind', 'ClassTokens', 'DeskRow', 'KidLook', 'Furniture', 'Place', 'Body', 'BodyId', 'FaceSpec', 'DaMood', 'DaStrokeRole']);
 
 export function engineDigest(projectRoot: string, cap = 23_000): string {
   const root = path.join(projectRoot, 'src', 'engine');

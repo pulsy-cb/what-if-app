@@ -9,8 +9,8 @@ export type SubWord = { w: string; a: number; b: number };
 export type SubCue = { a: number; b: number; words: SubWord[] };
 
 const PORTRAIT = STUDIO.height > STUDIO.width;
-const DISPLAY_FONT = "'Bricolage Grotesque', system-ui, -apple-system, Segoe UI, sans-serif";
-const INK = '#0B0816';
+const DISPLAY_FONT = "'Noto Serif', 'Liberation Serif', Georgia, serif";
+const INK = '#0D101B';
 const CREAM = '#F6EFE3';
 const GOLD = '#FFE27A';
 const DANGER = '#FF5A4A';
@@ -61,26 +61,32 @@ export const Subtitles: React.FC<{ tl: unknown; f: number }> = ({ tl, f }) => {
         whiteSpace: 'nowrap',
         gap: `0 ${Math.round(fs * 0.28)}px`,
         fontFamily: DISPLAY_FONT,
-        fontWeight: 800,
+        fontWeight: 700,
         fontSize: fs,
+        letterSpacing: '0.015em',
         lineHeight: 1.15,
         textAlign: 'center',
         opacity: pop,
-        transform: `translateY(${(1 - pop) * 8}px)`,
+        transform: `translateY(${(1 - pop) * 7}px)`,
         pointerEvents: 'none',
       }}
     >
       {cue.words.map((w, i) => {
         const on = f >= w.a && f < w.b;
         const sem = on ? semanticColor(w.w) : null;
+        const drop = Math.max(3, Math.round(fs * 0.06));
+        const glowBlur = Math.max(12, Math.round(fs * 0.24));
         return (
           <span
             key={i}
             style={{
               color: sem ? sem.color : CREAM,
-              WebkitTextStroke: `${Math.max(4, Math.round(fs * 0.09))}px ${INK}`,
+              fontStyle: sem ? 'italic' : 'normal',
+              WebkitTextStroke: `${Math.max(1.4, Math.round(fs * 0.025))}px rgba(10, 12, 22, 0.82)`,
               paintOrder: 'stroke fill',
-              textShadow: `0 ${Math.round(fs * 0.06)}px 0 ${INK}`,
+              textShadow: sem
+                ? `0 ${drop}px ${glowBlur}px rgba(9, 12, 22, 0.96), 0 2px 6px rgba(9, 12, 22, 0.95), 0 0 ${Math.round(glowBlur * 0.75)}px rgba(255, 226, 122, 0.32)`
+                : `0 ${drop}px ${glowBlur}px rgba(9, 12, 22, 0.96), 0 2px 6px rgba(9, 12, 22, 0.95)`,
               transform: sem ? `scale(${sem.scale})` : undefined,
               display: 'inline-block',
               whiteSpace: 'nowrap',

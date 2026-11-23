@@ -114,6 +114,60 @@ const PATCHES: PatchGroup[] = [
     marker: "export * from './views';",
     ops: [{ kind: 'after', anchor: "export * from './rig';\n", insert: "export * from './views';\n" }],
   },
+  {
+    file: 'src/engine/index.ts',
+    marker: "export * from './theme';",
+    optional: true,
+    ops: [{ kind: 'after', anchor: "export * from './ui';\n", insert: "export * from './theme';\n" }],
+  },
+  {
+    // DA 1 refined cinematic rim-light filters (softer, directional warm/cool edge instead of harsh neon-orange glow)
+    file: 'src/engine/kit.tsx',
+    marker: 'floodColor="#FFDFA8" floodOpacity={0.18}',
+    optional: true,
+    ops: [
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={4} dy={-1} stdDeviation={1.8} floodColor={D.rim} floodOpacity={1} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#FF9A4A" floodOpacity={0.35} />',
+        replace:
+          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={-4} dy={-1} stdDeviation={1.8} floodColor={D.rim} floodOpacity={1} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#FF9A4A" floodOpacity={0.35} />',
+        replace:
+          '      <feDropShadow dx={-3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={4} dy={-1} stdDeviation={1.8} floodColor={N.rim} floodOpacity={1} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#6A8CFF" floodOpacity={0.3} />',
+        replace:
+          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#BFD6FF" floodOpacity={0.82} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#7DA2FF" floodOpacity={0.18} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={-4} dy={-1} stdDeviation={1.8} floodColor={N.rim} floodOpacity={1} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#6A8CFF" floodOpacity={0.3} />',
+        replace:
+          '      <feDropShadow dx={-3} dy={-1} stdDeviation={1.3} floodColor="#BFD6FF" floodOpacity={0.82} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#7DA2FF" floodOpacity={0.18} />',
+        count: 1,
+      },
+    ],
+  },
 ];
 
 /** The edited text, or the reason the group cannot be applied to this engine copy. */

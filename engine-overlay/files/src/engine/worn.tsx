@@ -7,8 +7,8 @@ import React from 'react';
 // Everything here is drawn in the head's own space (centre 0, -176, radius 62) or the torso's (neck at y -112), so it
 // follows the body. `yaw` slides what sits on the face toward the side the person looks at.
 
-const INK = '#1F1B2E';
-const SW = 4;
+const INK = '#2C1F26';
+const SW = 2.4;
 const HY = -176;
 const R = 62;
 
