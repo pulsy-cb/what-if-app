@@ -121,9 +121,9 @@ const PATCHES: PatchGroup[] = [
     ops: [{ kind: 'after', anchor: "export * from './ui';\n", insert: "export * from './theme';\n" }],
   },
   {
-    // DA 1 refined cinematic rim-light filters (softer, directional warm/cool edge instead of harsh neon-orange glow)
+    // DA 1 refined cinematic rim-light filters (crisp single-edge directional rim without glowing ghost halo)
     file: 'src/engine/kit.tsx',
-    marker: 'floodColor="#FFDFA8" floodOpacity={0.18}',
+    marker: 'floodColor="#FFD89B" floodOpacity={0.52}',
     optional: true,
     ops: [
       {
@@ -132,8 +132,7 @@ const PATCHES: PatchGroup[] = [
           '      <feDropShadow dx={4} dy={-1} stdDeviation={1.8} floodColor={D.rim} floodOpacity={1} />\n' +
           '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#FF9A4A" floodOpacity={0.35} />',
         replace:
-          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
-          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+          '      <feDropShadow dx={2.2} dy={-0.8} stdDeviation={0.55} floodColor="#FFD89B" floodOpacity={0.52} />',
         count: 1,
       },
       {
@@ -142,8 +141,7 @@ const PATCHES: PatchGroup[] = [
           '      <feDropShadow dx={-4} dy={-1} stdDeviation={1.8} floodColor={D.rim} floodOpacity={1} />\n' +
           '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#FF9A4A" floodOpacity={0.35} />',
         replace:
-          '      <feDropShadow dx={-3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
-          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+          '      <feDropShadow dx={-2.2} dy={-0.8} stdDeviation={0.55} floodColor="#FFD89B" floodOpacity={0.52} />',
         count: 1,
       },
       {
@@ -152,8 +150,7 @@ const PATCHES: PatchGroup[] = [
           '      <feDropShadow dx={4} dy={-1} stdDeviation={1.8} floodColor={N.rim} floodOpacity={1} />\n' +
           '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#6A8CFF" floodOpacity={0.3} />',
         replace:
-          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#BFD6FF" floodOpacity={0.82} />\n' +
-          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#7DA2FF" floodOpacity={0.18} />',
+          '      <feDropShadow dx={2.2} dy={-0.8} stdDeviation={0.55} floodColor="#B8D4FF" floodOpacity={0.48} />',
         count: 1,
       },
       {
@@ -162,8 +159,51 @@ const PATCHES: PatchGroup[] = [
           '      <feDropShadow dx={-4} dy={-1} stdDeviation={1.8} floodColor={N.rim} floodOpacity={1} />\n' +
           '      <feDropShadow dx={0} dy={0} stdDeviation={14} floodColor="#6A8CFF" floodOpacity={0.3} />',
         replace:
+          '      <feDropShadow dx={-2.2} dy={-0.8} stdDeviation={0.55} floodColor="#B8D4FF" floodOpacity={0.48} />',
+        count: 1,
+      },
+    ],
+  },
+  {
+    // Upgrade projects previously patched with the earlier soft-halo rim filter
+    file: 'src/engine/kit.tsx',
+    marker: 'floodColor="#FFD89B" floodOpacity={0.52}',
+    optional: true,
+    ops: [
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+        replace:
+          '      <feDropShadow dx={2.2} dy={-0.8} stdDeviation={0.55} floodColor="#FFD89B" floodOpacity={0.52} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={-3} dy={-1} stdDeviation={1.3} floodColor="#FFE4AC" floodOpacity={0.85} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#FFDFA8" floodOpacity={0.18} />',
+        replace:
+          '      <feDropShadow dx={-2.2} dy={-0.8} stdDeviation={0.55} floodColor="#FFD89B" floodOpacity={0.52} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
+          '      <feDropShadow dx={3} dy={-1} stdDeviation={1.3} floodColor="#BFD6FF" floodOpacity={0.82} />\n' +
+          '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#7DA2FF" floodOpacity={0.18} />',
+        replace:
+          '      <feDropShadow dx={2.2} dy={-0.8} stdDeviation={0.55} floodColor="#B8D4FF" floodOpacity={0.48} />',
+        count: 1,
+      },
+      {
+        kind: 'replace',
+        find:
           '      <feDropShadow dx={-3} dy={-1} stdDeviation={1.3} floodColor="#BFD6FF" floodOpacity={0.82} />\n' +
           '      <feDropShadow dx={0} dy={0} stdDeviation={10} floodColor="#7DA2FF" floodOpacity={0.18} />',
+        replace:
+          '      <feDropShadow dx={-2.2} dy={-0.8} stdDeviation={0.55} floodColor="#B8D4FF" floodOpacity={0.48} />',
         count: 1,
       },
     ],

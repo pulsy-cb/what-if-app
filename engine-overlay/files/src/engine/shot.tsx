@@ -316,43 +316,52 @@ const PovHands: React.FC<{ who?: PersonLook; heldNode?: React.ReactNode; shiftX:
 };
 
 /** Screen-space soft-blurred foreground silhouette with 1.8x horizontal parallax for multiplane 2.5D depth. */
-const ForegroundAmorce: React.FC<{ spec: ForegroundSpec | undefined; tokens: Placed['tokens']; sideHint: 'left' | 'right'; parallaxX: number; zoomK: number; seed: number }> = ({ spec, tokens, sideHint, parallaxX, zoomK, seed }) => {
+const ForegroundAmorce: React.FC<{ spec: ForegroundSpec | undefined; tokens: Placed['tokens']; sideHint: 'left' | 'right'; parallaxX: number; zoomK: number; seed: number; subtle?: boolean }> = ({ spec, tokens, sideHint, parallaxX, zoomK, seed, subtle = false }) => {
   if (!spec || spec === 'none') return null;
   const AUTO_KINDS: Exclude<ForegroundKind, 'auto' | 'none'>[] = ['plant', 'doorframe', 'lamp', 'curtain', 'chair'];
   const kind = typeof spec === 'string' ? (spec === 'auto' ? AUTO_KINDS[Math.abs(seed) % AUTO_KINDS.length]! : spec) : spec.kind;
   const side = typeof spec === 'object' && spec.side ? spec.side : sideHint;
-  const w = SCREEN.w * (PORTRAIT ? 0.22 : 0.16);
+  const w = SCREEN.w * (subtle ? (PORTRAIT ? 0.145 : 0.115) : (PORTRAIT ? 0.21 : 0.155));
   const h = SCREEN.h;
   const edgeX = side === 'left' ? SCREEN.x0 : SCREEN.x1;
   const flip = side === 'left' ? 1 : -1;
   return (
-    <g filter="url(#blur6)" opacity={0.82} data-foreground={kind}>
+    <g filter={subtle ? 'url(#blur10)' : 'url(#blur6)'} opacity={subtle ? 0.66 : 0.82} data-foreground={kind} pointerEvents="none">
       <g transform={`translate(${edgeX + parallaxX} ${SCREEN.y0}) scale(${flip * zoomK} ${zoomK})`}>
         {kind === 'doorframe' ? (
           <g>
-            <rect x={-w * 0.35} y={-60} width={w * 0.95} height={h + 120} fill={tokens.trim} />
-            <rect x={w * 0.48} y={-60} width={w * 0.14} height={h + 120} fill={tokens.side} opacity={0.7} />
+            <rect x={-w * 0.42} y={-80} width={w * 0.98} height={h + 160} fill="#0F1320" opacity={0.88} />
+            <rect x={-w * 0.32} y={-80} width={w * 0.82} height={h + 160} fill={tokens.trim} opacity={0.78} />
+            <rect x={w * 0.44} y={-80} width={w * 0.14} height={h + 160} fill={tokens.side} opacity={0.55} />
           </g>
         ) : kind === 'curtain' ? (
           <g>
-            <path d={`M ${-w * 0.3} -40 L ${w * 0.85} -40 Q ${w * 0.62} ${h * 0.48} ${w * 0.92} ${h + 40} L ${-w * 0.3} ${h + 40} Z`} fill={tokens.curtain} />
-            <path d={`M ${w * 0.28} -40 Q ${w * 0.14} ${h * 0.5} ${w * 0.38} ${h + 40}`} stroke="#000" strokeOpacity={0.22} strokeWidth={14} fill="none" />
+            <path d={`M ${-w * 0.35} -60 L ${w * 0.84} -60 Q ${w * 0.56} ${h * 0.46} ${w * 0.9} ${h + 60} L ${-w * 0.35} ${h + 60} Z`} fill="#141826" opacity={0.55} />
+            <path d={`M ${-w * 0.35} -60 L ${w * 0.78} -60 Q ${w * 0.54} ${h * 0.48} ${w * 0.84} ${h + 60} L ${-w * 0.35} ${h + 60} Z`} fill={tokens.curtain} opacity={0.92} />
+            <path d={`M ${w * 0.28} -60 Q ${w * 0.14} ${h * 0.5} ${w * 0.38} ${h + 60}`} stroke="#080A14" strokeOpacity={0.32} strokeWidth={16} fill="none" />
+            <path d={`M ${w * 0.62} -60 Q ${w * 0.48} ${h * 0.46} ${w * 0.72} ${h + 60}`} stroke="#FFE8C2" strokeOpacity={0.16} strokeWidth={8} fill="none" />
           </g>
         ) : kind === 'lamp' ? (
           <g>
-            <rect x={w * 0.18} y={h * 0.34} width={w * 0.12} height={h * 0.72} fill={tokens.metal} />
-            <polygon points={`${-w * 0.15},${h * 0.36} ${w * 0.88},${h * 0.36} ${w * 0.62},${h * 0.14} ${w * 0.04},${h * 0.14}`} fill={tokens.wood.side} />
+            <rect x={w * 0.16} y={h * 0.36} width={w * 0.11} height={h * 0.72} fill="#161A26" />
+            <polygon points={`${-w * 0.2},${h * 0.38} ${w * 0.86},${h * 0.38} ${w * 0.6},${h * 0.15} ${w * 0.02},${h * 0.15}`} fill={tokens.wood.side} />
+            <ellipse cx={w * 0.34} cy={h * 0.38} rx={w * 0.44} ry={18} fill="#FFE2A8" opacity={0.36} />
           </g>
         ) : kind === 'chair' ? (
           <g>
-            <rect x={-w * 0.2} y={h * 0.62} width={w * 1.05} height={h * 0.44} rx={w * 0.14} fill={tokens.wood.side} />
-            <rect x={w * 0.62} y={h * 0.56} width={w * 0.18} height={h * 0.5} rx={w * 0.06} fill={tokens.wood.front} />
+            <rect x={-w * 0.25} y={h * 0.61} width={w * 1.12} height={h * 0.46} rx={w * 0.14} fill="#131724" opacity={0.55} />
+            <rect x={-w * 0.22} y={h * 0.62} width={w * 1.04} height={h * 0.44} rx={w * 0.12} fill={tokens.wood.side} />
+            <rect x={w * 0.58} y={h * 0.55} width={w * 0.24} height={h * 0.5} rx={w * 0.06} fill={tokens.wood.front} />
+            <rect x={-w * 0.18} y={h * 0.62} width={w * 0.96} height={8} rx={4} fill="#FFF2D6" opacity={0.22} />
           </g>
         ) : (
-          <g fill="#1A2E24">
-            <path d={`M ${-w * 0.2} ${h * 0.88} Q ${w * 0.45} ${h * 0.62} ${w * 1.05} ${h * 0.68} Q ${w * 0.55} ${h * 0.82} ${-w * 0.2} ${h * 0.96} Z`} />
-            <path d={`M ${-w * 0.2} ${h * 0.76} Q ${w * 0.5} ${h * 0.44} ${w * 0.96} ${h * 0.46} Q ${w * 0.46} ${h * 0.64} ${-w * 0.2} ${h * 0.84} Z`} />
-            <path d={`M ${-w * 0.2} ${h * 0.64} Q ${w * 0.35} ${h * 0.3} ${w * 0.76} ${h * 0.26} Q ${w * 0.34} ${h * 0.48} ${-w * 0.2} ${h * 0.72} Z`} />
+          <g>
+            <g fill="#122119">
+              <path d={`M ${-w * 0.25} ${h * 0.88} Q ${w * 0.42} ${h * 0.62} ${w * 1.02} ${h * 0.68} Q ${w * 0.52} ${h * 0.82} ${-w * 0.25} ${h * 0.96} Z`} />
+              <path d={`M ${-w * 0.25} ${h * 0.76} Q ${w * 0.48} ${h * 0.44} ${w * 0.92} ${h * 0.46} Q ${w * 0.44} ${h * 0.64} ${-w * 0.25} ${h * 0.84} Z`} />
+              <path d={`M ${-w * 0.25} ${h * 0.64} Q ${w * 0.34} ${h * 0.3} ${w * 0.72} ${h * 0.26} Q ${w * 0.32} ${h * 0.48} ${-w * 0.25} ${h * 0.72} Z`} />
+            </g>
+            <path d={`M ${-w * 0.2} ${h * 0.75} Q ${w * 0.42} ${h * 0.48} ${w * 0.82} ${h * 0.47}`} stroke="#497A57" strokeWidth={8} fill="none" opacity={0.35} />
           </g>
         )}
       </g>
@@ -689,13 +698,21 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
     const isPov = size === 'pov';
     const povOwner = isPov && people.length > 0 ? clamp(camNow.on < 0 ? 0 : camNow.on, 0, people.length - 1) : -1;
     const otsActive = size === 'ots' ? otsPair(camNow.on) : null;
+    // Organic 2.5D multiplane dolly sweep: drives depth parallax on all non-still shots while keeping multi-person framing 100% locked
+    const driftDir = (uid % 2 === 0 ? 1 : -1) * (people[camNow.on] ? (yawAt(camNow.on) < 0 ? -1 : 1) : 1);
+    const parallaxSweepX =
+      !isPov && (move === 'push' || move === 'pull' || move === 'snap')
+        ? (ek - 0.5) * (FRAME.w / zoom) * 0.056 * driftDir
+        : 0;
+    const microDollyX = people.length <= 1 ? parallaxSweepX * 0.28 : 0;
+    const microBreathY = !isPov && move !== 'still' ? Math.sin(t / 24 + uid) * (1.6 / zoom) : 0;
     const panX = (
       move === 'pan' ? (ek - 0.5) * (FRAME.w / zoom) * 0.13 :
       move === 'track' ? (ek - 0.5) * (FRAME.w / zoom) * 0.18 :
       move === 'whip' ? (1 - ease01(t / 7)) * (FRAME.w / zoom) * 0.3 :
-      0
+      microDollyX
     ) + (isPov ? Math.sin(t / 14) * (6 / zoom) : spec.handheld ? Math.sin(t / 11) * (3.2 / zoom) : 0);
-    const panY = isPov ? Math.cos(t / 19) * (4 / zoom) : spec.handheld ? Math.cos(t / 15) * (2.4 / zoom) : 0;
+    const panY = (isPov ? Math.cos(t / 19) * (4 / zoom) : spec.handheld ? Math.cos(t / 15) * (2.4 / zoom) : 0) + microBreathY;
     // a close-up or OTS separates the face from the room: the room goes soft, people at another depth too
     const focusSubjectIdx = otsActive ? otsActive.targetIdx : isPov ? povTargetOf(camNow.on) : camNow.on;
     // What the checker reads (nothing listens during a render): is the head of the person this shot is on inside the
@@ -763,10 +780,49 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       throw new Error(`extra takes SVG, but got a piece description {p: "${(pieceLike as { p: string }).p}", ...}. A piece of furniture or decor goes in the place: place('name', { add: [{ p: "${(pieceLike as { p: string }).p}", id: "...", at: { u, w } }] }), and shot({ place }) uses that. For an object that sits on a piece use shot({ props: [{ on: "<piece id>", node: <g>...</g> }] }).`);
     }
     const jolt = shake ? { x: Math.sin(t * 2.7) * shake, y: Math.cos(t * 3.1) * shake * 0.6 } : { x: 0, y: 0 };
-    const parallaxX = -panX * zoom * 1.8 - (base.x - 900) * 0.1;
+    const motionX = panX + (people.length <= 1 ? parallaxSweepX * 0.72 : parallaxSweepX);
+    const parallaxX = -motionX * zoom * 1.8 - (base.x - 900) * 0.1;
     const fgZoomK = 1 + Math.max(0, (zoom / Math.max(0.4, base.zoom) - 1) * 1.4);
     const fgSeed = Math.round(pl.tokens.wall.charCodeAt(1) + people.length * 7 + (viewNow === 'reverse' ? 3 : viewNow === 'left' ? 1 : viewNow === 'right' ? 2 : 0));
     const fgSideHint: 'left' | 'right' = otsActive ? (otsActive.side === 'left' ? 'right' : 'left') : base.x > 920 ? 'left' : 'right';
+    const refW = people[focusSubjectIdx]
+      ? (() => { const ww = whereOf(people[focusSubjectIdx]!, focusSubjectIdx); return 'u' in ww ? ww.w : (ww.w ?? 0.48); })()
+      : 0.48;
+    const stageParallaxStrength = size === 'close' || size === 'ots' ? 0.64 : size === 'medium' ? 0.46 : 0.25;
+    const stageParallax = {
+      x: -motionX * zoom * 1.15,
+      y: -panY * zoom * 0.55,
+      zoomDelta: zoom / Math.max(0.4, base.zoom) - 1,
+      pivotX: base.x,
+      pivotY: base.y,
+      strength: stageParallaxStrength,
+    };
+    const autoRimId =
+      pl.mood === 'night'
+        ? (pl.lightDir ?? 1) >= 0 ? 'rimBlue' : 'rimBlueL'
+        : pl.mood === 'dusk'
+          ? (pl.lightDir ?? 1) >= 0 ? 'rimR' : 'rimL'
+          : undefined;
+    // Smart non-blocking subtle foreground edge framing on close/medium/deep shots when caller did not opt out (`foreground: 'none'`)
+    const autoFgSpec = (() => {
+      if (spec.foreground !== undefined) return undefined;
+      if (otsActive || isPov || angle === 'low' || spec.title || !people.length) return undefined;
+      if (size !== 'close' && size !== 'medium' && size !== 'deep') return undefined;
+      const halfWorldW = FRAME.w / (2 * zoom);
+      let leftClear = true;
+      let rightClear = true;
+      for (let i = 0; i < people.length; i++) {
+        if (pairIdx.has(i)) continue;
+        const fp = personFramePoint(i);
+        const rel = (fp.x - base.x) / Math.max(1, halfWorldW);
+        if (rel < -0.45 && rel > -1.15) leftClear = false;
+        if (rel > 0.45 && rel < 1.15) rightClear = false;
+      }
+      const chosenSide: 'left' | 'right' | null =
+        fgSideHint === 'left' ? (leftClear ? 'left' : rightClear ? 'right' : null) : (rightClear ? 'right' : leftClear ? 'left' : null);
+      if (!chosenSide) return undefined;
+      return { kind: pl.fgKind ?? 'chair', side: chosenSide } as const;
+    })();
     const evalNode = (n: React.ReactNode | ((t: number, len: number) => React.ReactNode) | undefined) => (typeof n === 'function' ? n(t, len) : n);
     const povHoldSpec = povOwner >= 0 && people[povOwner] ? holdOf(people[povOwner]!.hold) : undefined;
     const povHeldNode = povHoldSpec ? (povHoldSpec.node !== undefined ? evalNode(povHoldSpec.node) : held(povHoldSpec.what as string, povHoldSpec)) : undefined;
@@ -775,9 +831,9 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
       <defs><filter id={blurSoftId} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={1.4} /></filter></defs>
       <g transform={camT(base.x + panX + jolt.x / zoom, base.y + panY + lift * viewH + jolt.y / zoom, zoom, tiltNow)}>
       <g transform={angleT}>
-        <Stage ground={pl.ground} t={t} focus={focus}>
+        <Stage ground={pl.ground} t={t} focus={focus} refW={refW} fade={0.38} mood={pl.mood} lightDir={pl.lightDir} parallax={stageParallax} blurSoftId={blurSoftId}>
           <g filter={shellFilter}>
-            <pl.Shell t={t} id={shellId} />
+            <pl.Shell t={t} id={shellId} parallaxX={-motionX * zoom * 0.62} />
           </g>
           {pl.items(t)}
           {behindNode ? <StageItem depth={0.001}>{behindNode}</StageItem> : null}
@@ -923,10 +979,10 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
             return (
               <Staged key={`p${i}`} at={whereOf(p, i)} look={who} yaw={yawToward(i, p.look, flipYaw(baseYaw(p), walkingNow(p)))} act={act} from={p.walkTo ? undefined : from} dur={p.walkTo ? undefined : dur} stance={stance ?? stanceOfAction(act) ?? ownStance(act) ?? (on ? 'sit' : undefined)}
                 pose={{ ...gazeOf(p, i), ...poseOf({ face: faces.length ? faces : undefined, pose: p.pose }, t, len), ...(beatPose ?? {}) } as never} beats={stageBeats} reach={reach ?? undefined}
-                rimId={rimId} blanket={p.blanket} headGear={combinedHead} torsoGear={torsoGear} handLProp={handLProp} handRProp={handRProp} carry={carry} />
+                rimId={rimId ?? autoRimId} blanket={p.blanket} headGear={combinedHead} torsoGear={torsoGear} handLProp={handLProp} handRProp={handRProp} carry={carry} />
             );
           })}
-          {duo ? <Duo a={{ at: flipAt(duo.a.at) as { u: number; w: number }, look: duo.a.who, rimId: duo.a.rimId, pose: poseOf(duo.a, t, len) as never }} b={{ at: flipAt(duo.b.at) as { u: number; w: number }, look: duo.b.who, rimId: duo.b.rimId, pose: poseOf(duo.b, t, len) as never }} action={duo.action} from={duo.from} dur={duo.dur} prop={duo.prop} /> : null}
+          {duo ? <Duo a={{ at: flipAt(duo.a.at) as { u: number; w: number }, look: duo.a.who, rimId: duo.a.rimId ?? autoRimId, pose: poseOf(duo.a, t, len) as never }} b={{ at: flipAt(duo.b.at) as { u: number; w: number }, look: duo.b.who, rimId: duo.b.rimId ?? autoRimId, pose: poseOf(duo.b, t, len) as never }} action={duo.action} from={duo.from} dur={duo.dur} prop={duo.prop} /> : null}
           {(spec.people ?? []).flatMap((p, pi) =>
             sortBeats(p.beats).flatMap((b, bi) => {
               // a thing waiting on a piece until the beat that picks it up
@@ -954,10 +1010,15 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
           })}
           {extraNode ? <g>{extraNode}</g> : null}
         </Stage>
+        {pl.Atmosphere ? <pl.Atmosphere t={t} id={shellId} /> : null}
       </g>
       </g>
       {/* screen space: foreground depth amorces, OTS shoulder, POV hands, and diegetic cards */}
-      {spec.foreground && spec.foreground !== 'none' ? <ForegroundAmorce spec={spec.foreground} tokens={pl.tokens} sideHint={fgSideHint} parallaxX={parallaxX} zoomK={fgZoomK} seed={fgSeed} /> : null}
+      {spec.foreground && spec.foreground !== 'none' ? (
+        <ForegroundAmorce spec={spec.foreground} tokens={pl.tokens} sideHint={fgSideHint} parallaxX={parallaxX} zoomK={fgZoomK} seed={fgSeed} />
+      ) : autoFgSpec ? (
+        <ForegroundAmorce spec={autoFgSpec} tokens={pl.tokens} sideHint={autoFgSpec.side} parallaxX={parallaxX} zoomK={fgZoomK} seed={fgSeed} subtle />
+      ) : null}
       {otsActive && people[otsActive.otherIdx] ? <OtsAmorce who={people[otsActive.otherIdx]!.who} side={otsActive.side} shiftX={parallaxX * 0.4} t={t} /> : null}
       {isPov ? <PovHands who={povOwner >= 0 ? people[povOwner]?.who : undefined} heldNode={povHeldNode} shiftX={parallaxX * 0.3} t={t} /> : null}
       {spec.particles ? <AmbientParticles kind={spec.particles} t={t} /> : null}

@@ -57,7 +57,7 @@ export type PieceSpec = {
   /** with `draw`: true when it hangs on the wall (no depth sorting) */ wall?: boolean;
   /** extra options for this piece (see the catalogue) */ opt?: Record<string, unknown>;
 };
-export type DrawCtx = { r: Room; T: RoomTokens; t: number; u: number; w: number; len: number; deep: number; color?: string; opt: Record<string, unknown>; slot?: React.ReactNode };
+export type DrawCtx = { r: Room; T: RoomTokens; t: number; u: number; w: number; len: number; deep: number; color?: string; opt: Record<string, unknown>; slot?: React.ReactNode; parallaxX?: number };
 
 type PieceDef = {
   kind: 'floor' | 'wall' | 'flat';
@@ -246,32 +246,55 @@ export const PIECES: Record<string, PieceDef> = {
   window: { kind: 'wall', len: 0.24, deep: 0, draw: (c) => {
     const x0 = backX(c.r, c.u); const x1 = backX(c.r, c.u + c.len); const y0 = backY(c.r, 0.14); const y1 = backY(c.r, 0.62); const id = `win${Math.round(c.u * 1000)}`; const w = x1 - x0; const h = y1 - y0;
     const isNight = Boolean(c.opt.night || c.T.veil >= 0.38);
+    const isDusk = !isNight && c.T.veil >= 0.18;
     const curTone = tone(c.T.curtain, c.T.fabric);
+    const px = Math.max(-w * 0.22, Math.min(w * 0.22, (c.parallaxX ?? 0) * 0.65));
     return (
       <g>
-        <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={c.T.sky[0]} /><stop offset="70%" stopColor={c.T.sky[1]} /><stop offset="100%" stopColor={c.T.sky[2]} /></linearGradient></defs>
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={c.T.sky[0]} /><stop offset="70%" stopColor={c.T.sky[1]} /><stop offset="100%" stopColor={c.T.sky[2]} /></linearGradient>
+          <clipPath id={`${id}_clip`}><rect x={x0} y={y0} width={w} height={h} /></clipPath>
+        </defs>
         <rect x={x0} y={y0} width={w} height={h} fill={`url(#${id})`} />
-        {isNight ? (
-          <g>
-            <circle cx={x0 + w * 0.72} cy={y0 + 62} r={44} fill="#B8CEFF" opacity={0.18} />
-            <circle cx={x0 + w * 0.72} cy={y0 + 62} r={24} fill="#EEF2FF" />
-            <circle cx={x0 + w * 0.24} cy={y0 + 44} r={3} fill="#FFFFFF" opacity={0.8} />
-            <circle cx={x0 + w * 0.44} cy={y0 + 78} r={2.2} fill="#DDE8FF" opacity={0.7} />
-            <circle cx={x0 + w * 0.18} cy={y0 + 106} r={2.5} fill="#FFF6D6" opacity={0.75} />
-            <circle cx={x0 + w * 0.56} cy={y0 + 34} r={2} fill="#FFFFFF" opacity={0.65} />
-            {/* distant nocturnal city silhouettes inside window */}
-            <rect x={x0 + 4} y={y1 - 62} width={w * 0.24} height={62} fill="#101830" opacity={0.75} />
-            <rect x={x0 + w * 0.3} y={y1 - 88} width={w * 0.26} height={88} fill="#15203E" opacity={0.75} />
-            <rect x={x0 + w * 0.62} y={y1 - 54} width={w * 0.32} height={54} fill="#101830" opacity={0.75} />
-            <rect x={x0 + w * 0.36} y={y1 - 70} width={8} height={10} fill="#FFE28A" opacity={0.75} />
-            <rect x={x0 + w * 0.45} y={y1 - 50} width={8} height={10} fill="#FFE28A" opacity={0.65} />
+        <g clipPath={`url(#${id}_clip)`}>
+          <g transform={`translate(${px.toFixed(1)} 0)`}>
+            {isNight ? (
+              <g>
+                <circle cx={x0 + w * 0.72} cy={y0 + 62} r={44} fill="#B8CEFF" opacity={0.18} />
+                <circle cx={x0 + w * 0.72} cy={y0 + 62} r={24} fill="#EEF2FF" />
+                <circle cx={x0 + w * 0.24} cy={y0 + 44} r={3} fill="#FFFFFF" opacity={0.8} />
+                <circle cx={x0 + w * 0.44} cy={y0 + 78} r={2.2} fill="#DDE8FF" opacity={0.7} />
+                <circle cx={x0 + w * 0.18} cy={y0 + 106} r={2.5} fill="#FFF6D6" opacity={0.75} />
+                <circle cx={x0 + w * 0.56} cy={y0 + 34} r={2} fill="#FFFFFF" opacity={0.65} />
+                {/* distant nocturnal city silhouettes inside window */}
+                <rect x={x0 - 24} y={y1 - 62} width={w * 0.34} height={62} fill="#101830" opacity={0.78} />
+                <rect x={x0 + w * 0.28} y={y1 - 88} width={w * 0.3} height={88} fill="#15203E" opacity={0.78} />
+                <rect x={x0 + w * 0.6} y={y1 - 54} width={w * 0.46} height={54} fill="#101830" opacity={0.78} />
+                <rect x={x0 + w * 0.36} y={y1 - 70} width={8} height={10} fill="#FFE28A" opacity={0.75} />
+                <rect x={x0 + w * 0.45} y={y1 - 50} width={8} height={10} fill="#FFE28A" opacity={0.65} />
+              </g>
+            ) : (
+              <g>
+                {isDusk ? <circle cx={x0 + w * 0.62} cy={y1 - 46} r={54} fill="#FFD39A" opacity={0.28} /> : null}
+                <g opacity={isDusk ? 0.32 : 0.42}>
+                  <ellipse cx={x0 + w * 0.32} cy={y0 + h * 0.26} rx={w * 0.22} ry={14} fill={isDusk ? '#FFD6B4' : '#FFFFFF'} />
+                  <ellipse cx={x0 + w * 0.68} cy={y0 + h * 0.4} rx={w * 0.18} ry={12} fill={isDusk ? '#F5AE94' : '#FFFFFF'} />
+                </g>
+                {/* distant horizon ridge / skyline outside the window for true 2.5D window parallax */}
+                <path
+                  d={`M ${x0 - 40} ${y1} Q ${x0 + w * 0.22} ${y1 - 58} ${x0 + w * 0.52} ${y1 - 36} Q ${x0 + w * 0.82} ${y1 - 66} ${x1 + 40} ${y1 - 28} L ${x1 + 40} ${y1} Z`}
+                  fill={isDusk ? '#483452' : '#7BA6C2'}
+                  opacity={isDusk ? 0.58 : 0.32}
+                />
+                <path
+                  d={`M ${x0 - 40} ${y1} L ${x0 - 40} ${y1 - 26} L ${x0 + w * 0.18} ${y1 - 26} L ${x0 + w * 0.18} ${y1 - 40} L ${x0 + w * 0.36} ${y1 - 40} L ${x0 + w * 0.36} ${y1 - 20} L ${x0 + w * 0.64} ${y1 - 20} L ${x0 + w * 0.64} ${y1 - 34} L ${x1 + 40} ${y1 - 34} L ${x1 + 40} ${y1} Z`}
+                  fill={isDusk ? '#2C2238' : '#658DA6'}
+                  opacity={isDusk ? 0.52 : 0.24}
+                />
+              </g>
+            )}
           </g>
-        ) : (
-          <g opacity={0.35}>
-            <ellipse cx={x0 + w * 0.32} cy={y0 + h * 0.28} rx={w * 0.18} ry={14} fill="#FFFFFF" />
-            <ellipse cx={x0 + w * 0.68} cy={y0 + h * 0.42} rx={w * 0.15} ry={12} fill="#FFFFFF" />
-          </g>
-        )}
+        </g>
         {/* diagonal glass reflection */}
         <polygon points={`${x0 + w * 0.12},${y0 + 6} ${x0 + w * 0.28},${y0 + 6} ${x0 + w * 0.08},${y1 - 6} ${x0 + 4},${y1 - 6}`} fill="#FFFFFF" opacity={isNight ? 0.08 : 0.18} />
         <rect x={x0} y={y0} width={w} height={h} fill="none" stroke={c.T.frame} strokeWidth={12} />
@@ -332,6 +355,7 @@ export const PLACES: Record<string, Recipe> = {
       { p: 'board', at: { u: 0.1 } }, { p: 'pinboard', at: { u: 0.64 } }, { p: 'clock', at: { u: 0.88 } }, { p: 'desk', id: 'teacher', at: { u: 0.12, w: 0.14 }, len: 0.24, deep: 0.09 },
       { p: 'desk', id: 'd1', at: { u: 0.3, w: 0.32 } }, { p: 'desk', id: 'd2', at: { u: 0.55, w: 0.32 } }, { p: 'desk', id: 'd3', at: { u: 0.25, w: 0.52 } }, { p: 'desk', id: 'd4', at: { u: 0.55, w: 0.52 } },
       { p: 'bin', at: { u: 0.84, w: 0.2 } },
+      { p: 'desk', id: 'fg_d1', at: { u: 0.04, w: 0.78 }, len: 0.14, deep: 0.06 }, { p: 'desk', id: 'fg_d2', at: { u: 0.82, w: 0.78 }, len: 0.14, deep: 0.06 },
     ],
   },
   bedroom: {
@@ -340,6 +364,7 @@ export const PLACES: Record<string, Recipe> = {
     pieces: [
       { p: 'window', at: { u: 0.56 } }, { p: 'frame', at: { u: 0.14 }, opt: { art: 1 } }, { p: 'frame', at: { u: 0.28 }, opt: { art: 2 } }, { p: 'rug', at: { u: 0.42, w: 0.42 } },
       { p: 'bed', at: { u: 0.12, w: 0 } }, { p: 'nightstand', at: { u: 0.49, w: 0 } }, { p: 'wardrobe', at: { u: 0.8, w: 0.1 } }, { p: 'plant', at: { u: 0.74, w: 0.1 } },
+      { p: 'plant', id: 'fg_plant', at: { u: 0.88, w: 0.78 }, len: 0.05 },
     ],
   },
   kitchen: {
@@ -601,7 +626,7 @@ Object.assign(PLACES, {
     pieces: [{ p: 'screen', at: { u: 0.2 }, len: 0.6 }, { p: 'stage', at: { u: 0.05, w: 0 }, len: 0.9 }, { p: 'podium', id: 'podium', at: { u: 0.72, w: 0.08 } }, { p: 'seat-row', id: 'r1', at: { u: 0.1, w: 0.42 }, len: 0.8 }, { p: 'seat-row', id: 'r2', at: { u: 0.1, w: 0.56 }, len: 0.8 }],
     front: [{ p: 'door', at: { u: 0.1 } }, { p: 'door', at: { u: 0.78 } }] },
   cafeteria: { mood: 'day', floor: 'tiles', palette: { wall: '#D4E8F2', side: '#B9D4E3', ceiling: '#F3FAFD', floor: '#D5C7AE', floorLine: '#BCAE94', trim: '#53768C', wood: solid('#E8BE78', '#D4A45B', '#B08440') }, lights: [{ u: 0.3, w: 0.35 }, { u: 0.7, w: 0.35 }],
-    pieces: [{ p: 'counter', id: 'counter', at: { u: 0.04, w: 0 }, len: 0.56 }, { p: 'window', at: { u: 0.7 }, len: 0.22 }, { p: 'table', id: 't1', at: { u: 0.18, w: 0.42 }, len: 0.24, deep: 0.1 }, { p: 'table', id: 't2', at: { u: 0.56, w: 0.42 }, len: 0.24, deep: 0.1 }],
+    pieces: [{ p: 'counter', id: 'counter', at: { u: 0.04, w: 0 }, len: 0.56 }, { p: 'window', at: { u: 0.7 }, len: 0.22 }, { p: 'table', id: 't1', at: { u: 0.18, w: 0.42 }, len: 0.24, deep: 0.1 }, { p: 'table', id: 't2', at: { u: 0.56, w: 0.42 }, len: 0.24, deep: 0.1 }, { p: 'table', id: 'fg_t', at: { u: 0.8, w: 0.78 }, len: 0.18, deep: 0.1 }],
     front: [{ p: 'door', at: { u: 0.45 } }, { p: 'pinboard', at: { u: 0.1 } }] },
 });
 // ---------------------------------------- 2026-11-16: the places the agents kept faking
@@ -1568,8 +1593,13 @@ export type PlaceOpts = {
 type Resolved = PieceSpec & { name: string; id: string; def: PieceDef; u: number; w: number; len: number; deep: number };
 export type Placed = {
   ground: Ground;
-  /** the room and what hangs on its walls; goes first in a Stage */ Shell: React.FC<{ t: number; id?: string }>;
+  /** the room and what hangs on its walls; goes first in a Stage */ Shell: React.FC<{ t: number; id?: string; parallaxX?: number }>;
+  /** volumetric foreground atmosphere (window rays, lamp cones, dust, ambient light integration, outdoor weather) rendered OVER people & furniture */
+  Atmosphere?: React.FC<{ t: number; id?: string }>;
   /** the furniture, as stage elements sorted by depth with the people */ items: (t: number) => React.ReactNode[];
+  /** active lighting mood ('day' | 'dusk' | 'night') */ mood?: Mood;
+  /** dominant key light direction (-1 left, 0 center, 1 right) for grounded shadows & rim light */ lightDir?: -1 | 0 | 1;
+  /** room-appropriate subtle foreground framing amorce kind */ fgKind?: 'plant' | 'doorframe' | 'lamp' | 'chair' | 'curtain';
   /** floor position of seat `i` on piece `id` */ seat: (id: string, i?: number) => { u: number; w: number };
   /** natural yaw of seat on piece `id` when the chair faces sideways (e.g. across a manicure table) */ seatYaw?: (id: string) => number | undefined;
   has: (id: string) => boolean;
@@ -1783,20 +1813,32 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
   const roomFor = (view: PlaceView): Room =>
     view === '3/4-left' ? ROOM_3Q_L : view === '3/4-right' ? ROOM_3Q_R : ROOM;
 
+  const fgKind: 'plant' | 'doorframe' | 'lamp' | 'chair' | 'curtain' = outdoor
+    ? 'plant'
+    : /^(classroom|cafeteria|office|restaurant|diner|courtroom|auditorium|bar|clinic|nails|bus|airplane)$/.test(name)
+      ? 'chair'
+      : /^(bedroom|hotel|reception|salon)$/.test(name)
+        ? 'curtain'
+        : /^(living|study)$/.test(name)
+          ? 'lamp'
+          : 'doorframe';
+
   const build = (resolved: Resolved[], lamps: { u: number; w: number }[], view: PlaceView): Placed => {
     const r = roomFor(view);
-    const ctx = (x: Resolved, t: number): DrawCtx => ({ r, T, t, u: x.u, w: x.w, len: x.len, deep: x.deep, color: x.color, opt: x.opt ?? {}, slot: opts.slots?.[x.id] });
-    const walls = (t: number) => resolved.filter((x) => x.def.kind === 'wall').map((x, i) => <g key={`w${i}`}>{x.def.draw(ctx(x, t))}</g>);
+    const ctx = (x: Resolved, t: number, parallaxX = 0): DrawCtx => ({ r, T, t, u: x.u, w: x.w, len: x.len, deep: x.deep, color: x.color, opt: x.opt ?? {}, slot: opts.slots?.[x.id], parallaxX });
+    const walls = (t: number, parallaxX = 0) => resolved.filter((x) => x.def.kind === 'wall').map((x, i) => <g key={`w${i}`}>{x.def.draw(ctx(x, t, parallaxX))}</g>);
     const flats = (t: number) => resolved.filter((x) => x.def.kind === 'flat').map((x, i) => <g key={`f${i}`}>{x.def.draw(ctx(x, t))}</g>);
     const skySuffix = `${name}${view.replace(/[^a-z0-9]/gi, '')}`;
     const windows = resolved.filter((x) => x.name === 'window');
+    const keyU = windows[0] ? windows[0].u + windows[0].len / 2 : lamps[0] ? lamps[0].u : 0.72;
+    const lightDir: -1 | 0 | 1 = keyU < 0.44 ? -1 : keyU > 0.56 ? 1 : 0;
     const weather = opts.weather;
     const beamStyle =
       moodName === 'night'
         ? { c0: '#A8CCFF', c1: '#7AA6F0', o0: 0.22, o1: 0.07 }
         : moodName === 'dusk'
-          ? { c0: '#FFC27A', c1: '#F59452', o0: 0.26, o1: 0.09 }
-          : { c0: '#FFF4C6', c1: '#FFE496', o0: 0.28, o1: 0.1 };
+          ? { c0: '#FFC27A', c1: '#F59452', o0: 0.28, o1: 0.1 }
+          : { c0: '#FFF4C6', c1: '#FFE496', o0: 0.26, o1: 0.09 };
     const lampConeColor = moodName === 'dusk' ? '#FFD79A' : '#FFE4B5';
     const clouds: readonly [number, number, number, number][] = [
       [120, 120, 1.15, 0.55],
@@ -1845,7 +1887,7 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
         </g>
       );
     };
-    const Shell: Placed['Shell'] = ({ t, id = 'pl' }) =>
+    const Shell: Placed['Shell'] = ({ t, id = 'pl', parallaxX = 0 }) =>
       outdoor ? (
         <g>
           <defs>
@@ -1857,7 +1899,7 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
           </defs>
           <rect x={-3000} y={-3000} width={9000} height={3000 + r.back.y1} fill={`url(#${id}sky${skySuffix})`} />
           {moodName === 'night' ? (
-            <g pointerEvents="none">
+            <g pointerEvents="none" transform={`translate(${(parallaxX * 0.62).toFixed(1)} 0)`}>
               {Array.from({ length: 36 }, (_, i) => {
                 const sx = ((i * 197 + 43) % 2300) - 200;
                 const sy = ((i * 131 + 29) % Math.max(200, r.back.y1 - 90)) - 60;
@@ -1866,7 +1908,7 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
               })}
             </g>
           ) : (
-            <g pointerEvents="none">
+            <g pointerEvents="none" transform={`translate(${(parallaxX * 0.6).toFixed(1)} 0)`}>
               {clouds.map(([bx, by, sc, spd], i) => {
                 const span = 2700;
                 const cx = (((bx + t * spd) % span) + span) % span - 400;
@@ -1883,14 +1925,16 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
               })}
             </g>
           )}
-          {/* 2-layer outdoor depth silhouettes: distant hills/skyline ridge + midground trees/buildings */}
+          {/* 2-layer outdoor depth silhouettes with multiplane parallax: distant hills + midground trees/buildings */}
           <g pointerEvents="none">
-            <path
-              d={`M -1200 ${r.back.y1} Q -800 ${r.back.y1 - 155} -420 ${r.back.y1 - 90} Q -40 ${r.back.y1 - 210} 360 ${r.back.y1 - 105} Q 760 ${r.back.y1 - 195} 1180 ${r.back.y1 - 100} Q 1580 ${r.back.y1 - 185} 1980 ${r.back.y1 - 95} Q 2420 ${r.back.y1 - 165} 3000 ${r.back.y1} Z`}
-              fill={moodName === 'night' ? '#121E3D' : moodName === 'dusk' ? '#5A446E' : '#94B4CC'}
-              opacity={moodName === 'night' ? 0.68 : moodName === 'dusk' ? 0.46 : 0.36}
-            />
-            <g fill={moodName === 'night' ? '#0C152B' : moodName === 'dusk' ? '#433256' : '#7A9EB0'} opacity={moodName === 'night' ? 0.62 : moodName === 'dusk' ? 0.4 : 0.3}>
+            <g transform={`translate(${(parallaxX * 0.48).toFixed(1)} 0)`}>
+              <path
+                d={`M -1200 ${r.back.y1} Q -800 ${r.back.y1 - 155} -420 ${r.back.y1 - 90} Q -40 ${r.back.y1 - 210} 360 ${r.back.y1 - 105} Q 760 ${r.back.y1 - 195} 1180 ${r.back.y1 - 100} Q 1580 ${r.back.y1 - 185} 1980 ${r.back.y1 - 95} Q 2420 ${r.back.y1 - 165} 3000 ${r.back.y1} Z`}
+                fill={moodName === 'night' ? '#121E3D' : moodName === 'dusk' ? '#5A446E' : '#94B4CC'}
+                opacity={moodName === 'night' ? 0.68 : moodName === 'dusk' ? 0.46 : 0.36}
+              />
+            </g>
+            <g transform={`translate(${(parallaxX * 0.24).toFixed(1)} 0)`} fill={moodName === 'night' ? '#0C152B' : moodName === 'dusk' ? '#433256' : '#7A9EB0'} opacity={moodName === 'night' ? 0.62 : moodName === 'dusk' ? 0.4 : 0.3}>
               {Array.from({ length: 18 }, (_, i) => {
                 const bx = -900 + i * 210;
                 const bh = 54 + ((i * 47) % 5) * 26;
@@ -1908,10 +1952,8 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
           </g>
           <rect x={-3000} y={r.back.y1} width={9000} height={4000} fill={T.floor} />
           {flats(t)}
-          {walls(t)}
-          <LightVeil id={`${id}v`} lights={[[960, 200, 900]]} o={T.veil} />
-          <Dust t={t} seed={7} x0={300} y0={200} w={1300} h={600} n={14} o={T.dust} />
-          {renderWeather(t)}
+          {walls(t, parallaxX)}
+          <LightVeil id={`${id}v`} lights={[[960, 200, 900]]} o={T.veil * 0.72} />
         </g>
       ) : (
         <g>
@@ -1924,24 +1966,13 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
             <linearGradient id={`${id}wallG_${skySuffix}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={moodName === 'day' ? '#FFF6DD' : '#18223A'} stopOpacity={moodName === 'day' ? 0.14 : 0.24} />
               <stop offset="65%" stopColor={moodName === 'day' ? '#FFE9B8' : '#0F1526'} stopOpacity={0} />
-              <stop offset="100%" stopColor="#1B1624" stopOpacity={moodName === 'day' ? 0.12 : 0.24} />
+              <stop offset="100%" stopColor="#1B1624" stopOpacity={moodName === 'day' ? 0.14 : 0.28} />
             </linearGradient>
-            {windows.map((x, i) => (
-              <linearGradient key={`wbg${i}`} id={`${id}wbeam_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={beamStyle.c0} stopOpacity={beamStyle.o0} />
-                <stop offset="55%" stopColor={beamStyle.c1} stopOpacity={beamStyle.o1} />
-                <stop offset="100%" stopColor={beamStyle.c1} stopOpacity={0} />
-              </linearGradient>
-            ))}
-            {(moodName === 'dusk' || moodName === 'night')
-              ? lamps.map((_, i) => (
-                  <linearGradient key={`lcg${i}`} id={`${id}lcone_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={lampConeColor} stopOpacity={0.22} />
-                    <stop offset="55%" stopColor={lampConeColor} stopOpacity={0.08} />
-                    <stop offset="100%" stopColor={lampConeColor} stopOpacity={0} />
-                  </linearGradient>
-                ))
-              : null}
+            {/* subtle aerial perspective haze band right along the back-wall junction */}
+            <linearGradient id={`${id}backHaze_${skySuffix}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={moodName === 'day' ? '#F8EED8' : moodName === 'dusk' ? '#24304B' : '#0B1328'} stopOpacity={moodName === 'day' ? 0.1 : 0.22} />
+              <stop offset="100%" stopColor={moodName === 'day' ? '#F8EED8' : moodName === 'dusk' ? '#24304B' : '#0B1328'} stopOpacity={0} />
+            </linearGradient>
           </defs>
           <RoomShell r={r} id={id} wall={T.wall} side={T.side} floorC={T.floor} ceiling={T.ceiling} lines={T.floorLine} floor={T.floorKind} />
           {/* DA 1 architectural ceiling depth & subtle perspective beams so tall 9:16 and low-angle frames never show a stark flat white void */}
@@ -2044,45 +2075,118 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
           })()}
           <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={14} fill="#000" opacity={0.12} pointerEvents="none" />
           <rect x={r.back.x0} y={r.back.y1 - 14} width={r.back.x1 - r.back.x0} height={14} fill={T.trim} />
-          {walls(t)}
+          {walls(t, parallaxX)}
           {flats(t)}
-          {/* directional angled window light shafts */}
-          {windows.map((x, i) => {
-            const du = x.u + x.len / 2 < 0.5 ? 0.16 : -0.16;
-            const tl = r.P(x.u, 0.15, 0);
-            const tr = r.P(x.u + x.len, 0.15, 0);
-            const br = r.P(x.u + x.len + du, 1, 0.68);
-            const bl = r.P(x.u + du, 1, 0.68);
-            return (
-              <polygon
-                key={`wb${i}`}
-                points={`${tl.x.toFixed(1)},${tl.y.toFixed(1)} ${tr.x.toFixed(1)},${tr.y.toFixed(1)} ${br.x.toFixed(1)},${br.y.toFixed(1)} ${bl.x.toFixed(1)},${bl.y.toFixed(1)}`}
-                fill={`url(#${id}wbeam_${skySuffix}_${i})`}
-                pointerEvents="none"
-              />
-            );
-          })}
-          {lamps.map((l, i) => <Pendant key={i} r={r} u={l.u} w={l.w} t={t} glow={T.lamps ? 0.55 : 0.12} cone={T.lamps ? 0.28 : 0.05} />)}
-          {/* soft ceiling pendant lamp light cones in dusk/night */}
-          {(moodName === 'dusk' || moodName === 'night')
-            ? lamps.map((l, i) => {
-                const top = r.P(l.u, 0.18, l.w);
-                const bot = r.P(l.u, 1, l.w);
-                const k = r.s(l.w);
-                const pts = `${(top.x - 24 * k).toFixed(1)},${top.y.toFixed(1)} ${(top.x + 24 * k).toFixed(1)},${top.y.toFixed(1)} ${(bot.x + 190 * k).toFixed(1)},${bot.y.toFixed(1)} ${(bot.x - 190 * k).toFixed(1)},${bot.y.toFixed(1)}`;
-                return <polygon key={`lc${i}`} points={pts} fill={`url(#${id}lcone_${skySuffix}_${i})`} pointerEvents="none" />;
-              })
-            : null}
-          <LightVeil id={`${id}v`} lights={[...lamps.map((l) => pendantLight(r, l.u, l.w)), ...windows.map((x): [number, number, number] => [backX(r, x.u + x.len / 2), 360, 420])]} o={T.veil} />
-          <Dust t={t} seed={11} x0={380} y0={260} w={1040} h={480} n={24} o={T.dust} />
+          <rect x={r.back.x0} y={r.back.y0} width={r.back.x1 - r.back.x0} height={r.back.y1 - r.back.y0} fill={`url(#${id}backHaze_${skySuffix})`} pointerEvents="none" />
+          <LightVeil id={`${id}v`} lights={[...lamps.map((l) => pendantLight(r, l.u, l.w)), ...windows.map((x): [number, number, number] => [backX(r, x.u + x.len / 2), 360, 420])]} o={T.veil * 0.72} />
         </g>
       );
-    const items: Placed['items'] = (t) =>
-      resolved.filter((x) => x.def.kind === 'floor').map((x, i) => (
+    // Volumetric foreground atmosphere rendered OVER characters & furniture so light shafts, lamp cones, dust,
+    // outdoor weather, and twilight/night environmental shading genuinely wrap around characters instead of sitting behind them.
+    const Atmosphere: Placed['Atmosphere'] = ({ t, id = 'pl' }) =>
+      outdoor ? (
+        <g pointerEvents="none">
+          {moodName === 'dusk' || moodName === 'night' ? (
+            <rect
+              x={-1500}
+              y={-1500}
+              width={5000}
+              height={4500}
+              fill={moodName === 'night' ? '#0B1636' : '#1E2440'}
+              opacity={moodName === 'night' ? 0.16 : 0.08}
+              style={{ mixBlendMode: 'multiply' }}
+            />
+          ) : null}
+          <Dust t={t} seed={7} x0={300} y0={200} w={1300} h={600} n={14} o={T.dust} />
+          {renderWeather(t)}
+        </g>
+      ) : (
+        <g pointerEvents="none">
+          <defs>
+            {windows.map((_, i) => (
+              <linearGradient key={`awb${i}`} id={`${id}awbeam_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={beamStyle.c0} stopOpacity={beamStyle.o0} />
+                <stop offset="55%" stopColor={beamStyle.c1} stopOpacity={beamStyle.o1} />
+                <stop offset="100%" stopColor={beamStyle.c1} stopOpacity={0} />
+              </linearGradient>
+            ))}
+            {(moodName === 'dusk' || moodName === 'night')
+              ? lamps.map((_, i) => (
+                  <linearGradient key={`alc${i}`} id={`${id}alcone_${skySuffix}_${i}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={lampConeColor} stopOpacity={0.24} />
+                    <stop offset="55%" stopColor={lampConeColor} stopOpacity={0.09} />
+                    <stop offset="100%" stopColor={lampConeColor} stopOpacity={0} />
+                  </linearGradient>
+                ))
+              : null}
+          </defs>
+          {/* Ambient environmental veil over characters & furniture in dusk/night so characters belong to the room lighting */}
+          {moodName === 'dusk' || moodName === 'night' ? (
+            <g>
+              <LightVeil
+                id={`${id}av`}
+                lights={[
+                  ...lamps.map((l) => pendantLight(r, l.u, l.w)),
+                  ...windows.map((x): [number, number, number] => [backX(r, x.u + x.len / 2), 400, 520]),
+                ]}
+                o={T.veil * 0.44}
+              />
+              <rect
+                x={-1500}
+                y={-1500}
+                width={5000}
+                height={4500}
+                fill={moodName === 'night' ? '#0C1736' : '#1A2442'}
+                opacity={moodName === 'night' ? 0.14 : 0.08}
+                style={{ mixBlendMode: 'multiply' }}
+              />
+            </g>
+          ) : null}
+          {/* Directional angled window light shafts crossing OVER characters & furniture (feathered volumetric god-rays) */}
+          <g filter="url(#blur6)" style={{ mixBlendMode: 'screen' }}>
+            {windows.map((x, i) => {
+              const du = x.u + x.len / 2 < 0.5 ? 0.16 : -0.16;
+              const tl = r.P(x.u, 0.15, 0);
+              const tr = r.P(x.u + x.len, 0.15, 0);
+              const br = r.P(x.u + x.len + du, 1, 0.68);
+              const bl = r.P(x.u + du, 1, 0.68);
+              return (
+                <polygon
+                  key={`wb${i}`}
+                  points={`${tl.x.toFixed(1)},${tl.y.toFixed(1)} ${tr.x.toFixed(1)},${tr.y.toFixed(1)} ${br.x.toFixed(1)},${br.y.toFixed(1)} ${bl.x.toFixed(1)},${bl.y.toFixed(1)}`}
+                  fill={`url(#${id}awbeam_${skySuffix}_${i})`}
+                />
+              );
+            })}
+            {/* Soft ceiling pendant lamp light cones crossing over characters in dusk/night */}
+            {(moodName === 'dusk' || moodName === 'night')
+              ? lamps.map((l, i) => {
+                  const top = r.P(l.u, 0.18, l.w);
+                  const bot = r.P(l.u, 1, l.w);
+                  const k = r.s(l.w);
+                  const pts = `${(top.x - 24 * k).toFixed(1)},${top.y.toFixed(1)} ${(top.x + 24 * k).toFixed(1)},${top.y.toFixed(1)} ${(bot.x + 205 * k).toFixed(1)},${bot.y.toFixed(1)} ${(bot.x - 205 * k).toFixed(1)},${bot.y.toFixed(1)}`;
+                  return <polygon key={`lc${i}`} points={pts} fill={`url(#${id}alcone_${skySuffix}_${i})`} />;
+                })
+              : null}
+          </g>
+          <Dust t={t} seed={11} x0={380} y0={260} w={1040} h={480} n={22} o={T.dust} />
+        </g>
+      );
+    const items: Placed['items'] = (t) => [
+      ...resolved.filter((x) => x.def.kind === 'floor').map((x, i) => (
         <StageItem key={i} depth={x.name === 'chair' && x.opt?.face === 'back' ? x.w + x.deep + 0.025 : x.w + x.deep / 2}>
           {x.def.draw(ctx(x, t))}
         </StageItem>
-      ));
+      )),
+      // Sort hanging ceiling pendants at their true depth w instead of pinning them behind every character
+      ...(!outdoor
+        ? lamps.map((l, i) => (
+            <StageItem key={`lamp-${i}`} depth={l.w}>
+              <Pendant r={r} u={l.u} w={l.w} t={t} glow={T.lamps ? 0.55 : 0.12} cone={T.lamps ? 0.24 : 0.04} />
+            </StageItem>
+          ))
+        : []),
+    ];
     const findPiece = finderOf(resolved);
     // seats always come from the front layout: a shot in the reverse/side view transforms the people itself
     const frontSeat = (id: string, i = 0) => {
@@ -2123,7 +2227,11 @@ export const place = (name: string, opts: PlaceOpts = {}): Placed => {
     return {
       ground: roomGround(r),
       Shell,
+      Atmosphere,
       items,
+      mood: moodName,
+      lightDir,
+      fgKind,
       seat: frontSeat,
       seatYaw: frontSeatYaw,
       has: (id) => !!findPiece(id),

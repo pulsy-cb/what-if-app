@@ -7961,4 +7961,24 @@ test('DA 1 Cinéma Éclat / Crépuscule — theme tokens, cinema subtitles/grain
   assert.match(SHOT_GUIDE, /Cinéma Éclat/);
   assert.match(reviewerSystemPrompt('fr'), /Cinéma Éclat/);
   assert.match(reviewerSystemPrompt('fr'), /daStroke/);
+
+  // 5. 2.5D Multiplane Depth & Volumetric Light Integration (rooms.tsx, stage.tsx, shot.tsx)
+  assert.match(roomsSrc, /Atmosphere\?: React\.FC/);
+  assert.match(roomsSrc, /const Atmosphere: Placed\['Atmosphere'\]/);
+  assert.match(roomsSrc, /mixBlendMode:\s*'screen'/);
+  assert.match(roomsSrc, /mixBlendMode:\s*'multiply'/);
+  assert.match(roomsSrc, /id: 'fg_d1'/);
+  assert.match(roomsSrc, /clipPath=\{`url\(#\$\{id\}_clip\)`\}/);
+
+  const stageSrc = fs.readFileSync(path.join(engDir, 'stage.tsx'), 'utf8');
+  assert.match(stageSrc, /export type StageParallax/);
+  assert.match(stageSrc, /c\.parallax\.zoomDelta/);
+  assert.match(stageSrc, /signed > 0/);
+  assert.match(stageSrc, /dir=\{-\(lightDir \?\? 1\) \|\| 1\}/);
+
+  assert.match(shotSrc, /microDollyX/);
+  assert.match(shotSrc, /pl\.Atmosphere \? <pl\.Atmosphere/);
+  assert.match(shotSrc, /autoRimId/);
+  assert.match(shotSrc, /autoFgSpec/);
+  assert.match(shotSrc, /subtle\?: boolean/);
 });

@@ -36,27 +36,90 @@ export const planeGround = (g: { x0: number; x1: number; far: { y: number; scale
 /** Where something stands: on the ground (u, w), or at a literal floor point when the place fits no ground. */
 export type Place = { u: number; w: number } | { x: number; y: number; scale?: number; w?: number };
 
-type Ctx = { ground?: Ground; focus?: number; fade: number; t?: number };
-const StageCtx = React.createContext<Ctx>({ fade: 0.3 });
+export type StageParallax = {
+  /** lateral multiplane shift in world units (applied proportionally to depth delta `w - refW`) */
+  x: number;
+  /** vertical multiplane shift in world units */
+  y: number;
+  /** relative camera zoom delta (`zoom / baseZoom - 1`) for differential 2.5D zoom across depth planes */
+  zoomDelta: number;
+  /** world-space pivot point around which differential multiplane scaling occurs */
+  pivotX: number;
+  pivotY: number;
+  /** depth parallax strength (0 disables; ~0.22 on wide to keep feet locked, ~0.45-0.65 on medium/close) */
+  strength: number;
+};
 
-/** Far things lose a little light and colour; things away from the focus go soft. */
-const depthLook = (w: number, c: Ctx): { style?: React.CSSProperties; filter?: string } => {
-  const k = Math.max(0, 1 - w) * c.fade;
-  const style = k > 0.01 ? { filter: `brightness(${(1 - 0.1 * k).toFixed(3)}) saturate(${(1 - 0.12 * k).toFixed(3)})` } : undefined;
+type Ctx = {
+  ground?: Ground;
+  focus?: number;
+  refW?: number;
+  fade: number;
+  t?: number;
+  mood?: 'day' | 'dusk' | 'night';
+  lightDir?: -1 | 0 | 1;
+  parallax?: StageParallax;
+  blurSoftId?: string;
+};
+const StageCtx = React.createContext<Ctx>({ fade: 0.34 });
+
+/** Atmospheric perspective, mood lighting integration, and progressive front/back optical depth-of-field. */
+const depthLook = (w: number, c: Ctx): { style?: React.CSSProperties; filter?: string; transform?: string } => {
+  const refW = c.focus ?? c.refW ?? 0.5;
+  const backDist = Math.max(0, refW - w);
+  const k = backDist * c.fade * 1.45;
+  const isDusk = c.mood === 'dusk';
+  const isNight = c.mood === 'night';
+  const baseB = isNight ? 0.87 : isDusk ? 0.94 : 1;
+  const baseS = isNight ? 0.9 : isDusk ? 0.96 : 1;
+  const br = baseB - (isDusk || isNight ? 0.22 : 0.04) * k;
+  const sat = baseS - (isDusk || isNight ? 0.18 : 0.24) * k;
+  const con = 1 - (isDusk || isNight ? 0.12 : 0.14) * k;
+  const needsTone = Math.abs(br - 1) > 0.012 || Math.abs(sat - 1) > 0.012 || Math.abs(con - 1) > 0.012;
+  const style = needsTone
+    ? { filter: `brightness(${br.toFixed(3)}) saturate(${sat.toFixed(3)}) contrast(${con.toFixed(3)})` }
+    : undefined;
   let filter: string | undefined;
   if (c.focus !== undefined) {
-    const d = Math.abs(w - c.focus);
-    if (d > 0.45) filter = 'url(#blur6)';
-    else if (d > 0.25) filter = 'url(#blur3)';
+    const signed = w - c.focus;
+    if (signed < 0) {
+      const d = -signed;
+      if (d > 0.42) filter = 'url(#blur6)';
+      else if (d > 0.24) filter = 'url(#blur3)';
+      else if (d > 0.13 && c.blurSoftId) filter = `url(#${c.blurSoftId})`;
+    } else if (signed > 0) {
+      // Foreground lens bokeh: objects clearly closer to the camera than the focused subject soften smoothly
+      if (signed > 0.28) filter = 'url(#blur6)';
+      else if (signed > 0.15) filter = 'url(#blur3)';
+      else if (signed > 0.08 && c.blurSoftId) filter = `url(#${c.blurSoftId})`;
+    }
+  } else if (c.blurSoftId && w - refW > 0.24) {
+    // Even in wide shots, near-lens foreground furniture (e.g. w=0.78 ahead of a w=0.4 subject) gets gentle optical foreground blur
+    filter = w - refW > 0.42 ? 'url(#blur3)' : `url(#${c.blurSoftId})`;
   }
-  return { style, filter };
+  let transform: string | undefined;
+  if (c.parallax && c.parallax.strength > 0.001) {
+    const dw = Math.max(-0.65, Math.min(0.65, w - refW));
+    const dx = c.parallax.x * dw * c.parallax.strength;
+    const dy = c.parallax.y * dw * c.parallax.strength * 0.45;
+    const ds = 1 + c.parallax.zoomDelta * dw * (0.3 * c.parallax.strength);
+    if (Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15 || Math.abs(ds - 1) > 0.0008) {
+      const px = c.parallax.pivotX;
+      const py = c.parallax.pivotY;
+      transform =
+        Math.abs(ds - 1) > 0.0008
+          ? `translate(${(px + dx).toFixed(2)} ${(py + dy).toFixed(2)}) scale(${ds.toFixed(4)}) translate(${(-px).toFixed(2)} ${(-py).toFixed(2)})`
+          : `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`;
+    }
+  }
+  return { style, filter, transform };
 };
 
 /** Two groups on purpose: a CSS `filter` in style would override the filter attribute on the same element. */
 const AtDepth: React.FC<{ w: number; children: React.ReactNode }> = ({ w, children }) => {
   const d = depthLook(w, React.useContext(StageCtx));
   return (
-    <g style={d.style}>
+    <g transform={d.transform} style={d.style}>
       <g filter={d.filter}>{children}</g>
     </g>
   );
@@ -81,7 +144,18 @@ const declaredDepth = (el: React.ReactNode): number | undefined => {
  * `ground`: how positions map to the screen. `focus`: the depth (w) that stays sharp; omit it to keep everything sharp.
  * `fade`: how much far things dim (0 for none). `t`: the shot's clock, needed by `act` and <Duo>.
  */
-export const Stage: React.FC<{ ground?: Ground; focus?: number; fade?: number; t?: number; children: React.ReactNode }> = ({ ground, focus, fade = 0.3, t, children }) => {
+export const Stage: React.FC<{
+  ground?: Ground;
+  focus?: number;
+  refW?: number;
+  fade?: number;
+  t?: number;
+  mood?: 'day' | 'dusk' | 'night';
+  lightDir?: -1 | 0 | 1;
+  parallax?: StageParallax;
+  blurSoftId?: string;
+  children: React.ReactNode;
+}> = ({ ground, focus, refW, fade = 0.34, t, mood, lightDir, parallax, blurSoftId, children }) => {
   let placed = false;
   const items = flatten(children).map((c, i) => {
     const d = declaredDepth(c);
@@ -90,7 +164,7 @@ export const Stage: React.FC<{ ground?: Ground; focus?: number; fade?: number; t
   });
   items.sort((a, b) => a.w - b.w || a.i - b.i);
   return (
-    <StageCtx.Provider value={{ ground, focus, fade, t }}>
+    <StageCtx.Provider value={{ ground, focus, refW, fade, t, mood, lightDir, parallax, blurSoftId }}>
       {items.map((s, k) => (
         <React.Fragment key={k}>{s.c}</React.Fragment>
       ))}
@@ -115,13 +189,15 @@ const feetBelowHips = (pose: PersonPose, b: Body): number => {
   return Math.max(j.legL.end.y, j.legR.end.y, j.legL.mid.y + b.leg * 0.9, j.legR.mid.y + b.leg * 0.9);
 };
 
-const Shadow: React.FC<{ x: number; y: number; scale: number; lift?: number; dir?: number }> = ({ x, y, scale, lift = 0, dir = 1 }) => {
+const Shadow: React.FC<{ x: number; y: number; scale: number; lift?: number; dir?: number; mood?: 'day' | 'dusk' | 'night' }> = ({ x, y, scale, lift = 0, dir = 1, mood }) => {
   const air = Math.max(0.25, 1 - lift / 120);
   const shrink = Math.max(0.55, 1 - lift / 220);
+  const castOp = mood === 'night' ? 0.24 : mood === 'dusk' ? 0.2 : 0.16;
+  const coreOp = mood === 'night' ? 0.44 : mood === 'dusk' ? 0.4 : 0.36;
   return (
     <g>
-      <ellipse cx={x + dir * 24 * scale} cy={y + 7 * scale} rx={88 * scale * shrink} ry={17 * scale * shrink} fill="#0B0E18" opacity={0.14 * air} />
-      <ellipse cx={x} cy={y + 3 * scale} rx={52 * scale * shrink} ry={9.5 * scale * shrink} fill="#05070D" opacity={0.34 * air} />
+      <ellipse cx={x + dir * 28 * scale} cy={y + 8 * scale} rx={96 * scale * shrink} ry={18 * scale * shrink} fill="#090C16" opacity={castOp * air} />
+      <ellipse cx={x} cy={y + 3 * scale} rx={54 * scale * shrink} ry={10 * scale * shrink} fill="#05070D" opacity={coreOp * air} />
     </g>
   );
 };
@@ -224,7 +300,7 @@ export const Staged: React.FC<{
   carry?: Carry;
   children?: React.ReactNode;
 }> = ({ at, look = LOOKS.pipHood as PersonLook, pose = {}, yaw, body, height = 1, seated = false, stance, act, from, dur, reach, beats, carry, children, ...rest }) => {
-  const { ground, t } = React.useContext(StageCtx);
+  const { ground, t, lightDir, mood } = React.useContext(StageCtx);
   const spot = spotOf(at, ground);
   const b = resolveBodyOf(body, (look as { cast?: Record<string, unknown> }).cast as never);
   const yawStart = yaw ?? (pose as { yaw?: number }).yaw ?? 0;
@@ -391,7 +467,7 @@ export const Staged: React.FC<{
   }
   return (
     <AtDepth w={at.w ?? 0.5}>
-      <Shadow x={spot.x} y={spot.y} scale={scale} lift={lift} />
+      <Shadow x={spot.x} y={spot.y} scale={scale} lift={lift} dir={-(lightDir ?? 1) || 1} mood={mood} />
       <Person look={look} body={b} shadow={0} t={t} {...rest} {...handProps} twoHandProp={twoHandProp} pose={full}>
         {children}
       </Person>
@@ -415,7 +491,7 @@ const mix = (a: { x: number; y: number }, b: { x: number; y: number }, k: number
  * Needs <Stage t={t}>. The action starts at frame `from`.
  */
 export const Duo: React.FC<{ a: DuoSide; b: DuoSide; action: DuoAction; from?: number; dur?: number; prop?: React.ReactNode }> = ({ a, b, action, from = 0, dur, prop }) => {
-  const { ground, t } = React.useContext(StageCtx);
+  const { ground, t, lightDir, mood } = React.useContext(StageCtx);
   if (t === undefined) throw new Error('<Duo> needs the clock: write <Stage t={t} ...>');
   const f = Math.max(0, t - from);
   const p = Math.min(1, f / Math.max(1, dur ?? DUO_DUR[action]));
@@ -482,7 +558,7 @@ export const Duo: React.FC<{ a: DuoSide; b: DuoSide; action: DuoAction; from?: n
     <g>
       {order.map((X, i) => (
         <AtDepth key={i} w={X.s.at.w}>
-          <Shadow x={X.pose.x} y={X.spot.y} scale={X.pose.scale} />
+          <Shadow x={X.pose.x} y={X.spot.y} scale={X.pose.scale} dir={-(lightDir ?? 1) || 1} mood={mood} />
           <Person look={X.s.look ?? (LOOKS.pipHood as PersonLook)} body={X.bd} shadow={0} t={t} rimId={X.s.rimId} pose={X.pose} />
         </AtDepth>
       ))}
