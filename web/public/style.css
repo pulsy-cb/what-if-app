@@ -734,6 +734,38 @@ textarea:focus {
 .deliverables a:hover {
   color: var(--text);
 }
+.deliverable.feedback-card {
+  min-width: 280px;
+  max-width: 340px;
+  justify-content: space-between;
+}
+.feedback-title {
+  font: 600 12px/1.2 var(--sans);
+  color: var(--text);
+}
+.feedback-input {
+  width: 100%;
+  resize: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: 12px/1.35 var(--sans);
+}
+.feedback-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.feedback-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.feedback-actions button.small {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
 .deliverables .tag {
   font: 11px/1.35 var(--mono);
   color: var(--muted);

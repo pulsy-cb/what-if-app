@@ -1430,7 +1430,7 @@ const STEPS: Record<string, { py?: string; node?: string; own?: boolean; timeout
   sfx: { py: 'sfx_run.py', own: true, timeoutMs: 900_000, desc: 'continuous location ambiences + semantic foley (no looped music by default)' },
   mixcheck: { py: 'mixcheck.py', desc: 'check the voice stays clear' },
   motiongrid: { py: 'motiongrid_run.py', own: true, timeoutMs: 180_000, desc: 'fast-seek frame grids per shot' },
-  master: { py: 'master_run.py', own: true, timeoutMs: 900_000, desc: 'fast -vn master to -14 LUFS (renders locally only if no Modal render exists)' },
+  master: { py: 'master_run.py', own: true, timeoutMs: 900_000, desc: 'fast -vn master to -14 LUFS; pass args: ["--remix-audio"] to remix updated voice/sfx/music onto existing raw.mp4 in ~45s without re-rendering video' },
 };
 
 const newProject: Tool = {

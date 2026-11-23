@@ -5,14 +5,15 @@ import type { Body, BodyId } from './person';
 // still gives a varied character. A colour is one of COLORS or a hex value ('hoodie:#E05780').
 
 export const HAIR_NEW = [
-  'long', 'braids', 'bun', 'buzz', 'sidepart', 'wavy', 'fringe', 'mohawk', 'dreads', 'hijab', 'braided-bun', 'shag',
-  'fade', 'waves', 'afro', 'high-bun', 'undercut', 'curtain', 'quiff',
+  'long', 'bob', 'ponytail', 'braids', 'bun', 'buzz', 'sidepart', 'wavy', 'fringe', 'mohawk', 'dreads', 'hijab', 'braided-bun', 'shag',
+  'fade', 'waves', 'afro', 'high-bun', 'undercut', 'curtain', 'quiff', 'curls', 'suit', 'bunches',
 ] as const;
-export const HAIR_RIG = ['tuft', 'curls', 'bunches', 'bob', 'suit', 'cap', 'beanie', 'spiky', 'ponytail', 'bald', 'helmet', 'hood'] as const;
+export const HAIR_RIG = ['tuft', 'cap', 'beanie', 'spiky', 'bald', 'helmet', 'hood'] as const;
 export type HairStyle = (typeof HAIR_NEW)[number] | (typeof HAIR_RIG)[number];
 
 export type HeadShape = 'round' | 'oval' | 'square' | 'narrow';
 export type BodyBuild = 'slim' | 'medium' | 'broad';
+export type BodySilhouette = 'balanced' | 'tapered' | 'athletic' | 'curved' | 'solid';
 
 export type FaceSpec = {
   eyes: 'round' | 'almond' | 'sleepy' | 'wide';
@@ -65,6 +66,8 @@ export type CastData = {
   body?: Body | BodyId;
   headShape?: HeadShape;
   build?: BodyBuild;
+  silhouette?: BodySilhouette;
+  upperVolume?: number;
   hairStyle: string;
   /** true when hair.tsx draws the hair (the rig's own head then stays bald) */
   newHair: boolean;
@@ -94,6 +97,10 @@ export type CastSpec = {
   headShape?: HeadShape;
   /** subtle torso/shoulder width scaling: slim (0.88), medium (1.0), broad (1.14) */
   build?: BodyBuild;
+  /** v2 body proportions preset: balanced | tapered | athletic | curved | solid */
+  silhouette?: BodySilhouette;
+  /** subtle front chest/bust volume in profile & 3/4 (0..12) */
+  upperVolume?: number;
   /** biases what the seed picks: hair and facial hair */
   kind?: 'fem' | 'masc' | 'any';
   skin?: keyof typeof SKINS | string;
@@ -236,8 +243,39 @@ export const cast = (input: CastSpec = {}): Character => {
     legsColor: pick(['denim', 'black', 'khaki', 'grey', 'navy']),
     feetColor: pick(['black', 'white', 'brown', 'grey', 'navy']),
     accent: pick(['cream', 'mustard', 'coral', 'sky', 'white']),
-    headShape: pick(['round', 'oval', 'square', 'narrow'] as const),
+    headShape: pick(
+      spec.body === 'child'
+        ? (['round', 'oval'] as const)
+        : kind === 'fem'
+          ? (['oval', 'round', 'narrow', 'oval'] as const)
+          : spec.body === 'teen'
+            ? (['oval', 'round', 'narrow'] as const)
+            : (['oval', 'square', 'round', 'narrow'] as const),
+    ),
     build: pick(['slim', 'medium', 'medium', 'broad'] as const),
+    silhouette: pick(
+      spec.body === 'child'
+        ? (['balanced'] as const)
+        : kind === 'fem'
+          ? spec.body === 'elder'
+            ? (['curved', 'solid', 'balanced'] as const)
+            : (['tapered', 'curved', 'balanced', 'tapered'] as const)
+          : kind === 'masc'
+            ? spec.body === 'elder'
+              ? (['solid', 'balanced', 'athletic'] as const)
+              : (['athletic', 'balanced', 'tapered', 'solid'] as const)
+            : (['balanced', 'tapered', 'athletic'] as const),
+    ),
+    upperVolume:
+      kind === 'fem'
+        ? spec.body === 'child'
+          ? 0
+          : spec.body === 'teen'
+            ? pick([2.5, 3.5, 4] as const)
+            : spec.body === 'elder'
+              ? pick([5, 6.5, 7.5] as const)
+              : pick([4.5, 5.5, 7, 5] as const)
+        : 0,
   };
 
   const worn: Partial<Record<'top' | 'over' | 'legs' | 'feet' | 'neck' | 'back', Garment>> = {};
@@ -322,6 +360,8 @@ export const cast = (input: CastSpec = {}): Character => {
       body: spec.body,
       headShape: spec.headShape ?? seeded.headShape,
       build: spec.build ?? seeded.build,
+      silhouette: spec.silhouette ?? seeded.silhouette,
+      upperVolume: spec.upperVolume ?? seeded.upperVolume,
       hairStyle,
       newHair,
       face,

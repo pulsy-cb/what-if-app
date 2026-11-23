@@ -913,6 +913,53 @@ async function loadDeliverables() {
       ),
     );
   }
+  if (finals.length && S.thread) {
+    const fbInput = el('textarea', {
+      class: 'feedback-input',
+      rows: 2,
+      placeholder: 'Colle ton avis, des timecodes (0:00-0:15, 3:30-4:30) ou des modifs audio/visuelles…',
+    });
+    const sendFeedback = () => {
+      const val = fbInput.value.trim();
+      if (!val) return;
+      fbInput.value = '';
+      fillPrompt(`Applique ces retours d’amélioration sur la vidéo finale :\n\n${val}`, true);
+    };
+    fbInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        sendFeedback();
+      }
+    });
+    box.append(
+      el(
+        'div',
+        { class: 'deliverable feedback-card' },
+        el('span', { class: 'feedback-title', text: '✏️ Améliorer cette vidéo' }),
+        fbInput,
+        el(
+          'div',
+          { class: 'feedback-actions' },
+          el('button', {
+            type: 'button',
+            class: 'primary small',
+            text: 'Envoyer les retours',
+            onclick: sendFeedback,
+          }),
+          el('button', {
+            type: 'button',
+            class: 'ghost small',
+            title: 'Remixer uniquement l’audio en ~45 s sans relancer Modal',
+            text: '🔊 Remix audio (~1 min)',
+            onclick: () =>
+              fillPrompt(
+                'Baisse légèrement le volume des SFX pour garder la voix 100 % claire dès les 4 premières secondes, puis lance sfx et master --remix-audio (remux audio rapide sans refaire le rendu vidéo).',
+              ),
+          }),
+        ),
+      ),
+    );
+  }
   for (const b of boards) {
     const urlStr = artifactUrl(b.path).toString();
     box.append(

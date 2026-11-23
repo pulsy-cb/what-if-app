@@ -16,7 +16,7 @@ export type ActBits = {
 };
 /** How a body moves: amplitude and speed relative to an adult. */
 export type ActStyle = { amp?: number; tempo?: number };
-type Ctx = ActStyle & { yaw?: number };
+type Ctx = ActStyle & { yaw?: number; stance?: Stance };
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -56,15 +56,68 @@ const mouth = (t: number) => {
 
 export const STANCES = {
   stand: {},
-  sit: { legL: { a: 78, b: -78 }, legR: { a: 74, b: -74 } },
-  kneel: { legL: { a: 8, b: -100 }, legR: { a: 4, b: -100 } },
-  crouch: { legL: { a: 66, b: -108 }, legR: { a: 62, b: -104 } },
+  sit: {
+    legL: { a: 78, b: -78 },
+    legR: { a: 74, b: -74 },
+    armL: { a: 12, b: 56, lat: -0.1 },
+    armR: { a: 10, b: 58, lat: -0.1 },
+  },
+  kneel: {
+    legL: { a: 18, b: -106 },
+    legR: { a: 12, b: -100 },
+    armL: { a: 14, b: 36, lat: -0.05 },
+    armR: { a: 14, b: 36, lat: -0.05 },
+  },
+  crouch: {
+    legL: { a: 66, b: -108 },
+    legR: { a: 62, b: -104 },
+    armL: { a: 22, b: 46, lat: -0.06 },
+    armR: { a: 22, b: 46, lat: -0.06 },
+  },
   /** sitting on the ground, legs out in front */
   floor: { legL: { a: 84, b: -4 }, legR: { a: 76, b: -12 } },
   /** lying down (on the ground, or on a bed with on: 'bed'): Staged turns the whole body */
   lie: { legL: { a: 4, b: -4 }, legR: { a: -4, b: -10 } },
 } satisfies Record<string, ActBits>;
 export type Stance = keyof typeof STANCES;
+
+/** Hands resting comfortably on thighs/lap when seated, crouched, or kneeling. */
+const SIT_REST_ARM: Limb = { a: 12, b: 54, lat: -0.08 };
+const LOW_STANCES = new Set<Stance>(['sit', 'crouch', 'kneel', 'floor']);
+const REST_ARM_STANCES = new Set<Stance>(['sit', 'crouch', 'kneel']);
+const LEG_PROTECTED_CLIPS = new Set<string>(['slump', 'pick-up', 'lift']);
+
+const isStandingHangArm = (arm: Limb | undefined): boolean =>
+  arm !== undefined &&
+  !arm.screen &&
+  arm.a >= 3 &&
+  arm.a <= 20 &&
+  arm.b >= 5 &&
+  arm.b <= 20 &&
+  (arm.lat === undefined || arm.lat >= 0.2);
+
+const toSitRestArm = (arm: Limb): Limb => ({
+  a: SIT_REST_ARM.a + (arm.a - 14) * 0.4,
+  b: SIT_REST_ARM.b + (arm.b - 12) * 0.4,
+  lat: SIT_REST_ARM.lat,
+});
+
+/** Converts inactive standing-hang arms to comfortable thigh/lap rest when seated, crouched, or kneeling. */
+const applySitRestArms = (bits: ActBits, stance?: Stance, skipArmR = false): ActBits => {
+  if (!stance || !REST_ARM_STANCES.has(stance)) return bits;
+  let changed = false;
+  let armL = bits.armL;
+  let armR = bits.armR;
+  if (isStandingHangArm(armL)) {
+    armL = toSitRestArm(armL!);
+    changed = true;
+  }
+  if (!skipArmR && isStandingHangArm(armR)) {
+    armR = toSitRestArm(armR!);
+    changed = true;
+  }
+  return changed ? { ...bits, armL, armR } : bits;
+};
 
 // ---------------------------------------------------------------------------------------------- gestures
 
@@ -73,30 +126,36 @@ const GESTURE_TABLE = {
     const breath = Math.sin(t * 0.085);
     const microSway = Math.sin(t * 0.055 + 0.7);
     return {
-      armL: { a: 14 + w * 1.6 + breath * 1.4, b: 12 + breath * 1.2 },
-      armR: { a: 14 - w * 1.6 + breath * 1.4, b: 12 + breath * 1.2 },
+      armL: { a: 6 + w * 1.2 + breath * 1.0, b: 8 + breath * 0.8, lat: 0.25 },
+      armR: { a: 6 - w * 1.2 + breath * 1.0, b: 8 + breath * 0.8, lat: 0.25 },
       headTilt: microSway * 1.6,
       squash: breath * 0.014,
       sway: microSway * 2.2,
     };
   },
-  talk: (w: number, m: number) => ({ armR: { a: 48 + w * 14, b: 42 + w * 10 }, armL: { a: 16, b: 10 }, headTilt: w * 3, talk: m }),
-  explain: (w: number, m: number) => ({ armR: { a: 62 + w * 12, b: 36 }, armL: { a: 44 - w * 10, b: 32 }, headTilt: 3 + w * 2, talk: m }),
+  talk: (w: number, m: number) => ({ armR: { a: 28 + w * 10, b: 64 + w * 10, lat: 0.18 }, armL: { a: 10, b: 10, lat: 0.22 }, headTilt: w * 3, talk: m }),
+  explain: (w: number, m: number) => ({ armR: { a: 46 + w * 10, b: 44, lat: 0.22 }, armL: { a: 28 - w * 8, b: 48, lat: 0.2 }, headTilt: 3 + w * 2, talk: m }),
   question: (w: number, m: number) => ({ armR: { a: 68 + w * 10, b: 54 }, armL: { a: 28, b: 24 }, headTilt: 6, talk: m }),
   shrug: () => ({ armL: { a: 42, b: 78, lat: 0.92 }, armR: { a: 42, b: 78, lat: 0.92 }, headTilt: -8 }),
-  think: (w: number) => ({ armR: { a: 118, b: 108, lat: 0.25 }, armL: { a: 12, b: 10 }, headTilt: 7 + w }),
+  think: (w: number) => ({ armR: { a: 60 + w * 2, b: 158, lat: 0.02 }, armL: { a: 22, b: 74, lat: -0.14 }, handR: 'fist', headTilt: 6 + w, armsOver: true }),
   point: (w: number) => ({ armR: { a: 68 + w * 6, b: 34, lat: 0.22 }, armL: { a: 16, b: 14 }, handR: 'point', headTilt: 2 }),
   hold: (w: number) => ({ armR: { a: 38 + w * 4, b: 58, lat: 0.25 }, armL: { a: 28, b: 48, lat: 0.25 } }),
-  phone: (w: number) => ({ armR: { a: 40 + w * 2, b: 96, lat: 0.2 }, armL: { a: 34 + w * 2, b: 92, lat: 0.2 }, headTilt: 10 }),
+  'carry-hang': (w: number) => ({ armR: { a: 8 + w * 2, b: 10, lat: 0.36 }, armL: { a: 10 - w * 2, b: 10, lat: 0.24 }, handR: 'handle' }),
+  'hold-drink': (w: number) => ({ armR: { a: 26 + w * 2, b: 74, lat: 0.12 }, armL: { a: 10, b: 10, lat: 0.22 }, handR: 'handle' }),
+  'hold-read': (w: number) => ({ armR: { a: 28 + w * 2, b: 76, lat: 0.08 }, armL: { a: 10, b: 10, lat: 0.22 }, headTilt: 7 }),
+  drink: (w: number) => ({ armR: { a: 62 + w * 10, b: 120 + w * 12, lat: 0.12 }, armL: { a: 10, b: 10, lat: 0.22 }, headTilt: -4, armsOver: true }),
+  'carry-box': (w: number) => ({ armL: { a: 34 + w * 1.5, b: 78, lat: -0.08 }, armR: { a: 36 + w * 1.5, b: 76, lat: -0.08 }, tilt: -2 }),
+  'carry-tray': (w: number) => ({ armL: { a: 24 + w * 1.5, b: 82, lat: 0.04 }, armR: { a: 24 + w * 1.5, b: 82, lat: 0.04 }, handL: 'palm-under', handR: 'palm-under' }),
+  phone: (w: number) => ({ armR: { a: 40 + w * 2, b: 92, lat: 0.08 }, armL: { a: 20, b: 64, lat: -0.06 }, handR: 'cradle', headTilt: 12 }),
   'cross-arms': (w: number) => ({ armL: { a: -12, b: -70, lat: 0.9 }, armR: { a: -12, b: -68, lat: 0.9 }, headTilt: -2 + w, armsFront: true }),
-  'hands-hips': (w: number) => ({ armL: { a: 19, b: -55, lat: 0.95 }, armR: { a: 19, b: -55, lat: 0.95 }, headTilt: w, armsFront: true }),
-  // the phone at the ear (hold: 'phone' puts it in that hand); `phone` is looking at the screen
-  call: (w: number, m: number) => ({ armR: { a: 100 + w * 2, b: 102, lat: 0.25 }, armL: { a: 14, b: 12 }, headTilt: 5, talk: m }),
-  pockets: (w: number) => ({ armL: { a: 8, b: -24, lat: 0.9 }, armR: { a: 8, b: -24, lat: 0.9 }, headTilt: w }),
+  'hands-hips': (w: number) => ({ armL: { a: 36, b: -62, lat: 0.94 }, armR: { a: 36, b: -62, lat: 0.94 }, handL: 'fist', handR: 'fist', headTilt: w, armsFront: true }),
+  // the phone at the ear/jawline clear of the eye (hold: 'phone' puts it in that hand); `phone` is looking at the screen
+  call: (w: number, m: number) => ({ armR: { a: 72 + w * 2, b: 124, lat: 0.24 }, armL: { a: 10, b: 10, lat: 0.22 }, handR: 'cradle', headTilt: 4, talk: m, armsOver: true }),
+  pockets: (w: number) => ({ armL: { a: 14, b: -24, lat: 0.62 }, armR: { a: 14, b: -24, lat: 0.62 }, handL: 'pocket', handR: 'pocket', headTilt: w }),
   cheer: (w: number) => ({ armL: { a: 142 + w * 8, b: 18, lat: 0.92 }, armR: { a: 142 - w * 8, b: 18, lat: 0.92 }, squash: -0.04 + w * 0.02 }),
-  wave: (w: number, _m: number, w2: number) => ({ armR: { a: 132 + w * 14, b: 42 + w2 * 18, lat: 0.65 }, armL: { a: 16, b: 12 }, headTilt: 4 }),
-  type: (w: number) => ({ armL: { a: 36 + w * 5, b: 62 - w * 6, lat: 0.2 }, armR: { a: 36 - w * 5, b: 62 + w * 6, lat: 0.2 }, headTilt: 6 }),
-  eat: (w: number) => ({ armR: { a: 76 + w * 28, b: 84 + w * 22, lat: 0.2 }, armL: { a: 28, b: 48 }, headTilt: w * 4 }),
+  wave: (w: number, _m: number, w2: number) => ({ armR: { a: 132 + w * 14, b: 42 + w2 * 18, lat: 0.65 }, armL: { a: 10, b: 10, lat: 0.22 }, headTilt: 4 }),
+  type: (w: number) => ({ armL: { a: 10 + w * 4, b: 82 - w * 5, lat: -0.04 }, armR: { a: 10 - w * 4, b: 82 + w * 5, lat: -0.04 }, headTilt: 10 }),
+  eat: (w: number) => ({ armR: { a: 68 + w * 16, b: 108 + w * 14, lat: 0.14 }, armL: { a: 14, b: 12 }, headTilt: w * 4, armsOver: true }),
   facepalm: (w: number) => ({ armR: { a: 122 + w * 2, b: 120, lat: 0.2 }, armL: { a: 12, b: 10 }, headTilt: 12, armsOver: true }),
   // 2026-11-16: hands that say something (fist, palm, thumb), and both hands at work
   'cover-mouth': (w: number) => ({ armR: { a: 80 + w, b: 150, lat: 0.2 }, armL: { a: 14, b: 12 }, headTilt: 3, armsOver: true }),
@@ -117,9 +176,9 @@ export const GESTURES = Object.keys(GESTURE_TABLE) as Gesture[];
 
 /** Shapes that fold the arm across the body from the front mean something else from the side: the same idea, side-on. */
 const SIDE_ON: Partial<Record<Gesture, ActBits>> = {
-  'cross-arms': { armL: { a: 14, b: 96, lat: 0.15 }, armR: { a: 10, b: 100, lat: 0.15 } },
-  'hands-hips': { armL: { a: -24, b: 44, lat: 0.15 }, armR: { a: -24, b: 44, lat: 0.15 } },
-  pockets: { armL: { a: -8, b: 18, lat: 0.15 }, armR: { a: -8, b: 18, lat: 0.15 } },
+  'cross-arms': { armL: { a: 24, b: 104, lat: -0.1 }, armR: { a: 20, b: 108, lat: -0.1 }, armsFront: false },
+  'hands-hips': { armL: { a: -18, b: 64, lat: 0.12 }, armR: { a: -18, b: 64, lat: 0.12 }, handL: 'fist', handR: 'fist', armsFront: false },
+  pockets: { armL: { a: -12, b: 28, lat: 0.12 }, armR: { a: -12, b: 28, lat: 0.12 }, handL: 'pocket', handR: 'pocket' },
 };
 
 /** A head tilt is a rotation on screen: a person facing the other way tips it the other way. */
@@ -138,8 +197,11 @@ export const gesture = (name: Gesture, t: number, ctx: Ctx = {}): ActBits => {
   const w2 = Math.cos(t * tempo * 0.35) * amp;
   const yaw = ctx.yaw ?? 0;
   const drawn: ActBits = GESTURE_TABLE[name](w, mouth(t), w2, t * tempo);
-  const bits = foldYaw(yaw) >= 0.72 && SIDE_ON[name] ? { ...drawn, ...SIDE_ON[name] } : drawn;
-  return mirrorHead(yaw < 0 ? swapArms(bits) : bits, yaw);
+  const sideBits = foldYaw(yaw) >= 0.65 && SIDE_ON[name] ? { ...drawn, ...SIDE_ON[name] } : drawn;
+  const seated = applySitRestArms(sideBits, ctx.stance, name === 'carry-hang');
+  const baseTilt = seated.tilt !== undefined ? seated.tilt : ctx.stance === 'crouch' ? 14 : undefined;
+  const tilted = baseTilt !== undefined ? { ...seated, tilt: baseTilt * leanDir(yaw) } : seated;
+  return mirrorHead(yaw < 0 ? swapArms(tilted) : tilted, yaw);
 };
 
 // ---------------------------------------------------------------------------------------------- clips
@@ -213,15 +275,15 @@ const CLIP_TABLE = {
     const s = curve(p, [[0, 0], [0.35, 1], [0.7, 1], [1, 0]]);
     return { tilt: 36 * s * c.lean, headTilt: 8 * s, squash: 0.03 * s, armL: { a: 6, b: 8 }, armR: { a: 6, b: 8 } };
   }) as ClipFn },
-  'pick-up': { dur: 34, loop: false, fn: ((p, _f, _d, c) => {
+  'pick-up': { dur: 34, loop: false, swap: true, fn: ((p, _f, _d, c) => {
     const s = p < 0.12 ? -0.08 * smooth(p / 0.12) : p < 0.6 ? overshoot(p, 0.12, 0.48, 1.35) : 1 - overshoot(p, 0.6, 1, 1.4);
     const knee = Math.max(0, s);
     return {
-      tilt: 44 * s * c.lean,
-      headTilt: 10 * s,
-      squash: curve(p, [[0, 0], [0.12, -0.03], [0.48, 0.05], [0.78, -0.03], [1, 0]]),
-      legL: { a: 5 + 42 * knee, b: -74 * knee }, legR: { a: -5 + 38 * knee, b: -70 * knee },
-      armR: { a: 14 + 46 * s, b: 12 }, armL: { a: 14 + 30 * s, b: 12 },
+      tilt: 28 * s * c.lean,
+      headTilt: -10 * s,
+      squash: curve(p, [[0, 0], [0.12, -0.03], [0.48, 0.06], [0.78, -0.03], [1, 0]]),
+      legL: { a: 5 + 70 * knee, b: -110 * knee }, legR: { a: -5 + 64 * knee, b: -108 * knee },
+      armR: { a: 14 + 34 * s, b: 6, lat: 0.12 }, armL: { a: 14 + 14 * s, b: 44, lat: 0.1 },
     };
   }) as ClipFn },
   /** Two-character handshake: anticipation pull-back, overshoot reach, two firm vertical pumps, warm settle. */
@@ -335,8 +397,8 @@ const applyHoldBreath = (out: ActBits, overFrames: number, amp = 1, includeArms 
     squash: (out.squash ?? 0) + breath * 0.013 * holdK,
     headTilt: (out.headTilt ?? 0) + microSway * 1.2 * holdK,
     sway: (out.sway ?? 0) + microSway * 1.8 * holdK,
-    ...(includeArms && out.armL ? { armL: { a: out.armL.a + breath * 1.5 * holdK, b: out.armL.b + breath * 1.0 * holdK } } : {}),
-    ...(includeArms && out.armR ? { armR: { a: out.armR.a + breath * 1.5 * holdK, b: out.armR.b + breath * 1.0 * holdK } } : {}),
+    ...(includeArms && out.armL ? { armL: { ...out.armL, a: out.armL.a + breath * 1.5 * holdK, b: out.armL.b + breath * 1.0 * holdK } } : {}),
+    ...(includeArms && out.armR ? { armR: { ...out.armR, a: out.armR.a + breath * 1.5 * holdK, b: out.armR.b + breath * 1.0 * holdK } } : {}),
   };
 };
 
@@ -348,7 +410,24 @@ export const clip = (name: Clip, t: number, opts: Ctx & { from?: number; dur?: n
   const f = Math.max(0, t - (opts.from ?? 0));
   const yaw = opts.yaw ?? 0;
   const amp = opts.amp ?? 1;
-  let out = def.fn(clamp01(f / dur), f * tempo, dur, { lean: leanDir(yaw), amp });
+  const p = clamp01(f / dur);
+  let out = def.fn(p, f * tempo, dur, { lean: leanDir(yaw), amp });
+  // Stance-safe leg protection: seated/crouched/kneeling/floor characters keep their stance legs on non-locomotion clips
+  if (opts.stance && LOW_STANCES.has(opts.stance) && LEG_PROTECTED_CLIPS.has(name)) {
+    delete out.legL;
+    delete out.legR;
+  }
+  // Stance-aware resting arms: keep slumped/inactive arms on thighs instead of clipping down through a chair seat
+  if (opts.stance && REST_ARM_STANCES.has(opts.stance)) {
+    if (name === 'slump') {
+      const ant = p < 0.14 ? Math.sin((p / 0.14) * Math.PI) : 0;
+      const s = p <= 0.14 ? 0 : overshoot(p, 0.14, 0.82, 1.55);
+      const slumpedLap: Limb = { a: lerp(12, 18, s) + 2 * ant, b: lerp(54, 44, clamp01(s)), lat: SIT_REST_ARM.lat };
+      out = { ...out, armL: slumpedLap, armR: slumpedLap };
+    } else if (!def.loop) {
+      out = applySitRestArms(out, opts.stance);
+    }
+  }
   if (!def.loop && f > dur) out = applyHoldBreath(out, (f - dur) * tempo, amp);
   if (out.expr === undefined) delete out.expr;
   const oriented = 'swap' in def && def.swap && yaw < 0 ? swapArms(out) : out;
@@ -398,15 +477,20 @@ export const actionName = (a: ActName | OwnActionSpec | undefined): ActName | un
 export const isOwnAction = (n: string): boolean => n in OWN;
 export const ownStance = (n: string | undefined): Stance | undefined => (n ? OWN[(ACTION_ALIASES as Record<string, string>)[n] ?? n]?.stance : undefined);
 const keyed = (v: Keyed, p: number): number => (typeof v === 'number' ? v : curve(p, v));
-const own = (spec: OwnActionSpec, t: number, opts: Ctx & { from?: number; dur?: number }): ActBits => {
+const own = (name: string, spec: OwnActionSpec, t: number, opts: Ctx & { from?: number; dur?: number }): ActBits => {
   const tempo = opts.tempo ?? 1;
   const dur = Math.max(1, (opts.dur ?? spec.dur ?? 24) / tempo);
   const f = Math.max(0, t - (opts.from ?? 0));
   const p = spec.loop ? (f % dur) / dur : clamp01(f / dur);
   const yaw = opts.yaw ?? 0;
   // an arm the action does not name hangs as in idle, not straight down behind the body
-  const out: ActBits = { armL: { a: 14, b: 12 }, armR: { a: 14, b: 12 } };
+  let out: ActBits = { armL: { a: 14, b: 12 }, armR: { a: 14, b: 12 } };
   for (const l of LIMBS) { const v = spec[l]; if (v) out[l] = { a: keyed(v.a, p), b: keyed(v.b, p) }; }
+  if (opts.stance && LOW_STANCES.has(opts.stance) && LEG_PROTECTED_CLIPS.has(name)) {
+    delete out.legL;
+    delete out.legR;
+  }
+  out = applySitRestArms(out, opts.stance);
   if (spec.armsFront) out.armsFront = true;
   if (spec.armsOver) out.armsOver = true;
   for (const n of NUMS) { const v = spec[n]; if (v !== undefined) out[n] = keyed(v, p) * (n === 'tilt' ? leanDir(yaw) : 1); }
@@ -417,12 +501,13 @@ const own = (spec: OwnActionSpec, t: number, opts: Ctx & { from?: number; dur?: 
   if (spec.handL) out.handL = spec.handL;
   if (spec.handR) out.handR = spec.handR;
   const breathed = !spec.loop && f > dur ? applyHoldBreath(out, (f - dur) * tempo, opts.amp ?? 1, false) : out;
+  const seated = applySitRestArms(breathed, opts.stance);
   // like a gesture: facing screen-left, the working arm is the near one
-  return mirrorHead(yaw < 0 ? swapArms(breathed) : breathed, yaw);
+  return mirrorHead(yaw < 0 ? swapArms(seated) : seated, yaw);
 };
 // The ones the stories asked for first (prof, 2026-11-12), written with the same tool anyone has:
 /** leans over a desk or a counter, one hand on it */
-defineAction('lean', { dur: 12, tilt: [[0, 0], [1, 22]], headTilt: [[0, 0], [1, 6]], armR: { a: [[0, 14], [1, 56]], b: [[0, 12], [1, 4]] }, armL: { a: 20, b: 10 } });
+defineAction('lean', { dur: 12, tilt: [[0, 0], [1, 22]], headTilt: [[0, 0], [1, 6]], armR: { a: [[0, 14], [1, 36]], b: [[0, 12], [1, 38]] }, armL: { a: 16, b: 14 } });
 /** digs in a bag, a drawer, a locker: both hands down in front, working */
 defineAction('rummage', { loop: true, dur: 20, tilt: 24, headTilt: 12, armR: { a: [[0, 40], [0.5, 62], [1, 40]], b: [[0, 30], [0.5, 8], [1, 30]] }, armL: { a: [[0, 60], [0.5, 38], [1, 60]], b: [[0, 8], [0.5, 30], [1, 8]] } });
 /** brings a flat hand down hard on a table: crisp anticipation wind-up, impact overshoot, elastic settle */
@@ -436,7 +521,7 @@ defineAction('slam', {
   squash: [[0, 0], [0.28, -0.04], [0.56, 0.09], [0.78, -0.02], [1, 0]],
 });
 /** holds something out to someone */
-defineAction('give', { dur: 14, armR: { a: [[0, 14], [1, 82]], b: [[0, 12], [1, 6]] }, armL: { a: 16, b: 12 }, tilt: [[0, 0], [1, 6]] });
+defineAction('give', { dur: 14, armR: { a: [[0, 14], [1, 82]], b: [[0, 12], [1, 18]] }, armL: { a: 16, b: 12 }, tilt: [[0, 0], [1, 6]] });
 /** reads something held in both hands */
 defineAction('read', { loop: true, dur: 60, armR: { a: 58, b: 88 }, armL: { a: 52, b: 84 }, headTilt: [[0, 12], [0.5, 14], [1, 12]] });
 /** pulls a door, drawer or heavy object toward the body with weight shift */
@@ -525,7 +610,7 @@ defineAction('reach', {
 /** reaches out and snatches / takes an object back */
 defineAction('take', {
   dur: 20,
-  armR: { a: [[0, 20], [0.45, 86], [1, 36]], b: [[0, 14], [0.45, 10], [1, 78]] },
+  armR: { a: [[0, 20], [0.45, 78], [1, 36]], b: [[0, 14], [0.45, 22], [1, 78]] },
   armL: { a: 16, b: 14 },
   handR: 'fist',
   tilt: [[0, 0], [0.45, 10], [1, -2]],
@@ -554,10 +639,62 @@ export const isGesture = (n: string): n is Gesture => n in GESTURE_TABLE;
 /** Resolve a name: a clip or a gesture. An unknown name fails with the list, so it is fixed at once. */
 export const act = (name: ActName | string, t: number, opts: Ctx & { from?: number; dur?: number } = {}): ActBits => {
   name = (ACTION_ALIASES as Record<string, string>)[name] ?? name;
-  if (OWN[name]) return own(OWN[name]!, t, opts);
+  if (OWN[name]) return own(name, OWN[name]!, t, opts);
   if (isClip(name)) return clip(name, t, opts);
   if (isGesture(name)) return gesture(name, t, opts);
   throw new Error(`unknown action "${name}". Gestures: ${GESTURES.join(', ')}. Clips: ${CLIPS.join(', ')}. Defined: ${Object.keys(OWN).join(', ')}. For anything else define it: defineAction('${name}', { dur: 20, armR: { a: [[0, 14], [1, 90]], b: 10 }, tilt: 12 }), or pass that object as act.`);
+};
+
+/**
+ * Composite locomotion (`walk` / `run` / `sneak`) legs + free-arm swing with a steady holding arm (1-handed)
+ * or both carrying arms with subtle stride bob (2-handed).
+ */
+export const overlayCarryOnWalk = (
+  walkBits: ActBits,
+  carryBits: ActBits,
+  activeSide: 'L' | 'R',
+  twoHand = false,
+  srcSide?: 'L' | 'R',
+): ActBits => {
+  if (twoHand) {
+    const bob = ((walkBits.lift ?? 0) - 3) * 0.3;
+    return {
+      ...walkBits,
+      ...(carryBits.armL ? { armL: { ...carryBits.armL, a: carryBits.armL.a + bob } } : {}),
+      ...(carryBits.armR ? { armR: { ...carryBits.armR, a: carryBits.armR.a + bob } } : {}),
+      ...(carryBits.handL ? { handL: carryBits.handL } : {}),
+      ...(carryBits.handR ? { handR: carryBits.handR } : {}),
+      ...(carryBits.armsFront ? { armsFront: true } : {}),
+      ...(carryBits.armsOver ? { armsOver: true } : {}),
+    };
+  }
+  const bob = ((walkBits.lift ?? 0) - 3) * 0.25;
+  const fromSide = srcSide ?? activeSide;
+  const srcArm = fromSide === 'L' ? carryBits.armL : carryBits.armR;
+  const srcHand = fromSide === 'L' ? carryBits.handL : carryBits.handR;
+  const heldArm = srcArm ? { ...srcArm, a: srcArm.a + bob } : undefined;
+  return {
+    ...walkBits,
+    ...(activeSide === 'L'
+      ? { ...(heldArm ? { armL: heldArm } : {}), ...(srcHand ? { handL: srcHand } : {}) }
+      : { ...(heldArm ? { armR: heldArm } : {}), ...(srcHand ? { handR: srcHand } : {}) }),
+    ...(carryBits.armsOver ? { armsOver: true } : {}),
+  };
+};
+
+/** Walking / running / sneaking while carrying an object in one hand or two hands. */
+export const walkWithHold = (
+  t: number,
+  holdAct: ActName | string = 'hold',
+  opts: Ctx & { walkAct?: 'walk' | 'run' | 'sneak'; from?: number; dur?: number; side?: 'L' | 'R'; twoHand?: boolean } = {},
+): ActBits => {
+  const walkAct = opts.walkAct ?? 'walk';
+  const yaw = opts.yaw ?? 0;
+  const defaultSide: 'L' | 'R' = yaw < 0 ? 'L' : 'R';
+  const activeSide: 'L' | 'R' = opts.side ?? defaultSide;
+  const walkBits = clip(walkAct, t, opts);
+  const carryBits = act(holdAct, t, opts);
+  return overlayCarryOnWalk(walkBits, carryBits, activeSide, Boolean(opts.twoHand), defaultSide);
 };
 
 /** Turn on a beat: yaw moves to each key over a few frames, through a blink, so the swap of drawings is not seen. */

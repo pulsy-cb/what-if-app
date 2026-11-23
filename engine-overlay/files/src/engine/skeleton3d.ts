@@ -21,6 +21,8 @@ export type Limb3D = {
   lat?: number;
   /** Screen-space flag set by exact 2-bone IK so the hand lands at 0 px error in all 360° directions. */
   screen?: boolean;
+  /** Optional 3D depth foreshortening scale (0.6..1) for screen-space IK when reaching close to the body. */
+  k?: number;
 };
 
 export type BoneChain = {
@@ -44,6 +46,8 @@ export type SkeletonBody = {
   thigh: number;
   shin: number;
   belly?: number;
+  /** Additional clothed upper torso depth, independent of shoulder width. */
+  upperVolume?: number;
   /** limb thickness (radius scale) of the arms and of the legs */
   arm?: number;
   leg?: number;
@@ -143,21 +147,25 @@ export const torsoSectionsOf = (b: SkeletonBody): TorsoSection[] => {
   const m = torsoMeasuresOf(b);
   const { S, wsh, whip } = m;
   const belly = b.belly ?? 0;
+  const upperVolume = b.upperVolume ?? 0;
   // [height as a fraction of the socket height, half-width, half-depth (both × wsh, or × whip for the pelvis), cz × wsh]
   const up: [number, number, number, number][] = [
-    [-1.1, 0.33, 0.27, -0.03],
-    [-1.06, 0.78, 0.33, -0.04],
-    [-0.99, 0.99, 0.37, -0.03],
-    [-0.87, 1.0, 0.41, 0.01],
-    [-0.72, 0.92, 0.44, 0.06],
-    [-0.54, 0.8, 0.4, 0.04],
+    [-1.1, 0.33, 0.29, -0.03],
+    [-1.06, 0.78, 0.37, -0.05],
+    [-0.99, 0.99, 0.43, -0.04],
+    [-0.87, 1.0, 0.48, 0.0],
+    [-0.72, 0.92, 0.51, 0.06],
+    [-0.54, 0.8, 0.46, 0.04],
   ];
-  const out: TorsoSection[] = up.map(([f, w, d, cz]) => ({ y: f * S, w: w * wsh, d: d * wsh, cz: cz * wsh }));
+  const out: TorsoSection[] = up.map(([f, w, d, cz]) => {
+    const forward = upperVolume * Math.max(0, 1 - Math.abs(f + 0.72) / 0.22);
+    return { y: f * S, w: w * wsh, d: d * wsh + forward / 2, cz: cz * wsh + forward / 2 };
+  });
   const waistW = Math.max(0.72 * wsh, 0.86 * whip);
-  out.push({ y: -0.34 * S, w: waistW, d: 0.35 * wsh + belly * 0.8, cz: belly * 0.7 });
-  out.push({ y: -0.15 * S, w: whip * 0.95, d: 0.37 * wsh + belly * 0.5, cz: -0.03 * wsh + belly * 0.4 });
-  out.push({ y: 0, w: whip, d: 0.39 * wsh, cz: -0.06 * wsh });
-  out.push({ y: 0.1 * S, w: whip * 0.97, d: 0.37 * wsh, cz: -0.06 * wsh });
+  out.push({ y: -0.34 * S, w: waistW, d: 0.41 * wsh + belly * 0.8, cz: 0.01 * wsh + belly * 0.7 });
+  out.push({ y: -0.15 * S, w: whip * 0.95, d: 0.44 * wsh + belly * 0.5, cz: -0.03 * wsh + belly * 0.4 });
+  out.push({ y: 0, w: whip, d: 0.47 * wsh, cz: -0.06 * wsh });
+  out.push({ y: 0.1 * S, w: whip * 0.97, d: 0.43 * wsh, cz: -0.06 * wsh });
   return out;
 };
 
@@ -337,7 +345,7 @@ export const normalizeLimb3D = (limb: Limb3D | undefined | null, isLeg: boolean)
     return isLeg ? { a: 5, b: 0 } : { a: 10, b: 8 };
   }
   if (!isLeg && limb.screen) {
-    return { a: limb.a, b: limb.b, screen: true };
+    return limb.k !== undefined ? { a: limb.a, b: limb.b, screen: true, k: limb.k } : { a: limb.a, b: limb.b, screen: true };
   }
   let { a, b } = limb;
   if (!isLeg) {
@@ -354,10 +362,7 @@ export const normalizeLimb3D = (limb: Limb3D | undefined | null, isLeg: boolean)
 /** Compute full 3D-projected skeleton (arms + legs + per-joint depth) in torso-hip local space. */
 export const solveSkeleton3D = (pose: SkeletonPose, b: SkeletonBody): { armL: BoneChain; armR: BoneChain; legL: BoneChain; legR: BoneChain } => {
   const fy = foldYaw(pose.yaw);
-  const thetaFull = pose.yaw * (Math.PI / 2);
-  const sinFull = Math.sin(thetaFull);
-  const cosFull = Math.cos(thetaFull);
-  const fwd = forwardOf(pose.yaw, pose.facing);
+  const { cosT, sinT, sinF: sinFull, cosF: cosFull } = angles(pose.yaw);
 
   const solveArm = (s: 1 | -1, raw: Limb3D): BoneChain => {
     const limb = normalizeLimb3D(raw, false);
@@ -365,11 +370,12 @@ export const solveSkeleton3D = (pose: SkeletonPose, b: SkeletonBody): { armL: Bo
     const root: Vec2 = { x: sock.x, y: sock.y };
     const zRoot = sock.z;
     if (limb.screen) {
+      const ks = limb.k ?? 1;
       const d1 = { x: Math.sin(rad(limb.a)), y: Math.cos(rad(limb.a)) };
-      const mid = { x: root.x + d1.x * b.upperArm, y: root.y + d1.y * b.upperArm };
+      const mid = { x: root.x + d1.x * b.upperArm * ks, y: root.y + d1.y * b.upperArm * ks };
       const a2 = limb.a + limb.b;
       const d2 = { x: Math.sin(rad(a2)), y: Math.cos(rad(a2)) };
-      const end = { x: mid.x + d2.x * b.foreArm, y: mid.y + d2.y * b.foreArm };
+      const end = { x: mid.x + d2.x * b.foreArm * ks, y: mid.y + d2.y * b.foreArm * ks };
       // Screen-space IK reaches intentionally in front of the body plane
       const zBias = Math.max(zRoot, 8);
       return {
@@ -397,9 +403,12 @@ export const solveSkeleton3D = (pose: SkeletonPose, b: SkeletonBody): { armL: Bo
     const mid: Vec2 = { x: root.x + dirX * s1 * b.upperArm, y: root.y + c1 * b.upperArm };
     const end: Vec2 = { x: mid.x + dirX * s2 * b.foreArm, y: mid.y + c2 * b.foreArm };
 
-    // Depth z from true 3D body-space joint positions
-    const dz1 = (s1 * sinAz * sinFull + s1 * cosAz * cosFull) * b.upperArm;
-    const dz2 = (s2 * sinAz * sinFull + s2 * cosAz * cosFull) * b.foreArm;
+    // Depth z from true 3D body-space joint positions:
+    // In front/3-4/profile views (|yaw| <= 1), reaching forward (+z in body space) brings elbow & wrist closer to camera (+z).
+    // In back views (|yaw| > 1), use cosFull directly so forward-from-chest goes behind the back (-z).
+    const fwdZ = Math.abs(pose.yaw) <= 1 ? Math.max(0.28, cosFull) : cosFull;
+    const dz1 = (s1 * cosAz * fwdZ + s1 * sinAz * sinFull * 0.35) * b.upperArm;
+    const dz2 = (s2 * cosAz * fwdZ + s2 * sinAz * sinFull * 0.35) * b.foreArm;
     const zMid = zRoot + dz1;
     const zEnd = zMid + dz2;
     const zAvg = (zRoot + zMid + zEnd) / 3;
@@ -414,33 +423,32 @@ export const solveSkeleton3D = (pose: SkeletonPose, b: SkeletonBody): { armL: Bo
     };
   };
 
-  // Subtle contra-posto leg separation when standing identically in profile / 3-4 so legs never fuse into one pillar
+  // Smooth symmetric standing contra-posto: front view is balanced (no pinched V), turning smoothly separates the near/far legs
   const nL = normalizeLimb3D(pose.legL, true);
   const nR = normalizeLimb3D(pose.legR, true);
-  const splitLegs = fy > 0.35 && Math.abs(nL.a - nR.a) < 8 && Math.abs(nL.a) < 18 && Math.abs(nR.a) < 18;
-  const nearIsR = pose.yaw >= 0;
-  const legLPose = splitLegs ? { a: nL.a + (nearIsR ? -6 : 5), b: nL.b } : nL;
-  const legRPose = splitLegs ? { a: nR.a + (nearIsR ? 5 : -6), b: nR.b } : nR;
+  const idleStand = Math.abs(nL.a) <= 8 && Math.abs(nR.a) <= 8 && Math.abs(nL.b) <= 5 && Math.abs(nR.b) <= 5;
+  const splitK = clamp01((fy - 0.14) / 0.42);
+  const splitSign = pose.yaw >= 0 ? 1 : -1;
+  const legLPose = idleStand ? { a: -5.5 * splitSign * splitK, b: nL.b } : nL;
+  const legRPose = idleStand ? { a: 5.5 * splitSign * splitK, b: nR.b } : nR;
 
   const solveLeg = (s: 1 | -1, limb: Limb3D): BoneChain => {
     const sock = hipSocketOf(s, pose.yaw, b);
     const root: Vec2 = { x: sock.x, y: 0 };
     const zRoot = sock.z;
-    // True 3D sagittal leg swing (+z forward, +y down), projected smoothly at every yaw:
-    // At yaw=0 (front), subtle stance angles stay readable; large forward angles (sitting/kneeling) project naturally via sin(thetaFold)
-    const big1 = clamp01((Math.abs(limb.a) - 25) / 35);
-    const k1 = 1 + (fy - 1) * big1;
+    // Continuous 3D sagittal leg projection (+z forward -> sinT on screen-x): zero flip at yaw=0 and symmetric front crouch/sit
     const s1 = Math.sin(rad(limb.a));
     const c1 = Math.cos(rad(limb.a));
-    const open = lapOf3D(pose.yaw, limb.a) * b.hip * 0.7 * s;
-    const mid: Vec2 = { x: root.x + fwd * s1 * k1 * b.thigh + open, y: root.y + c1 * b.thigh };
+    const lap = lapOf3D(pose.yaw, limb.a);
+    const walkSpread = !idleStand && lap < 0.2 && Math.abs(limb.a) > 8 ? s * 4.5 * cosT : 0;
+    const stanceOut = idleStand ? s * 2.2 * cosT : walkSpread;
+    const open = lap * b.hip * 0.65 * s;
+    const mid: Vec2 = { x: root.x + sinT * s1 * b.thigh + open + stanceOut * 0.5, y: root.y + c1 * b.thigh };
 
     const a2 = limb.a + limb.b;
-    const big2 = clamp01((Math.abs(a2) - 25) / 35);
-    const k2 = 1 + (fy - 1) * big2;
     const s2 = Math.sin(rad(a2));
     const c2 = Math.cos(rad(a2));
-    const end: Vec2 = { x: mid.x + fwd * s2 * k2 * b.shin, y: mid.y + c2 * b.shin };
+    const end: Vec2 = { x: mid.x + sinT * s2 * b.shin - open * 0.3 + stanceOut * 0.5, y: mid.y + c2 * b.shin };
 
     // True 3D sagittal z-depth (positive when thighs/knees come toward the camera!)
     const zMid = zRoot + s1 * b.thigh * cosFull;

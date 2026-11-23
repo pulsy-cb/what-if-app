@@ -16,7 +16,7 @@ import {
   torsoMeasuresOf,
 } from './skeleton3d';
 import type { TorsoFrame } from './skeleton3d';
-import type { BodyBuild, CastData, Character, HeadShape } from './cast';
+import type { BodyBuild, BodySilhouette, CastData, Character, HeadShape } from './cast';
 
 // A person: the rig redrawn from measurements instead of constants, so a body is data and the views of the body are
 // handled in one place. What differs from <Hero>:
@@ -40,8 +40,11 @@ type Limb = {
   lat?: number;
   /** Screen-space flag set by exact 2-bone IK so the hand lands at 0 px error in all 360° directions. */
   screen?: boolean;
+  /** Optional 3D depth foreshortening scale (0.6..1) for screen-space IK when reaching close to the body. */
+  k?: number;
 };
-type HandKind = 'open' | 'point' | 'fist' | 'palm' | 'thumb' | 'grip';
+export type GripHandKind = 'open' | 'fist' | 'point' | 'palm' | 'grip' | 'thumb' | 'pinch' | 'cradle' | 'handle' | 'palm-under' | 'pocket';
+type HandKind = GripHandKind;
 type Expr = 'neutral' | 'happy' | 'smug' | 'shock' | 'worried' | 'oops' | 'cool' | 'dizzy' | 'tired';
 export type PersonLook = {
   skin: string; skinShade: string; hand: string; jacket: string; jacketShade: string; accent: string; limb: string; line: string;
@@ -61,9 +64,16 @@ const HEAD = { x: 0, y: -176, r: 62 };
 /** How big the head is drawn on the neck, for a body with head: 1 (an adult): the skull is about a fifth of the height. */
 export const HEAD_SCALE = 0.645;
 const BUILD_SCALE: Record<BodyBuild, number> = { slim: 0.88, medium: 1.0, broad: 1.14 };
-const SQUARE_FRONT_SKULL = `M -60 ${HEAD.y - 10} Q -62 ${HEAD.y - 62} 0 ${HEAD.y - 62} Q 62 ${HEAD.y - 62} 60 ${HEAD.y - 10} L 57 ${HEAD.y + 32} Q 54 ${HEAD.y + 60} 0 ${HEAD.y + 61} Q -54 ${HEAD.y + 60} -57 ${HEAD.y + 32} Z`;
+const SILHOUETTE_PRESETS: Record<BodySilhouette, { chest: number; shX: number; hip: number; arm?: number; leg?: number; belly?: number }> = {
+  balanced: { chest: 1, shX: 33, hip: 17 },
+  tapered: { chest: 0.9, shX: 28.5, hip: 21.5, arm: 9.2, leg: 14.2 },
+  athletic: { chest: 1.18, shX: 38.5, hip: 16.5, arm: 11.4, leg: 14.8 },
+  curved: { chest: 1.05, shX: 32, hip: 22.5, leg: 15.2 },
+  solid: { chest: 1.1, shX: 35, hip: 20.5, belly: 8, leg: 15.4 },
+};
+const SQUARE_FRONT_SKULL = `M -58 ${HEAD.y - 12} Q -60 ${HEAD.y - 62} 0 ${HEAD.y - 62} Q 60 ${HEAD.y - 62} 58 ${HEAD.y - 12} L 53 ${HEAD.y + 24} Q 46 ${HEAD.y + 54} 0 ${HEAD.y + 60} Q -46 ${HEAD.y + 54} -53 ${HEAD.y + 24} Z`;
 const CEL_HEAD_FRONT = `M 16 ${HEAD.y - 57.8} A 60 60 0 0 1 10 ${HEAD.y + 59.1} Q 44 ${HEAD.y + 4} 16 ${HEAD.y - 57.8} Z`;
-const CEL_HEAD_SQUARE = `M 16 ${HEAD.y - 58} Q 58 ${HEAD.y - 56} 58 ${HEAD.y - 10} L 55 ${HEAD.y + 30} Q 52 ${HEAD.y + 57} 10 ${HEAD.y + 59} Q 42 ${HEAD.y + 12} 16 ${HEAD.y - 58} Z`;
+const CEL_HEAD_SQUARE = `M 16 ${HEAD.y - 58} Q 56 ${HEAD.y - 56} 56 ${HEAD.y - 12} L 51 ${HEAD.y + 24} Q 44 ${HEAD.y + 52} 10 ${HEAD.y + 58} Q 40 ${HEAD.y + 12} 16 ${HEAD.y - 58} Z`;
 
 const CLOSED_EYE_EXPRS = new Set([
   'sleep', 'asleep', 'sleeping',
@@ -91,6 +101,7 @@ export type Body = {
   /** head size relative to an adult's */ head: number;
   /** torso width and height relative to an adult's */ chest: number; torso: number;
   /** extra depth of the belly in profile, in units */ belly: number;
+  upperVolume?: number;
   /** shoulder socket (x: half the distance between the sockets, y: height above the hips) */ shoulder: P;
   /** half the distance between the hip sockets */ hip: number;
   upperArm: number; foreArm: number; thigh: number; shin: number;
@@ -100,7 +111,7 @@ export type Body = {
 export type BodyId = 'adult' | 'teen' | 'child' | 'elder';
 export const BODIES: Record<BodyId, Body> = {
   adult: { head: 1, chest: 1, torso: 1, belly: 0, shoulder: { x: 33, y: -110 }, hip: 17, upperArm: 66, foreArm: 62, thigh: 86, shin: 82, arm: 10, leg: 14 },
-  teen: { head: 0.97, chest: 0.9, torso: 0.92, belly: 0, shoulder: { x: 29.5, y: -101 }, hip: 15.5, upperArm: 61, foreArm: 57, thigh: 79, shin: 75, arm: 9.3, leg: 13, amp: 1.1, tempo: 1.08 },
+  teen: { head: 0.93, chest: 0.9, torso: 0.92, belly: 0, shoulder: { x: 29.5, y: -101 }, hip: 15.5, upperArm: 61, foreArm: 57, thigh: 79, shin: 75, arm: 9.3, leg: 13, amp: 1.1, tempo: 1.08 },
   // a child of 6 to 10: a big head on a short body, quick. An elder: an adult a little heavier and slower
   child: { head: 0.92, chest: 0.76, torso: 0.75, belly: 0, shoulder: { x: 25, y: -82 }, hip: 13, upperArm: 47, foreArm: 44, thigh: 56, shin: 52, arm: 8, leg: 11, amp: 1.2, tempo: 1.16 },
   elder: { head: 1, chest: 1.03, torso: 0.97, belly: 9, shoulder: { x: 32.5, y: -106 }, hip: 17.5, upperArm: 64, foreArm: 60, thigh: 82, shin: 78, arm: 10, leg: 14, amp: 0.8, tempo: 0.84 },
@@ -108,6 +119,45 @@ export const BODIES: Record<BodyId, Body> = {
 /** Your own proportions from a base body: defineBody('adult', { chest: 1.25, belly: 16, arm: 14, leg: 15 }). */
 export const defineBody = (base: BodyId, over: Partial<Body>): Body => ({ ...BODIES[base], ...over });
 export const bodyOf = (b?: Body | BodyId): Body => (typeof b === 'string' ? BODIES[b] : b ?? BODIES.adult);
+/** Resolve a character's final Body including cast silhouette, upperVolume, and build scaling (custom Body objects pass through untouched). */
+export const resolveBodyOf = (body?: Body | BodyId, c?: Partial<CastData>, build?: BodyBuild): Body => {
+  const raw = body ?? c?.body;
+  // Explicit custom Body object (e.g. from defineBody) is already resolved — never double-apply cast presets
+  if (raw && typeof raw === 'object') {
+    const bk = build ? (BUILD_SCALE[build] ?? 1) : 1;
+    if (bk === 1) return raw;
+    return { ...raw, chest: raw.chest * bk, shoulder: { x: raw.shoulder.x * bk, y: raw.shoulder.y }, hip: raw.hip * (1 + (bk - 1) * 0.5) };
+  }
+  const base = bodyOf(raw);
+  const sil = c?.silhouette ? SILHOUETTE_PRESETS[c.silhouette] : undefined;
+  let res: Body = base;
+  if (sil && c?.silhouette !== 'balanced') {
+    res = {
+      ...base,
+      chest: base.chest * sil.chest,
+      shoulder: { x: (sil.shX * base.shoulder.x) / 33, y: base.shoulder.y },
+      hip: (sil.hip * base.hip) / 17,
+      arm: sil.arm !== undefined ? (sil.arm * base.arm) / 10 : base.arm,
+      leg: sil.leg !== undefined ? (sil.leg * base.leg) / 14 : base.leg,
+      belly: Math.max(base.belly, sil.belly ?? 0),
+    };
+  }
+  if (c?.upperVolume !== undefined && c.upperVolume > 0 && res.upperVolume === undefined) {
+    res = { ...res, upperVolume: c.upperVolume };
+  }
+  const bk = BUILD_SCALE[build ?? c?.build ?? 'medium'] ?? 1;
+  if (bk !== 1) {
+    // Soften build scaling slightly when a silhouette preset already adjusted proportions
+    const eff = sil && c?.silhouette !== 'balanced' ? 1 + (bk - 1) * 0.55 : bk;
+    res = {
+      ...res,
+      chest: res.chest * eff,
+      shoulder: { x: res.shoulder.x * eff, y: res.shoulder.y },
+      hip: res.hip * (1 + (eff - 1) * 0.5),
+    };
+  }
+  return res;
+};
 /** The adult's legs (hip to ankle): framing scales other bodies against it. */
 export const ADULT_LEGS = BODIES.adult.thigh + BODIES.adult.shin;
 /** How far below the hips the soles are, standing or seated with the thighs forward. */
@@ -171,7 +221,13 @@ export const handOf = (pose: PersonPose, side: 'R' | 'L' = 'R', body?: Body | Bo
 };
 
 /** Exact 360° 2-bone analytical IK that brings a hand to any reachable world point (including across chest or behind). */
-export const ikArmOf = (pose: PersonPose, target: P, side: 'R' | 'L' = 'R', body?: Body | BodyId): Limb => {
+export const ikArmOf = (
+  pose: PersonPose,
+  target: P,
+  side: 'R' | 'L' = 'R',
+  body?: Body | BodyId,
+  bendHint?: 1 | -1,
+): Limb => {
   const b = bodyOf(body);
   const s: 1 | -1 = side === 'L' ? -1 : 1;
   const sock = shoulderSocketOf(s, pose.yaw, b);
@@ -181,18 +237,29 @@ export const ikArmOf = (pose: PersonPose, target: P, side: 'R' | 'L' = 'R', body
   const dy = tgtUntilt.y - shLocal.y;
   const l1 = b.upperArm;
   const l2 = b.foreArm;
-  const minD = Math.abs(l1 - l2) + 0.5;
-  const maxD = l1 + l2 - 0.1;
   const rawD = Math.hypot(dx, dy);
+  // Subtle 3D depth foreshortening when reaching close to the torso so the elbow never folds wildly across the chest
+  const k = Math.max(0.72, Math.min(1, rawD / ((l1 + l2) * 0.88)));
+  const fl1 = l1 * k;
+  const fl2 = l2 * k;
+  const minD = Math.abs(fl1 - fl2) + 0.5;
+  const maxD = fl1 + fl2 - 0.1;
   const d = Math.max(minD, Math.min(maxD, rawD < 0.001 ? minD : rawD));
-  const cosElbow = Math.max(-1, Math.min(1, (l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2)));
+  const cosElbow = Math.max(-1, Math.min(1, (fl1 * fl1 + fl2 * fl2 - d * d) / (2 * fl1 * fl2)));
   const elbowMag = 180 - (Math.acos(cosElbow) * 180) / Math.PI;
-  const cosAlpha = Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)));
+  const cosAlpha = Math.max(-1, Math.min(1, (fl1 * fl1 + d * d - fl2 * fl2) / (2 * fl1 * d)));
   const alpha = (Math.acos(cosAlpha) * 180) / Math.PI;
   const targetAng = (Math.atan2(dx, dy) * 180) / Math.PI;
-  // Natural elbow-down bend: positive when reaching right (+dx), negative when reaching left (-dx)
-  const bendSign: 1 | -1 = dx >= 0 ? 1 : -1;
-  return { a: targetAng - bendSign * alpha, b: bendSign * elbowMag, screen: true };
+  // Natural elbow-down bend: avoid snapping wildly across dx = 0 when bendHint is omitted
+  const bendSign: 1 | -1 =
+    bendHint !== undefined
+      ? bendHint
+      : Math.abs(dx) < 10
+        ? ((s * (pose.yaw < 0 ? -1 : 1)) as 1 | -1)
+        : dx >= 0
+          ? 1
+          : -1;
+  return { a: targetAng - bendSign * alpha, b: bendSign * elbowMag, screen: true, ...(k < 0.999 ? { k } : {}) };
 };
 
 /** Pose partial that brings the near or named hand to a world point. */
@@ -205,6 +272,8 @@ export const reachOf = (pose: PersonPose, target: P, side?: 'R' | 'L', body?: Bo
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+export type GrabWeight = 'light' | 'medium' | 'heavy';
+
 /** Pick an object up and move it: same as grabAt, for this body. */
 export const grabOf = (
   t: number,
@@ -215,10 +284,13 @@ export const grabOf = (
   fPlace = 28,
   side?: 'R' | 'L',
   bodyIn?: Body | BodyId,
+  weightIn: GrabWeight | { weight?: GrabWeight } = 'light',
 ): { arm: Limb; pose: Partial<PersonPose>; propPos: P; handPos: P; side: 'R' | 'L' } => {
   const midX = (from.x + to.x) * 0.5;
   const effSide: 'R' | 'L' =
     side ?? (midX < pose.x - 18 ? 'L' : midX > pose.x + 18 ? 'R' : (pose.facing < 0 ? 'L' : 'R'));
+  const weight: GrabWeight = typeof weightIn === 'string' ? weightIn : weightIn?.weight ?? 'light';
+  const liftArc = weight === 'heavy' ? 12 : weight === 'medium' ? 22 : 32;
   const restTarget: P = {
     x: pose.x + (effSide === 'L' ? -65 : 65) * pose.scale,
     y: pose.y - 38 * pose.scale,
@@ -229,7 +301,7 @@ export const grabOf = (
     handTarget = { x: lerp(restTarget.x, from.x, u), y: lerp(restTarget.y, from.y, u) };
   } else if (t <= fPlace) {
     const u = easeInOut(Math.max(0, Math.min(1, (t - fPick) / Math.max(1, fPlace - fPick))));
-    const lift = Math.sin(u * Math.PI) * 34 * pose.scale;
+    const lift = Math.sin(u * Math.PI) * liftArc * pose.scale;
     handTarget = { x: lerp(from.x, to.x, u), y: lerp(from.y, to.y, u) - lift };
   } else {
     const u = easeInOut(Math.max(0, Math.min(1, (t - fPlace) / 14)));
@@ -261,14 +333,15 @@ const Face: React.FC<{
   glintColor?: string;
   talk?: number;
   eyeR?: [number, number];
+  eyeKind?: 'round' | 'almond' | 'sleepy' | 'wide';
   browW?: number;
   /** iris colours, screen-left eye then screen-right eye */
   iris?: [string, string];
-}> = ({ expr, brow, blink, look, glasses, yaw = 0, ink = C.ink, glint = 0, glintColor = '#8FF0FF', talk = 0, eyeR, browW = 5, iris }) => {
+}> = ({ expr, brow, blink, look, glasses, yaw = 0, ink = C.ink, glint = 0, glintColor = '#8FF0FF', talk = 0, eyeR, eyeKind, browW = 5, iris }) => {
   const ex = look * 7;
   const ay = Math.min(1, Math.abs(yaw));
   const farHidden = ay > 0.72;
-  const farSide = yaw > 0 ? -1 : 1; // facing screen-right hides the screen-left eye
+  const farSide = yaw > 0 ? 1 : -1; // the eye towards the tip of the nose is on the far plane
   const eyeY = HEAD.y - 4;
   // heavy lids: half shut when smug or cool, more than half when tired (with dark rings under the eyes)
   const lid = expr === 'smug' || expr === 'cool' ? 0.45 : expr === 'tired' ? 0.58 : LIDS[expr] ?? 0;
@@ -306,17 +379,44 @@ const Face: React.FC<{
         </g>
       );
     const big = expr === 'shock';
-    const rx = big ? 11.5 : Math.max(8, (eyeR?.[0] ?? 7) + 1.5);
-    const ry = (big ? 13.5 : Math.max(10.5, (eyeR?.[1] ?? 10) + 1)) * open;
-    const cy = eyeY + (lid ? 2.5 : 0);
+    const isAlmond = !big && eyeKind === 'almond';
+    const isWide = !big && eyeKind === 'wide';
+    const isSleepy = !big && eyeKind === 'sleepy';
+    const rx = big ? 11.5 : isAlmond ? 10.6 : isWide ? 10.4 : isSleepy ? 9.6 : Math.max(8, (eyeR?.[0] ?? 7) + 1.5);
+    const ry = (big ? 13.5 : isAlmond ? 8.3 : isWide ? 12.2 : isSleepy ? 7.6 : Math.max(8.5, (eyeR?.[1] ?? 10) + 1)) * open;
+    const cy = eyeY + (lid ? 2.5 : isSleepy ? 1.5 : 0);
     const px = cx + ex * 0.85;
-    const pr = Math.max(2.6, Math.min(rx, ry) * (big ? 0.54 : 0.62));
+    const pr = Math.max(2.6, Math.min(rx, ry) * (big ? 0.54 : isWide ? 0.65 : 0.62));
+    const outer = cx < 0 ? -1 : 1;
     return (
       <g>
-        <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill="#FAF8F4" stroke={ink} strokeWidth={2.5} />
+        {isAlmond ? (
+          <path
+            d={`M ${cx - outer * rx} ${cy + 0.5} Q ${cx} ${cy - ry * 1.45} ${cx + outer * rx} ${cy - 0.5} Q ${cx} ${cy + ry * 1.3} ${cx - outer * rx} ${cy + 0.5} Z`}
+            fill="#FAF8F4"
+            stroke={ink}
+            strokeWidth={2.5}
+            strokeLinejoin="round"
+          />
+        ) : (
+          <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill="#FAF8F4" stroke={ink} strokeWidth={2.5} />
+        )}
         <circle cx={px} cy={cy + 0.5} r={pr} fill={iris ? iris[cx < 0 ? 0 : 1] : ink} />
         {iris && open > 0.35 ? <circle cx={px} cy={cy + 0.5} r={pr * 0.52} fill={ink} /> : null}
-        {open > 0.35 ? <circle cx={px + pr * 0.36} cy={cy - pr * 0.34} r={big ? 2.8 : 2.1} fill="#FFFFFF" /> : null}
+        {open > 0.35 ? <circle cx={px + pr * 0.36} cy={cy - pr * 0.34} r={big || isWide ? 2.6 : 2.0} fill="#FFFFFF" /> : null}
+        {isWide && open > 0.45 ? <circle cx={px - pr * 0.34} cy={cy + pr * 0.36} r={1.2} fill="#FFFFFF" opacity={0.85} /> : null}
+        {isAlmond && !lid && open > 0.35 ? (
+          <path
+            d={`M ${cx - outer * rx * 0.88} ${cy + 0.3} Q ${cx} ${cy - ry * 1.42} ${cx + outer * (rx + 2.2)} ${cy - 2.0}`}
+            stroke={ink}
+            strokeWidth={3.1}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : null}
+        {isSleepy && !lid && open > 0.35 ? (
+          <path d={`M ${cx - rx - 1.5} ${cy - ry * 0.55} Q ${cx} ${cy - ry * 0.72} ${cx + rx + 1.5} ${cy - ry * 0.55}`} stroke={ink} strokeWidth={3.6} strokeLinecap="round" fill="none" />
+        ) : null}
         {lid ? <path d={expr === 'tired' ? `M ${cx - 13} ${eyeY - 1} Q ${cx} ${eyeY - 5} ${cx + 13} ${eyeY - 1}` : slant ? `M ${cx - 13 * inner} ${eyeY - 4 - slant} L ${cx + 13 * inner} ${eyeY - 3 + slant}` : `M ${cx - 12} ${eyeY - 4} L ${cx + 12} ${eyeY - 2}`} stroke={ink} strokeWidth={3.6} strokeLinecap="round" fill="none" /> : null}
         {expr === 'tired' ? <path d={`M ${cx - 12} ${eyeY + 14} Q ${cx} ${eyeY + 21} ${cx + 12} ${eyeY + 14}`} stroke="#8C7AA6" strokeWidth={4} fill="none" strokeLinecap="round" opacity={0.85} /> : null}
       </g>
@@ -378,8 +478,10 @@ const Face: React.FC<{
     );
   return (
     <g transform={`translate(${yaw * 30} 0) scale(${1 - 0.28 * ay} 1)`}>
-      {eye(-21)}
-      {eye(21)}
+      {[-21, 21].map((x) => {
+        const width = Math.sign(x) === farSide ? 1 - ay * 0.68 : 1 - ay * 0.09;
+        return <g key={x} transform={`translate(${x} 0) scale(${width} 1) translate(${-x} 0)`}>{eye(x)}</g>;
+      })}
       {brows[brow ?? expr] ? <path d={brows[brow ?? expr]} stroke={ink} strokeWidth={browW} fill="none" strokeLinecap="round" /> : null}
       {talkingMouth}
       {expr === 'shock' || expr === 'oops' || expr === 'scared' || expr === 'terrified' ? <path d={`M 52 ${HEAD.y - 30} q 6 10 0 16 q -6 -6 0 -16 Z`} fill="#8FD3FF" /> : null}
@@ -529,6 +631,7 @@ const FrontHead: React.FC<{ pose: PersonPose; L: Look; headGear?: React.ReactNod
         glintColor={pose.glintColor}
         talk={pose.talk}
         eyeR={(L as Partial<Character>).cast?.eyeR}
+        eyeKind={(L as Partial<Character>).cast?.face?.eyes}
         browW={(L as Partial<Character>).cast?.browW}
         iris={(L as Partial<Character>).cast?.iris}
       />
@@ -601,7 +704,7 @@ const taperedSeg = (a: P, b: P, ra: number, rb: number): string => {
   const bx1 = b.x + nx * rb, by1 = b.y + ny * rb;
   const bx2 = b.x - nx * rb, by2 = b.y - ny * rb;
   const ax2 = a.x - nx * ra, ay2 = a.y - ny * ra;
-  return `M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${rb.toFixed(1)} ${rb.toFixed(1)} 0 0 1 ${bx2.toFixed(1)} ${by2.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)} A ${ra.toFixed(1)} ${ra.toFixed(1)} 0 0 1 ${ax1.toFixed(1)} ${ay1.toFixed(1)} Z`;
+  return `M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${bx1.toFixed(1)} ${by1.toFixed(1)} A ${rb.toFixed(1)} ${rb.toFixed(1)} 0 0 0 ${bx2.toFixed(1)} ${by2.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)} A ${ra.toFixed(1)} ${ra.toFixed(1)} 0 0 0 ${ax1.toFixed(1)} ${ay1.toFixed(1)} Z`;
 };
 
 /**
@@ -737,6 +840,15 @@ const bandShape = (a: P, b: P, ra: number, rb: number, flat = 0.35): LimbGeo => 
   return limbShape({ root: a, mid: m, end: b }, [ra, (ra + rb) / 2, rb], { endFlat: flat, rootFlat: flat });
 };
 
+export type TwoHandProp = {
+  node: React.ReactNode;
+  width?: number;
+  y?: number;
+  dist?: number;
+  handKind?: HandKind;
+  level?: boolean;
+};
+
 export type PersonProps = {
   pose: PersonPose;
   body?: Body | BodyId;
@@ -754,29 +866,54 @@ export type PersonProps = {
   torsoGear?: React.ReactNode;
   handLProp?: React.ReactNode;
   handRProp?: React.ReactNode;
+  twoHandProp?: TwoHandProp;
   children?: React.ReactNode;
 };
 
-/** Same pose and slots as <Hero>, plus `body`, `headShape`, `build`, `f`/`t` auto-blink, and `blanket`. */
-export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f, t, blanket, look = LOOKS.pipHood as Look, shadow = 1, rimId = '', headGear, torsoGear, handLProp, handRProp, children }) => {
+/** Same pose and slots as <Hero>, plus `body`, `headShape`, `build`, `f`/`t` auto-blink, `blanket`, and `twoHandProp`. */
+export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f, t, blanket, look = LOOKS.pipHood as Look, shadow = 1, rimId = '', headGear, torsoGear, handLProp, handRProp, twoHandProp, children }) => {
   const c = (look as Partial<Character>).cast;
-  const rawB = bodyOf(body ?? c?.body);
-  const buildKind: BodyBuild = build ?? c?.build ?? 'medium';
-  const bk = BUILD_SCALE[buildKind] ?? 1;
-  const b: Body =
-    bk === 1
-      ? rawB
-      : {
-          ...rawB,
-          chest: rawB.chest * bk,
-          shoulder: { x: rawB.shoulder.x * bk, y: rawB.shoulder.y },
-          hip: rawB.hip * (1 + (bk - 1) * 0.5),
-        };
-  const j = jointsOf(pose, b);
+  const b: Body = resolveBodyOf(body, c, build);
   const fr = torsoFrameOf(pose.yaw, b);
   const m = fr.m;
-  const L = look;
   const view = viewOf(pose.yaw);
+  let effPose: PersonPose = pose;
+  let twoHandObj: { center: P; rot: number; over: boolean } | null = null;
+  if (twoHandProp) {
+    const isPalmUnder = twoHandProp.handKind === 'palm-under';
+    const objDist = twoHandProp.dist ?? (isPalmUnder ? 52 : 46);
+    const objW = twoHandProp.width ?? 68;
+    const isSeated =
+      lapOf(pose, normalizeLimb(pose.legL, true).a) > 0.25 ||
+      Math.abs(normalizeLimb(pose.legL, true).a) > 55;
+    const objY = twoHandProp.y ?? (isSeated ? -42 : isPalmUnder ? -54 : -58);
+    const objX = fr.span(objY).cx + objDist * fr.sinT;
+    const spanFactor = isPalmUnder ? 0.34 : 0.44;
+    const spanX = objW * spanFactor * Math.max(0.34, Math.abs(fr.cosT));
+    const gripY = isPalmUnder ? objY + 9 : objY + 4;
+    const anchorL = rot({ x: objX - spanX, y: gripY }, pose.tilt);
+    const anchorR = rot({ x: objX + spanX, y: gripY }, pose.tilt);
+    const turned = foldYaw(pose.yaw) > 0.25;
+    const bendL: 1 | -1 = turned ? (pose.yaw >= 0 ? 1 : -1) : 1;
+    const bendR: 1 | -1 = turned ? (pose.yaw >= 0 ? 1 : -1) : -1;
+    const solvedL = ikArmOf(pose, toWorld(pose, anchorL), 'L', b, bendL);
+    const solvedR = ikArmOf(pose, toWorld(pose, anchorR), 'R', b, bendR);
+    const thKind: HandKind = twoHandProp.handKind ?? 'grip';
+    effPose = {
+      ...pose,
+      armL: solvedL,
+      armR: solvedR,
+      handL: thKind,
+      handR: thKind,
+    };
+    twoHandObj = {
+      center: rot({ x: objX, y: objY }, pose.tilt),
+      rot: twoHandProp.level === false ? pose.tilt : 0,
+      over: view !== 'back' && (Boolean(pose.armsOver) || objY < m.chinY + 15),
+    };
+  }
+  const j = jointsOf(effPose, b);
+  const L = look;
   const legLen = b.thigh + b.shin;
   const headShapeKind: HeadShape = headShape ?? c?.headShape ?? 'round';
   const autoBlink = autoBlinkOf(f ?? t, pose.expr, `${L.hair}|${L.jacket}|${L.skin}|${c?.hairStyle ?? L.extra ?? ''}`);
@@ -812,7 +949,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   const limb = (o: Seg, w: number, sleeve = false, _paint?: unknown, far = false) => {
     if (sleeve) {
       const g = limbShape(o, armR3(w, bareArms), {});
-      const open = far ? null : foldYaw(pose.yaw) > 0.6 ? null : rot(torsoCenter, pose.tilt);
+      const open = !far && foldYaw(pose.yaw) < 0.18 ? rot(torsoCenter, pose.tilt) : null;
       if (bareArms) {
         const skinP = paintOf(L.skin, L.skinShade, far);
         skinP.line = skinInk;
@@ -867,20 +1004,97 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     }
     return <g>{nodes}</g>;
   };
+  // Split-at-elbow helpers for far arms reaching forward: upper arm draws behind torso/neck, forearm+hand+prop draw in front.
+  const upperHalf = (o: Seg, w: number, far: boolean) => {
+    const r = armR3(w, bareArms);
+    const g = bandShape(o.root, o.mid, r[0], r[1], 1);
+    const open = !far && foldYaw(pose.yaw) < 0.18 ? rot(torsoCenter, pose.tilt) : null;
+    if (bareArms) {
+      const skinP = paintOf(L.skin, L.skinShade, far);
+      skinP.line = skinInk;
+      const top = cl.over && cl.over.id !== 'apron' ? cl.over : cl.top;
+      const sp = paintOf(top.color, top.shade, far);
+      const rc = armR3(w, false);
+      const sl = bandShape(o.root, lerpP(o.root, o.mid, 0.5), rc[0] + 1, lerp(rc[0], rc[1], 0.5) + 1.2, 0.3);
+      return (
+        <g>
+          <LimbDraw g={g} p={skinP} open={open} />
+          <LimbDraw g={sl} p={sp} open={open} />
+        </g>
+      );
+    }
+    const p = paintOf(sleeveG.color, sleeveG.shade, far);
+    return <LimbDraw g={g} p={p} open={open} />;
+  };
+  const forearmHalf = (o: Seg, w: number, far: boolean) => {
+    const r = armR3(w, bareArms);
+    const g = bandShape(o.mid, o.end, r[1], r[2], 1);
+    const d1 = nrm(sub(o.mid, o.root), g.d1);
+    const d2 = nrm(sub(o.end, o.mid), d1);
+    const straight = d1.x * d2.x + d1.y * d2.y > 0.82;
+    const midU = rot(o.mid, -pose.tilt);
+    const mSpan = fr.span(midU.y);
+    const elbowOutside = Math.abs(midU.x - mSpan.cx) > mSpan.e - r[1] * 0.4;
+    const openElbow = straight && elbowOutside;
+    const openElbowStroke = (line: string) => (
+      <path
+        d={pathOf([...g.plus, ...g.capEnd(1), ...[...g.minus].reverse()], false)}
+        fill="none"
+        stroke={line}
+        strokeWidth={3.3}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    );
+    if (bareArms) {
+      const skinP = paintOf(L.skin, L.skinShade, far);
+      skinP.line = skinInk;
+      return (
+        <g>
+          <LimbDraw g={g} p={skinP} ink={!openElbow} />
+          {openElbow ? openElbowStroke(skinP.line) : null}
+        </g>
+      );
+    }
+    const p = paintOf(sleeveG.color, sleeveG.shade, far);
+    const rc = armR3(w, false);
+    const cuffLen = Math.min(12, Math.hypot(o.end.x - o.mid.x, o.end.y - o.mid.y) * 0.22);
+    const cuffA = addS(o.end, g.d2, -cuffLen);
+    const ribbed = sleeveG.id === 'sweater' || sleeveG.id === 'hoodie' || sleeveG.id === 'blazer';
+    const cuff = bandShape(cuffA, o.end, rc[2] + 0.6, rc[2] + 0.2, 0.3);
+    const cp = paintOf(ribbed ? sleeveG.shade : sleeveG.color, darken(sleeveG.shade, 0.92), far);
+    return (
+      <g>
+        <LimbDraw g={g} p={p} ink={!openElbow} />
+        {openElbow ? openElbowStroke(p.line) : null}
+        <LimbDraw g={cuff} p={cp} />
+        {ribbed
+          ? [0.2, 0.4, 0.6, 0.8].map((k) => {
+              const q = lerpP(cuffA, o.end, k);
+              return <path key={k} d={pathOf([addS(q, g.n2, rc[2] * 0.8), addS(q, g.n2, -rc[2] * 0.8)], false)} stroke={cp.line} strokeWidth={1.1} opacity={0.4} />;
+            })
+          : null}
+      </g>
+    );
+  };
   // A foot follows its shin: toes up when the leg lies out in front (sitting on the ground), the foot laid back behind
   // a folded knee (kneeling), a little heel-and-toe in a walk. Facing the viewer, the feet open outward a little.
   const shoe = (o: { root: P; mid: P; end: P }, side: 1 | -1 = 1) => {
     const f = forward(pose);
-    const turned = Math.min(1, foldYaw(pose.yaw) / 0.45);
+    const fy = foldYaw(pose.yaw);
+    const turned = Math.min(1, fy / 0.82);
     const shin = (Math.atan2(o.end.x - o.mid.x, o.end.y - o.mid.y) * 180) / Math.PI;
-    const back = Math.max(0, Math.min(1, (-f * shin) / 90));
+    const rawBack = Math.max(0, Math.min(1, (-f * shin) / 90));
+    // Keep crouched feet flatter on the ground plane while still folding feet back when kneeling (|shin| > 60°)
+    const back = Math.abs(shin) < 60 ? rawBack * 0.55 : rawBack;
     const turn = (-shin + f * 90 * back) * turned + side * 9 * (1 - turned);
-    const dir = turned > 0.2 ? f : side;
+    const dir = fy > 0.2 ? f : side;
+    const shoeLength = 0.48 + 0.52 * Math.max(0, Math.min(1, (fy - 0.28) / 0.62));
     const kind = cl.feet.id;
     const col = L.shoe;
     const sline = tintInk(ink, col);
     const S = SOLE;
-    const sideView = turned >= 0.5;
+    const sideView = fy >= 0.34;
     const d = dir;
     const shape = sideView
       ? kind === 'formal'
@@ -889,7 +1103,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       : `M -7 ${kind === 'boots' ? -24 : kind === 'formal' ? -6 : -9} L 7 ${kind === 'boots' ? -24 : kind === 'formal' ? -6 : -9} C 9 -5 ${kind === 'formal' ? 10.5 : 11.5} -2 ${kind === 'formal' ? 10.5 : 11.5} 2 Q ${kind === 'formal' ? 10.5 : 11.5} ${S} 7 ${S} L -7 ${S} Q ${kind === 'formal' ? -10.5 : -11.5} ${S} ${kind === 'formal' ? -10.5 : -11.5} 2 C ${kind === 'formal' ? -10.5 : -11.5} -2 -9 -5 -7 -9 Z`;
     const sneaker = kind === 'sneakers';
     return (
-      <g transform={`translate(${f1(o.end.x)} ${f1(o.end.y)}) rotate(${f1(turn)})${sideView ? '' : ` translate(${side * 2} 0)`}`}>
+      <g transform={`translate(${f1(o.end.x)} ${f1(o.end.y)}) rotate(${f1(turn)})${sideView ? ` scale(${shoeLength.toFixed(3)} 1)` : ` translate(${side * 2} 0)`}`}>
         <path d={shape} fill={col} />
         {/* cel shade on the lower back of the shoe, a soft highlight on the toe */}
         {sideView ? <path d={`M ${-10 * d} 0 L ${24 * d} 0 L ${24 * d} ${S - 1} L ${-9 * d} ${S - 1} Z`} fill="#000" opacity={0.1} /> : <path d={`M 2 -6 C 8 -4 11 -1 11 3 L 11 ${S - 1} L 2 ${S - 1} Z`} fill="#000" opacity={0.1} />}
@@ -982,6 +1196,98 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           <path d={cap({ x: tS * 10, y: 3 }, { x: tS * 3, y: 9 }, 3.2)} fill={hc} {...st} />
         </g>
       );
+    } else if (kind === 'pinch') {
+      // Palm & tucked lower fingers behind the object; clean thumb + curled index pinching from the near side
+      drawn = (
+        <g>
+          <path d="M -8.5 0 C -10.2 5 -10.2 10.5 -8.8 14.5 Q 0 17 8.8 14.5 C 10.2 10.5 10.2 5 8.5 0 Z" fill={hc} {...st} />
+          <path d={`M ${-tS * 9.2} 11 Q ${-tS * 9.8} 17.5 ${-tS * 6.5} 20.5 Q ${-tS * 1.5} 21.8 ${tS * 1.5} 18.5 L ${tS * 1.5} 12 Z`} fill={hc} {...st} />
+          <path d={`M ${-tS * 6.2} 13.5 L ${-tS * 5.8} 19.5 M ${-tS * 2.5} 13.5 L ${-tS * 2.2} 19.8`} stroke={hl} strokeWidth={1.25} strokeLinecap="round" opacity={0.6} />
+          <path d={`M ${-tS * 3} 3 Q ${-tS * 9} 7 ${-tS * 8.8} 15 L ${-tS * 4.5} 15 Z`} fill={L.skinShade} opacity={0.45} />
+          {prop}
+          <path d={cap({ x: tS * 7.2, y: 9.2 }, { x: tS * 1.4, y: 16.4 }, 2.55)} fill={hc} {...st} />
+          <path d={cap({ x: tS * 9.6, y: 3.4 }, { x: tS * 2.6, y: 11.4 }, 2.9)} fill={hc} {...st} />
+        </g>
+      );
+    } else if (kind === 'cradle') {
+      // Open supporting palm & 4 soft fingers BEHIND the object (phones/books stay 100% legible), neat thumb on near edge
+      const cLens = [23.5, 25, 23.5, 20.5];
+      const cfs = cLens.map((len, i) => {
+        const x = tS * (7.0 - i * 4.7);
+        return cap({ x: x * 0.92, y: 11.5 }, { x: x * 1.06, y: len }, 2.65);
+      });
+      drawn = (
+        <g>
+          <g fill={hl} stroke={hl} strokeWidth={3.2} strokeLinejoin="round">
+            <path d={PALM} />
+            {cfs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          <g fill={hc}>
+            <path d={PALM} />
+            {cfs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          {[0, 1, 2].map((i) => {
+            const x = tS * (7.0 - (i + 0.5) * 4.7);
+            const yEnd = Math.min(cLens[i]!, cLens[i + 1]!) - 2;
+            return <path key={i} d={`M ${f1(x * 0.94)} 14.5 L ${f1(x * 1.04)} ${f1(yEnd)}`} stroke={hl} strokeWidth={1.25} strokeLinecap="round" opacity={0.7} />;
+          })}
+          <path d={`M ${-tS * 2} 2 Q ${-tS * 9} 6 ${-tS * 9} 13 L ${-tS * 4} 13 Z`} fill={L.skinShade} opacity={0.5} />
+          {prop}
+          <path d={cap({ x: tS * 10.4, y: 4.2 }, { x: tS * 4.8, y: 12.2 }, 3.0)} fill={hc} {...st} />
+        </g>
+      );
+    } else if (kind === 'handle') {
+      // Back of hand behind handle bar at (0, 10); compact curled fingers + hooking thumb wrapping ONLY the handle
+      drawn = (
+        <g>
+          <path d="M -8.6 0 C -10.2 5 -10 9.5 -9 13 L 9 13 C 10 9.5 10.2 5 8.6 0 Z" fill={hc} {...st} />
+          {prop}
+          <path d="M -9.2 6.5 Q -10.2 11.2 -8.2 15.6 Q 0 17.6 8.2 15.6 Q 10.2 11.2 9.2 6.5 Q 0 8.5 -9.2 6.5 Z" fill={hc} {...st} />
+          <path d="M -7.5 12 Q 0 14.5 7.5 12 Q 7 15 0 16.4 Q -7 15 -7.5 12 Z" fill={L.skinShade} opacity={0.45} />
+          {[-4.2, 0, 4.2].map((x) => <path key={x} d={`M ${x} 8.6 L ${x} 16`} stroke={hl} strokeWidth={1.25} strokeLinecap="round" opacity={0.65} />)}
+          <path d={cap({ x: tS * 9.5, y: 2.5 }, { x: tS * 2.4, y: 7.4 }, 2.9)} fill={hc} {...st} />
+        </g>
+      );
+    } else if (kind === 'palm-under') {
+      // Flattened open palm & extended fingers drawn UNDERNEATH the prop (tray/plate rests cleanly on top)
+      const ox = -upL.x * 4.2;
+      const oy = Math.max(0, -upL.y * 2.8);
+      const uPalm = `M -7.6 0 C ${f1(-9 + ox * 0.5)} 5 ${f1(-9.4 + ox)} 10 ${f1(-7.6 + ox)} 15.2 Q ${f1(ox)} 18 ${f1(7.8 + ox)} 15.2 C ${f1(9.4 + ox)} 10 ${f1(8.6 + ox * 0.5)} 5 7.6 0 Z`;
+      const uLens = [21.5, 24, 23, 19.5];
+      const ufs = uLens.map((len, i) => {
+        const fx = tS * (6.0 - i * 4.1);
+        return cap({ x: fx * 0.86 + ox, y: 12 + oy }, { x: fx * 1.12 + ox * 1.15, y: len + oy }, 2.4);
+      });
+      const uThumb = cap({ x: tS * 7.6 + ox * 0.4, y: 5 }, { x: tS * 12.6 + ox * 0.9, y: 14 + oy }, 2.75);
+      drawn = (
+        <g>
+          <g fill={hl} stroke={hl} strokeWidth={3.1} strokeLinejoin="round">
+            <path d={uPalm} />
+            {ufs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          <g fill={hc}>
+            <path d={uPalm} />
+            {ufs.map((d, i) => <path key={i} d={d} />)}
+          </g>
+          {[0, 1, 2].map((i) => {
+            const fx = tS * (6.0 - (i + 0.5) * 4.1);
+            const yEnd = Math.min(uLens[i]!, uLens[i + 1]!) - 2 + oy;
+            return <path key={i} d={`M ${f1(fx * 0.9 + ox)} ${f1(14 + oy)} L ${f1(fx * 1.08 + ox * 1.12)} ${f1(yEnd)}`} stroke={hl} strokeWidth={1.2} strokeLinecap="round" opacity={0.65} />;
+          })}
+          <path d={`M ${f1(-tS * 2 + ox * 0.5)} 3 Q ${f1(-tS * 8 + ox)} 8 ${f1(-tS * 7.2 + ox)} 15 L ${f1(-tS * 3 + ox)} 15 Z`} fill={L.skinShade} opacity={0.5} />
+          <path d={uThumb} fill={hc} {...st} />
+          {prop}
+        </g>
+      );
+    } else if (kind === 'pocket') {
+      // Clean tucked wrist disappearing into a crisp curved pocket opening (no dangling fingers)
+      drawn = (
+        <g>
+          <path d="M -7.4 0 L -5.8 7.5 Q 0 9.4 5.8 7.5 L 7.4 0 Z" fill={hc} {...st} />
+          <path d="M -12.5 7.2 Q 0 11.4 12.5 7.2 Q 0 9.2 -12.5 7.2 Z" fill={ink} opacity={0.34} />
+          <path d="M -13.5 6.6 Q 0 11.2 13.5 6.6" fill="none" stroke={ink} strokeWidth={3} strokeLinecap="round" />
+        </g>
+      );
     } else {
       // a closed fist; 'thumb' lifts the thumb out of it, pointing up on the screen
       drawn = (
@@ -994,10 +1300,11 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
         </g>
       );
     }
+    const embedsProp = kind === 'grip' || kind === 'pinch' || kind === 'cradle' || kind === 'handle' || kind === 'palm-under';
     return (
       <g transform={`translate(${f1(o.end.x)} ${f1(o.end.y)}) rotate(${f1(-ang)}) scale(0.9)`}>
         {drawn}
-        {kind === 'grip' ? null : prop}
+        {embedsProp ? null : prop}
       </g>
     );
   };
@@ -1035,7 +1342,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
     </g>
   );
   // ---- the neck, a little forward of the shoulders in profile, with the shadow of the chin
-  const neckX = fr.sinT * m.neckW * 0.25;
+  const neckX = fr.span(m.neckY).cx;
   const neck = (
     <g transform={`rotate(${pose.tilt})`}>
       <path d={`M ${f1(neckX - m.neckW)} ${f1(m.neckY + 8)} L ${f1(neckX - m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW * 0.9)} ${f1(m.chinY - 10)} L ${f1(neckX + m.neckW)} ${f1(m.neckY + 8)} Z`} fill={L.skin} />
@@ -1046,7 +1353,7 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
   );
   // hair and face parts turn with the head: mirrored in a left profile, slid a little at three-quarter
   const hairView: 'front' | 'profile' | 'back' = view === 'profile' ? 'profile' : view === 'back' ? 'back' : 'front';
-  const headT = `rotate(${pose.headTilt} 0 ${HEAD.y + 40})${view === 'profile' && pose.yaw < 0 ? ' scale(-1 1)' : ''}${view === 'three-quarter' ? ` translate(${-pose.yaw * 12} 0)` : ''}`;
+  const headT = `rotate(${pose.headTilt} 0 ${HEAD.y + 40})${view === 'profile' && pose.yaw < 0 ? ' scale(-1 1)' : ''}`;
   // the head sits on the neck, about a fifth of the height: placed and scaled round its own centre, tilted with the body
   const hp = headPlacementOf(b);
   const headScale = hp.k;
@@ -1058,10 +1365,21 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
         ? ` translate(0 ${HEAD.y}) scale(0.91 1.03) translate(0 ${-HEAD.y})`
         : '';
   // The far arm of a turned body hangs behind the torso: its hand used to stick out under the jacket, a pale blob between
-  // the legs (seen on every three-quarter adult, 2026-11-12). Behind the body and empty, it is not drawn.
-  const farHandHidden = (o: { end: P }, prop?: React.ReactNode): boolean => !prop && Math.abs(pose.yaw) > 0.2 && Math.abs(o.end.x) < b.shoulder.x * 0.8;
+  // the legs (seen on every three-quarter adult, 2026-11-12). Behind the body and empty, it is not drawn; never hide props.
+  const farHandHidden = (o: typeof j.armL, prop?: React.ReactNode): boolean => {
+    if (prop || twoHandProp) return false;
+    if (o.zEnd >= 14) return false;
+    const wrist = rot(o.end, -pose.tilt);
+    const tipY = wrist.y + 18;
+    const spanW = fr.span(Math.min(m.crotchY, Math.max(m.neckY, wrist.y)));
+    const spanT = fr.span(Math.min(m.crotchY, Math.max(m.neckY, tipY)));
+    const inY = (wrist.y > m.neckY && wrist.y < m.crotchY + 26) || (tipY > m.neckY && tipY < m.crotchY + 26);
+    const inX = Math.abs(wrist.x - spanW.cx) < spanW.e + 3 || Math.abs(wrist.x - spanT.cx) < spanT.e + 3;
+    return inY && inX;
+  };
   // ---- legs: behind the torso, except thighs coming at the camera (seated, crouching, seen from the front or 3/4)
-  const legFront = (k: 'legL' | 'legR') => lapOf(pose, normalizeLimb(pose[k], true).a) >= 0.3 && j[k].zMid > 10;
+  const maxLap = Math.max(lapOf(pose, normalizeLimb(pose.legL, true).a), lapOf(pose, normalizeLimb(pose.legR, true).a));
+  const legFront = (k: 'legL' | 'legR') => maxLap >= 0.3 && lapOf(pose, normalizeLimb(pose[k], true).a) >= 0.22 && j[k].zMid > 8;
   const legNode = (k: 'legL' | 'legR', front: boolean) => {
     const o = j[k];
     const other = k === 'legL' ? j.legR : j.legL;
@@ -1090,11 +1408,108 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
       // a long dress falls to just above the ankles, and still follows the legs when the person sits
       <Skirt fr={fr} knees={[{ x: lerp(j.legL.mid.x, j.legL.end.x, 0.82) - 8, y: lerp(j.legL.mid.y, j.legL.end.y, 0.82) }, { x: lerp(j.legR.mid.x, j.legR.end.x, 0.82) + 8, y: lerp(j.legR.mid.y, j.legR.end.y, 0.82) }]} color={cl.legs.color} shade={cl.legs.shade} line={ink} />
     ) : null;
-  const armLBehind = view === 'back' && j.armL.zAvg < -2;
-  const armRBehind = view === 'back' && j.armR.zAvg < -2;
-  const farArmFront = pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, undefined, j.armR.zAvg < -4)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, undefined, j.armL.zAvg < -4)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>;
-  const nearArm = pose.yaw < 0 ? <>{limb(j.armL, b.arm, true, armPaint)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : <>{limb(j.armR, b.arm, true, armPaint)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</>;
-  const nearArmHiddenBack = pose.yaw < 0 ? armLBehind : armRBehind;
+  const armBehind = (k: 'armL' | 'armR'): boolean => {
+    const o = j[k];
+    if (view === 'back') return twoHandProp ? true : o.zAvg < -2;
+    if (effPose.armsFront) return false;
+    const thresh = effPose[k]?.screen && !twoHandProp ? -18 : -10;
+    return o.zRoot < thresh;
+  };
+  const armSplit = (k: 'armL' | 'armR', behind: boolean): boolean => {
+    if (view === 'back' || !behind) return false;
+    const o = j[k];
+    const hasProp = Boolean(k === 'armL' ? handLProp : handRProp) || Boolean(twoHandProp);
+    if (hasProp && o.zEnd > -8) return true;
+    // Only split an empty far arm when genuinely lifted/reaching forward (sit lap, type, phone, screen IK) — never idle hanging arms
+    const nl = normalizeLimb(effPose[k], false);
+    if (nl.screen) return o.zEnd > 4;
+    return nl.a + nl.b >= 42 && o.zEnd > 14;
+  };
+  const armOver = (k: 'armL' | 'armR'): boolean => {
+    if (view === 'back') return false;
+    if (effPose.armsOver) return true;
+    const endU = rot(j[k].end, -pose.tilt);
+    return endU.y < m.chinY + 10 && Math.abs(endU.x - neckX) < 62;
+  };
+  const armLBehind = armBehind('armL');
+  const armRBehind = armBehind('armR');
+  const armLSplit = armSplit('armL', armLBehind);
+  const armRSplit = armSplit('armR', armRBehind);
+  const drawArm = (k: 'armL' | 'armR', behind: boolean) => {
+    const o = j[k];
+    const handSide: 1 | -1 = k === 'armL' ? 1 : -1;
+    const hKind = (k === 'armL' ? effPose.handL : effPose.handR) as HandKind;
+    const prop = k === 'armL' ? handLProp : handRProp;
+    const hideHand = behind && farHandHidden(o, prop);
+    return <>{limb(o, b.arm, true, armPaint, behind)}{hideHand ? null : hand(o, handSide, hKind, prop)}</>;
+  };
+  const drawForearm = (k: 'armL' | 'armR', far: boolean) => {
+    const o = j[k];
+    const handSide: 1 | -1 = k === 'armL' ? 1 : -1;
+    const hKind = (k === 'armL' ? effPose.handL : effPose.handR) as HandKind;
+    const prop = k === 'armL' ? handLProp : handRProp;
+    return <>{forearmHalf(o, b.arm, far)}{hand(o, handSide, hKind, prop)}</>;
+  };
+  const isBehindK = (k: 'armL' | 'armR') => (k === 'armL' ? armLBehind : armRBehind);
+  const isSplitK = (k: 'armL' | 'armR') => (k === 'armL' ? armLSplit : armRSplit);
+  const twoHandObjNode =
+    twoHandProp && twoHandObj ? (
+      <g transform={`translate(${f1(twoHandObj.center.x)} ${f1(twoHandObj.center.y)})${twoHandObj.rot ? ` rotate(${f1(twoHandObj.rot)})` : ''}`}>
+        {twoHandProp.node}
+      </g>
+    ) : null;
+  const behindArmKeys = (['armL', 'armR'] as const).filter(isBehindK).sort((a, bk2) => j[a].zAvg - j[bk2].zAvg);
+  const armsBehindNode = (
+    <>
+      {view === 'back' ? twoHandObjNode : null}
+      {behindArmKeys.map((k) => (
+        <React.Fragment key={k}>
+          {isSplitK(k) ? upperHalf(j[k], b.arm, true) : drawArm(k, true)}
+        </React.Fragment>
+      ))}
+    </>
+  );
+  const renderFrontArm = (k: 'armL' | 'armR') => (isSplitK(k) ? drawForearm(k, true) : drawArm(k, false));
+  let armsFrontNode: React.ReactNode = null;
+  let armsOverNode: React.ReactNode = null;
+  if (twoHandProp && twoHandObj && view !== 'back') {
+    const farK: 'armL' | 'armR' = pose.yaw < 0 ? 'armR' : 'armL';
+    const nearK: 'armL' | 'armR' = farK === 'armL' ? 'armR' : 'armL';
+    const twoHandAssembly =
+      twoHandProp.handKind === 'palm-under' ? (
+        <>
+          {renderFrontArm(farK)}
+          {renderFrontArm(nearK)}
+          {twoHandObjNode}
+        </>
+      ) : Math.abs(pose.yaw) < 0.12 ? (
+        <>
+          {twoHandObjNode}
+          {renderFrontArm('armL')}
+          {renderFrontArm('armR')}
+        </>
+      ) : (
+        <>
+          {renderFrontArm(farK)}
+          {twoHandObjNode}
+          {renderFrontArm(nearK)}
+        </>
+      );
+    if (twoHandObj.over) armsOverNode = twoHandAssembly;
+    else armsFrontNode = twoHandAssembly;
+  } else {
+    const visibleFrontKeys = (['armL', 'armR'] as const)
+      .filter((k) => !isBehindK(k) || isSplitK(k))
+      .sort((a, bk2) => j[a].zAvg - j[bk2].zAvg);
+    const bodyFrontKeys = visibleFrontKeys.filter((k) => !armOver(k));
+    const headOverKeys = visibleFrontKeys.filter((k) => armOver(k));
+    armsFrontNode = bodyFrontKeys.length ? (
+      <>{bodyFrontKeys.map((k) => <React.Fragment key={k}>{renderFrontArm(k)}</React.Fragment>)}</>
+    ) : null;
+    armsOverNode = headOverKeys.length ? (
+      <>{headOverKeys.map((k) => <React.Fragment key={k}>{renderFrontArm(k)}</React.Fragment>)}</>
+    ) : null;
+  }
   const hasLap = !!legsFront;
   return (
     <g>
@@ -1104,9 +1519,15 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
           {/* 3D z-sorted legs: the deeper leg draws first and is a little darker; trousers fall over the shoes */}
           {legsBehind}
           {hasLap ? null : skirtNode}
-          {pose.armsFront ? null : pose.yaw < 0 ? <>{limb(j.armR, b.arm, true, armPaint, true)}{farHandHidden(j.armR, handRProp) ? null : hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : <>{limb(j.armL, b.arm, true, armPaint, true)}{farHandHidden(j.armL, handLProp) ? null : hand(j.armL, 1, pose.handL as HandKind, handLProp)}</>}
-          {armLBehind ? <>{limb(j.armL, b.arm, true, armPaint, true)}{hand(j.armL, 1, pose.handL as HandKind, handLProp)}</> : null}
-          {armRBehind ? <>{limb(j.armR, b.arm, true, armPaint, true)}{hand(j.armR, -1, pose.handR as HandKind, handRProp)}</> : null}
+          {armsBehindNode}
+          {/* Back hair (long curtains, bob back volume, high-bun behind skull) sits behind neck & torso in front/3-4/profile */}
+          {c?.newHair ? (
+            <g transform={`${headPlace}${headShapeT}`}>
+              <g transform={headT}>
+                <HairLayer style={c.hairStyle} yaw={pose.yaw} view={hairView} part="behind" color={L.hair} line={L.line} />
+              </g>
+            </g>
+          ) : null}
           {neck}
           {torso}
           {/* thighs that come at the camera are in front of the lap: the knees read the sitting, no patch needed */}
@@ -1146,9 +1567,8 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
               </g>
             );
           })() : null}
-          {/* crossed arms, hands on hips: the far arm too is in front of the body (it was hidden: the gesture read as idle) */}
-          {pose.armsFront && !pose.armsOver ? farArmFront : null}
-          {nearArmHiddenBack ? null : <>{pose.armsOver ? null : nearArm}</>}
+          {/* Smooth 3D z-sorted front arms (both arms in front at yaw≈0, near arm + split far forearm in front when turned) */}
+          {armsFrontNode}
           <g transform={`${headPlace}${headShapeT}`}>
           {L.extra === 'hood' ? (
             <g transform={`rotate(${pose.headTilt * 0.5} 0 ${HEAD.y + 40})`}>
@@ -1165,7 +1585,6 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
               })()}
             </g>
           ) : null}
-            {c?.newHair ? <g transform={headT}><HairLayer style={c.hairStyle} view={hairView} part="behind" color={L.hair} line={L.line} /></g> : null}
             <ViewHead
               pose={headPose}
               L={L}
@@ -1175,13 +1594,13 @@ export const Person: React.FC<PersonProps> = ({ pose, body, headShape, build, f,
             />
             {c ? (
               <g transform={headT}>
-                {c.newHair ? <HairLayer style={c.hairStyle} view={hairView} part="over" color={L.hair} line={L.line} /> : null}
+                {c.newHair ? <HairLayer style={c.hairStyle} yaw={pose.yaw} view={hairView} part="over" color={L.hair} line={L.line} /> : null}
                 <FaceParts view={view} yaw={pose.yaw} expr={pose.expr} c={c} ink={L.face} hair={L.hair} />
               </g>
             ) : null}
           </g>
-          {/* a hand on the face is in front of the face: facepalm used to slide behind the head */}
-          {pose.armsOver ? <>{pose.armsFront ? farArmFront : null}{nearArm}</> : null}
+          {/* hands on/near the face (armsOver, call, think, eat) always draw cleanly over the head */}
+          {armsOverNode}
           {children}
         </g>
       </g>

@@ -81,7 +81,11 @@ type Ctx = { fr: TorsoFrame; ink: Ink; k: number };
 /** The neckline opening on the front, from one side of the neck to the other, dipping by `dip`. */
 const neckline = (fr: TorsoFrame, k: number, dip: number, widen = 1.15, side: 1 | -1 = 1): P[] => {
   const nw = fr.m.neckW * widen;
-  return lin(-nw, nw, 9).map((u) => fr.at(u, fr.m.neckY + 1.5 * k + dip * (1 - (u / nw) ** 2), side, 1));
+  const cx = fr.span(fr.m.neckY).cx;
+  return lin(-Math.PI / 2, Math.PI / 2, 9).map((theta) => ({
+    x: cx + nw * Math.sin(theta) * fr.cosT + side * nw * 0.52 * Math.cos(theta) * fr.sinT,
+    y: fr.m.neckY + 2 * k + dip * Math.cos(theta),
+  }));
 };
 
 const Hood: React.FC<{ c: Ctx; g: G; part: 'behind' | 'front' }> = ({ c, g, part }) => {
@@ -95,13 +99,39 @@ const Hood: React.FC<{ c: Ctx; g: G; part: 'behind' | 'front' }> = ({ c, g, part
       const pts = onSurface(fr, [[-nw * 2.1, y0 - 2 * k], [-nw * 2.3, y0 + 14 * k], [-nw * 1.2, y0 + 34 * k], [0, y0 + 40 * k], [nw * 1.2, y0 + 34 * k], [nw * 2.3, y0 + 14 * k], [nw * 2.1, y0 - 2 * k]], -1, 2);
       return <path d={smooth(pts, true)} fill={g.shade} stroke={line} strokeWidth={SW} strokeLinejoin="round" />;
     }
-    // bunched behind the neck: seen on both sides of it from the front, as a lump at the back of the neck in profile
+    // bunched behind the neck: seen on both sides from front, smoothly forming a rounded back hood drape in 3/4 and profile
     const back = fr.at(0, y0, -1, 2);
-    const l = fr.at(-nw * 2.1, y0 + 6 * k, 1, 2);
-    const r = fr.at(nw * 2.1, y0 + 6 * k, 1, 2);
-    const lb = fr.at(-nw * 1.6, y0 + 2 * k, -1, 3);
-    const rb = fr.at(nw * 1.6, y0 + 2 * k, -1, 3);
-    const top = Math.min(l.y, r.y) - 16 * k;
+    const l = fr.at(-nw * 1.9, y0 + 6 * k, 1, 1.5);
+    const r = fr.at(nw * 1.9, y0 + 6 * k, 1, 1.5);
+    const lb = fr.at(-nw * 1.55, y0 + 2 * k, -1, 2.5);
+    const rb = fr.at(nw * 1.55, y0 + 2 * k, -1, 2.5);
+    const top = Math.min(l.y, r.y) - 15 * k;
+    const turnAbs = Math.abs(fr.sinT);
+    const backDir = fr.sinT >= 0 ? -1 : 1;
+    const bulgeX = back.x + backDir * (7 + 16 * turnAbs) * k;
+    if (turnAbs > 0.45) {
+      const collarBack = fr.at(0, y0 + 24 * k, -1, 1.5);
+      const neckSide = fr.at(0, y0 + 5 * k, 1, 0.5);
+      return (
+        <g>
+          <path
+            d={`M ${f1(neckSide.x)} ${f1(neckSide.y)} Q ${f1(back.x + backDir * 3 * k)} ${f1(y0 - 11 * k)} ${f1(bulgeX)} ${f1(y0 - 3 * k)} Q ${f1(bulgeX + backDir * 6 * k)} ${f1(y0 + 13 * k)} ${f1(collarBack.x + backDir * 2 * k)} ${f1(collarBack.y)} L ${f1(neckSide.x)} ${f1(neckSide.y + 8 * k)} Z`}
+            fill={g.shade}
+            stroke={line}
+            strokeWidth={SW}
+            strokeLinejoin="round"
+          />
+          <path
+            d={`M ${f1(back.x + backDir * 2 * k)} ${f1(y0 + 2 * k)} Q ${f1(bulgeX - backDir * 2 * k)} ${f1(y0 + 11 * k)} ${f1(collarBack.x + backDir * 5 * k)} ${f1(y0 + 17 * k)}`}
+            stroke={line}
+            strokeWidth={1.6}
+            fill="none"
+            strokeLinecap="round"
+            opacity={0.42}
+          />
+        </g>
+      );
+    }
     return <path d={`M ${f1(l.x)} ${f1(l.y)} C ${f1(l.x - 2)} ${f1(top)} ${f1(lb.x)} ${f1(top - 4 * k)} ${f1(back.x)} ${f1(top - 5 * k)} C ${f1(rb.x)} ${f1(top - 4 * k)} ${f1(r.x + 2)} ${f1(top)} ${f1(r.x)} ${f1(r.y)} Z`} fill={g.shade} stroke={line} strokeWidth={SW} strokeLinejoin="round" />;
   }
   if (fr.front < 0.5) return null;
@@ -137,7 +167,7 @@ const Top: React.FC<{ c: Ctx; g: G; tucked: boolean; print?: { text: string; col
   const loose = g.id === 'hoodie' ? 2.2 : g.id === 'sweater' ? 1.6 : g.id === 'tshirt' ? 0.8 : 0.4;
   const o = fr.outline({ top: m.neckY, bottom: hem, loose, sag: tucked ? 2 : 4 });
   const showFront = fr.front > 0.5;
-  const nl = neckline(fr, k, g.id === 'dress' ? 13 * k : g.id === 'shirt' ? 8 * k : 6 * k);
+  const nl = neckline(fr, k, g.id === 'dress' ? 13 * k : g.id === 'shirt' ? 8 * k : 6 * k, 1.12, fr.front >= fr.back ? 1 : -1);
   return (
     <g>
       <path d={o.fill} fill={g.color} />
@@ -164,7 +194,7 @@ const Top: React.FC<{ c: Ctx; g: G; tucked: boolean; print?: { text: string; col
       ) : null}
       {/* the neck hole (skin for a dress's scoop), a collar band */}
       {showFront && g.id === 'dress' ? <path d={smooth(nl, true)} fill={ink.skin} stroke={line} strokeWidth={2.4} /> : null}
-      {showFront && (g.id === 'sweater' || g.id === 'tshirt' || g.id === 'jacket') ? (
+      {(g.id === 'sweater' || g.id === 'tshirt' || g.id === 'jacket') ? (
         <g>
           <path d={smooth(nl)} stroke={g.id === 'jacket' ? ink.accent : g.shade} strokeWidth={g.id === 'sweater' ? 7 * k : 5 * k} fill="none" strokeLinecap="round" />
           <path d={smooth(nl.map((p) => ({ x: p.x, y: p.y + (g.id === 'sweater' ? 3.2 : 2.4) * k })))} stroke={line} strokeWidth={1.8} fill="none" strokeLinecap="round" opacity={0.7} />
@@ -208,13 +238,35 @@ const Top: React.FC<{ c: Ctx; g: G; tucked: boolean; print?: { text: string; col
 /** The pointed collar of a shirt, drawn after everything worn over it. */
 const ShirtCollar: React.FC<{ c: Ctx; g: G }> = ({ c, g }) => {
   const { fr, ink, k } = c;
-  if (fr.front < 0.5) return null;
+  if (fr.back > 0.65) return null;
   const nw = fr.m.neckW;
   const y0 = fr.m.neckY;
   const line = tintInk(ink.line, g.color);
-  const wing = (s: 1 | -1) => poly(onSurface(fr, [[s * nw * 1.2, y0 - 2 * k], [s * nw * 1.45, y0 + 7 * k], [s * nw * 0.55, y0 + 17 * k], [s * 1.5, y0 + 9 * k], [s * nw * 0.7, y0 + 1 * k]], 1, 2.4));
+  const fill = g.color === '#EDE8DE' || g.color === '#FAF8F4' ? '#FBF9F4' : g.color;
+  const turnAbs = Math.abs(fr.sinT);
+  if (turnAbs >= 0.78) {
+    // Crisp tailored side-profile collar stand + folded side wing hugging the neck
+    const dir = fr.sinT >= 0 ? 1 : -1;
+    const cx = fr.span(y0).cx;
+    const stand = `M ${f1(cx - dir * nw * 0.88)} ${f1(y0 - 3 * k)} Q ${f1(cx)} ${f1(y0)} ${f1(cx + dir * nw * 0.82)} ${f1(y0 + 6 * k)} L ${f1(cx + dir * nw * 0.24)} ${f1(y0 + 15.5 * k)} Q ${f1(cx - dir * nw * 0.5)} ${f1(y0 + 10 * k)} ${f1(cx - dir * nw * 0.88)} ${f1(y0 - 3 * k)} Z`;
+    return <path d={stand} fill={fill} stroke={line} strokeWidth={2.3} strokeLinejoin="round" />;
+  }
+  const collar = neckline(fr, k, 7 * k);
+  const wing = (s: 1 | -1) => {
+    const end = collar[s < 0 ? 0 : collar.length - 1]!;
+    const mid = collar[Math.floor(collar.length / 2)]!;
+    // Foreshorten the far collar wing cleanly so it tucks inside the neck edge at 3/4
+    const isFar = s * fr.sinT > 0;
+    const reach = isFar ? 1 - 0.36 * turnAbs : 1;
+    return poly([
+      end,
+      fr.at(s * nw * 1.12 * reach, y0 + 8 * k, 1, 0.8),
+      fr.at(s * nw * 0.56 * reach, y0 + 16.5 * k, 1, 0.8),
+      mid,
+    ]);
+  };
   return (
-    <g fill={g.color === '#EDE8DE' || g.color === '#FAF8F4' ? '#FBF9F4' : g.color} stroke={line} strokeWidth={2.4} strokeLinejoin="round">
+    <g fill={fill} stroke={line} strokeWidth={2.4} strokeLinejoin="round">
       <path d={wing(-1)} />
       <path d={wing(1)} />
     </g>

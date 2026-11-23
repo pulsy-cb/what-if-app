@@ -774,7 +774,7 @@ test('actions: clips go from their first pose to their last, the near arm gestur
     assert.equal(left.handL, 'point', 'facing left the near arm is the other one');
     assert.deepEqual(left.armL, right.armR);
     assert.notDeepEqual(gesture('cross-arms', 0, { yaw: 1 }).armR, gesture('cross-arms', 0, { yaw: 0 }).armR, 'folded arms have a side-on shape');
-    assert.ok(Math.abs(gesture('talk', 3, { amp: 1.5 }).armR.a - 48) > Math.abs(gesture('talk', 3, { amp: 1 }).armR.a - 48), 'amp widens a gesture');
+    assert.ok(Math.abs(gesture('talk', 3, { amp: 1.5 }).armR.a - gesture('talk', 0).armR.a) > Math.abs(gesture('talk', 3, { amp: 1 }).armR.a - gesture('talk', 0).armR.a), 'amp widens a gesture');
 
     assert.deepEqual(turnAt(100, [[0, 0.5], [18, 2]]), { yaw: 2, blink: 0 });
     assert.equal(turnAt(20, [[0, 0.5], [18, 2]]).blink, 1, 'turns through a blink');
@@ -3862,7 +3862,7 @@ test('staging cards: shotlist.py leaves a card to fill, the engine walks to a pl
   assert.match(shotSrc, /at\.u \+ \(p\.walkTo\.u - at\.u\) \* k/, 'the place is interpolated toward walkTo');
   assert.ok(shotSrc.includes("moving ? (pAct && WALKS.includes(pAct) ? pAct : 'walk')"), 'the walk stops at the arrival');
   assert.match(shotSrc, /hold\?: HeldName/);
-  assert.match(shotSrc, /export \{ held, HELD_NAMES \} from '\.\/objects'/);
+  assert.match(shotSrc, /export \{ held, HELD_NAMES[^}]*\} from '\.\/objects'/);
   for (const name of ['phone', 'handset', 'bag', 'paper', 'crumpled', 'cup', 'keys', 'book', 'pen', 'folder', 'box']) assert.match(objSrc, new RegExp(`\\n  ${name}: \\(c\\) =>`), name);
   assert.match(objSrc, /no object "\$\{name\}"\. Objects:/);
   // a tall establishing shot goes in until the room fills the height
@@ -3969,7 +3969,7 @@ test('staging cards after the first real runs: set dressing is not an object to 
   assert.match(shotSrc, /const what = o\.what \?\? o\.kind \?\? o\.name \?\? o\.object \?\? o\.item \?\? o\.type;/);
   assert.match(shotSrc, /if \(React\.isValidElement\(h\)\) return \{ node: h \};/);
   assert.match(shotSrc, /hold needs the object's name: hold: 'phone'/);
-  assert.match(shotSrc, /evalNode\(holdSpec\.node\) : held\(holdSpec\.what as string, holdSpec\)/);
+  assert.match(shotSrc, /evalNode\(holdSpec\.node\)\s*:\s*held\(holdSpec\.what as string, \{ \.\.\.holdSpec, side: twoHand \? undefined : holdSide \}\)/);
   const { loadConfig } = await import('../dist/orchestrator/config.js');
   if (!process.env.WHATIF_REVIEW_MAX_ROUNDS) assert.equal(loadConfig().reviewMaxRounds, 3);
 });
@@ -4009,19 +4009,49 @@ test('contact and depth: a reach steps the person to arm\'s length, a vertical e
   assert.match(guide, /at least one shot in three with two people or more must use depth/);
 });
 
-test('character drawing: the far hand behind a turned body is not drawn, a lean seen from the front sinks the body', async () => {
+test('character drawing: 3D depth-sorted arms & split far forearms avoid hip occlusion, and a lean seen from the front sinks the body', async () => {
   const eng = path.resolve('engine-overlay/files/src/engine');
   const person = fs.readFileSync(path.join(eng, 'person.tsx'), 'utf8');
-  assert.match(person, /const farHandHidden = \(o: \{ end: P \}, prop\?: React\.ReactNode\): boolean => !prop && Math\.abs\(pose\.yaw\) > 0\.2 && Math\.abs\(o\.end\.x\) < b\.shoulder\.x \* 0\.8;/);
-  // only the far arm (drawn before the torso) loses its hand; the near arm keeps it
-  const far = person.indexOf('farHandHidden(j.armR, handRProp) ? null : hand(j.armR');
-  const torso = person.indexOf('{torso}', far);
-  assert.ok(far > 0 && torso > far, 'the far arm is the one drawn before the torso');
-  assert.equal((person.match(/farHandHidden\(j\.arm[LR], hand[LR]Prop\) \? null/g) ?? []).length, 2);
-  // the near arm is one piece now (it may also be drawn over the head): its hand has no "hidden" test, and it comes after the torso
-  const nearDef = /const nearArm = pose\.yaw < 0 \? <>\{limb\(j\.armL, b\.arm, true, armPaint\)\}\{hand\(j\.armL, 1, pose\.handL as HandKind, handLProp\)\}<\/> : <>\{limb\(j\.armR, b\.arm, true, armPaint\)\}\{hand\(j\.armR, -1, pose\.handR as HandKind, handRProp\)\}<\/>;/;
-  assert.match(person, nearDef, 'the near hand is always drawn');
-  assert.ok(person.indexOf('{pose.armsOver ? null : nearArm}', torso) > torso, 'after the torso');
+  assert.match(person, /const farHandHidden = \(o: typeof j\.armL, prop\?: React\.ReactNode\): boolean =>/);
+  assert.match(person, /if \(prop \|\| twoHandProp\) return false;/, 'never hides a hand holding a prop');
+  assert.match(person, /const armSplit = \(k: 'armL' \| 'armR', behind: boolean\): boolean =>/, 'splits lifted/holding far arms at the elbow');
+  const behindIdx = person.indexOf('{armsBehindNode}');
+  const torsoIdx = person.indexOf('{torso}', behindIdx);
+  const frontIdx = person.indexOf('{armsFrontNode}', torsoIdx);
+  const overIdx = person.indexOf('{armsOverNode}', frontIdx);
+  assert.ok(behindIdx > 0 && torsoIdx > behindIdx && frontIdx > torsoIdx && overIdx > frontIdx, '3D arm layering order: behind -> torso -> front -> over head');
+  // V2 hairstyles, multi-grip hands, clean outward capsule endcaps, silhouettes/upperVolume, and twoHandProp are integrated
+  assert.match(person, /A \$\{rb\.toFixed\(1\)\} \$\{rb\.toFixed\(1\)\} 0 0 0 \$\{bx2\.toFixed\(1\)\}/, 'taperedSeg uses outward CCW sweep-flag (no thumb bowtie glitch)');
+  assert.match(person, /export const resolveBodyOf = /, 'person.tsx exports resolveBodyOf for cast silhouettes and upperVolume');
+  const hair = fs.readFileSync(path.join(eng, 'hair.tsx'), 'utf8');
+  assert.match(hair, /V2_CUTS/, 'v2 hairstyles integrated in hair.tsx');
+  assert.match(hair, /profileLeft/, 'asymmetric sidepart profiles integrated');
+  for (const cut of ['ponytail', 'bun', 'buzz', 'curls', 'braids', 'suit', 'wavy', 'waves', 'bunches']) {
+    assert.match(hair, new RegExp(`\\b${cut}: \\{`), `v2 hairstyle "${cut}" integrated in V2_CUTS`);
+  }
+  const castJs = (await import('typescript')).default.transpileModule(fs.readFileSync(path.join(eng, 'cast.ts'), 'utf8'), { compilerOptions: { module: (await import('typescript')).default.ModuleKind.ESNext, target: (await import('typescript')).default.ScriptTarget.ES2022 } }).outputText;
+  const castDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-cast-v2-'));
+  try {
+    fs.writeFileSync(path.join(castDir, 'cast.mjs'), castJs);
+    const C = await import(path.join(castDir, 'cast.mjs'));
+    assert.equal(C.cast({ seed: 'eleve', body: 'teen', kind: 'fem', hair: 'ponytail' }).cast.newHair, true, 'ponytail uses v2 HairLayer (never bald rig)');
+    for (let i = 0; i < 20; i++) {
+      const f = C.cast({ seed: `fem${i}`, body: 'adult', kind: 'fem' });
+      assert.notEqual(f.cast.headShape, 'square', 'fem characters do not roll boxy square skull by default');
+      assert.ok((f.cast.upperVolume ?? 0) >= 4, 'adult fem cast gets subtle v2 upperVolume');
+      assert.ok(f.cast.silhouette, 'cast assigns v2 silhouette');
+    }
+  } finally {
+    fs.rmSync(castDir, { recursive: true, force: true });
+  }
+  const objects = fs.readFileSync(path.join(eng, 'objects.tsx'), 'utf8');
+  assert.match(objects, /export const PROP_META/, 'prop metadata registry integrated');
+  assert.match(objects, /HELD_LEVEL: readonly string\[\] = \['tray', 'plate', 'bottle', 'bucket', 'glass', 'cup', 'bag', 'box', 'keys'\]/);
+  const stage = fs.readFileSync(path.join(eng, 'stage.tsx'), 'utf8');
+  assert.match(stage, /const side: 'L' \| 'R' = carry\.side \?\? \(y0Sign < 0 \? 'L' : 'R'\);/, 'carry active hand synced with yaw < 0');
+  assert.match(stage, /if \(x === undefined && y === undefined\) continue;/, 'blendBits preserves seated/low stance legs across beats');
+  const shot = fs.readFileSync(path.join(eng, 'shot.tsx'), 'utf8');
+  assert.match(shot, /propMetaOf/, 'shot.tsx wires propMetaOf');
 
   const ts = (await import('typescript')).default;
   const js = ts.transpileModule(fs.readFileSync(path.join(eng, 'actions.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -4035,6 +4065,16 @@ test('character drawing: the far hand behind a turned body is not drawn, a lean 
     assert.ok(front.squash > 0.07 && front.squash < 0.09, `the body sinks from the front (${front.squash})`);
     assert.ok(side.tilt > 15 && side.squash < 0.02, 'in profile the torso leans and barely sinks');
     assert.equal(A.act('give', 14, { yaw: 0.85 }).armR.a, 82);
+    // Seated slump must NOT overwrite seated legs; single-arm seated gestures rest free arm on thigh
+    const sitSlump = A.act('slump', 20, { yaw: 0.46, stance: 'sit' });
+    assert.equal(sitSlump.legL, undefined, 'seated slump keeps seated legs');
+    assert.equal(sitSlump.legR, undefined, 'seated slump keeps seated legs');
+    const sitTalk = A.act('talk', 14, { yaw: 0.46, stance: 'sit' });
+    assert.ok(sitTalk.armL.b >= 45, `seated talk rests free hand on lap (got b=${sitTalk.armL.b})`);
+    // Walk + hold composition keeps carrying arm steady while legs walk
+    const walkBag = A.walkWithHold(14, 'carry-hang', { yaw: -0.6 });
+    assert.ok(walkBag.legL && walkBag.legR, 'walkWithHold preserves walking legs');
+    assert.equal(walkBag.handL, 'handle', 'walkWithHold respects yaw < 0 near hand');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -4281,14 +4321,15 @@ test('after the custom run: a coded shot keeps its card, render asked again clos
   }
   assert.match(objects, /HELD_LEVEL: readonly string\[\] = \['tray', 'plate', 'bottle'/);
   const stageSrc = fs.readFileSync(path.join(eng, 'stage.tsx'), 'utf8');
-  assert.match(stageSrc, /<g transform=\{`rotate\(\$\{\(carry\.level \? armAngle\(full\) : 0\) \+ tip\} 0 10\)`\}>/, 'a level thing is turned back about the palm');
+  assert.match(stageSrc, /const baseRot = \(isLevel \|\| isUprightTilt \? armAngle\(full\) : 0\) \+ extraTilt;/, 'a level/tilted thing counter-rotates by armAngle');
+  assert.match(stageSrc, /<g transform=\{`rotate\(\$\{\(baseRot \+ tip\)\.toFixed\(2\)\} 0 10\)`\}>/, 'a level thing is turned back about the palm');
   assert.match(stageSrc, /if \(!rel \|\| now < rel\.at\) \{/, 'in the hand until the release frame');
-  assert.match(stageSrc, /const then = poseAtFrame\(rel\.at, rel\.spot \?\? spot\);\s+const start = handOf\(then\.full, side, b\);/, 'it starts from where the hand was at that frame');
+  assert.match(stageSrc, /const then = poseAtFrame\(rel\.at, rel\.spot \?\? spot\);[\s\S]{0,260}handOf\(then\.full, side, b\);/, 'it starts from where the hand was at that frame');
   const shotSrc = fs.readFileSync(path.join(eng, 'shot.tsx'), 'utf8');
-  assert.match(shotSrc, /const handRProp = p\.handRProp \?\? \(!carry && holdSpec && holdSpec\.side !== 'L' \? heldNode : undefined\);/, 'no second copy in the hand');
+  assert.match(shotSrc, /const handRProp = p\.handRProp \?\? \(!carry && holdSpec && holdSide === 'R' \? heldNode : undefined\);/, 'no second copy in the hand');
   assert.match(shotSrc, /else if \(typeof rel\.to === 'string'\) to = pl\.pointOf\(rel\.to\);/);
   assert.match(shotSrc, /hold\.release needs the frame the thing leaves the hand/);
-  assert.match(shotSrc, /if \(holdSpec && \(level \|\| rel \|\| holdSpec\.pour\)\) \{/, 'a plain hold goes the way it always did');
+  assert.match(shotSrc, /if \(holdSpec && \(holdSpec\.what !== undefined \|\| orient !== 'along' \|\| level \|\| twoHand \|\| rel \|\| holdSpec\.pour \|\| walksInShot\)\) \{/, 'built-in/oriented/two-hand/releasing/walking holds go through carry');
   assert.match(shotSrc, /if \(spec\.screen === 'photo'\) \{/);
   assert.match(shotSrc, /screen\?: 'chat' \| 'lock' \| 'photo';/);
   const { SHOT_GUIDE: directorGuide } = await import('../dist/orchestrator/director-guide.js');
@@ -5849,14 +5890,14 @@ test('the body: lying down and sitting on the ground, the phone at the ear, both
       assert.equal(A.act('hands-hips', 10, {}).armsFront, true);
       assert.equal(A.act('idle', 10, {}).armsFront, undefined, 'only the gestures that need it');
       const call = A.act('call', 10, {});
-      assert.ok(call.armR.a > 90 && call.armR.b > 90, 'the forearm folds up to the head');
+      assert.ok(call.armR.a >= 65 && call.armR.b > 110 && call.armR.a + call.armR.b > 180 && call.armsOver === true, 'the forearm folds up to the ear/jawline clear of the eye');
       assert.equal(A.act('phone-call', 10, {}).armR.b, call.armR.b, 'phone-call is another word for call');
       const own = A.act(A.defineAction('self-hug', { armL: { a: 30, b: 100 }, armR: { a: 30, b: 100 }, armsFront: true }), 5, {});
       assert.equal(own.armsFront, true, 'an action of your own may ask for it too');
     }
     assert.match(src, /\n  floor: \{ legL: /);
     assert.match(src, /\n  lie: \{ legL: /);
-    assert.match(src, /\n  call: \(w: number, m: number\) => \(\{ armR: \{ a: 100 \+ w \* 2, b: 102(?:, lat: [0-9.]+)? \}/);
+    assert.match(src, /\n  call: \(w: number, m: number\) => \(\{ armR: \{ a: 72 \+ w \* 2, b: 124(?:, lat: [0-9.]+)? \}/);
     assert.match(src, /'cross-arms': .*armsFront: true \}\),/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -5866,8 +5907,8 @@ test('the body: lying down and sitting on the ground, the phone at the ear, both
   const num = (id, k) => Number(new RegExp(`\\n  ${id}: \\{[^\\n]*\\b${k}: ([0-9.]+)`).exec(person)[1]);
   assert.ok(num('child', 'thigh') + num('child', 'shin') < (num('teen', 'thigh') + num('teen', 'shin')) * 0.8, 'a child is clearly shorter than a teen');
   assert.ok(num('child', 'head') > 0.9, 'with a head almost as big');
-  assert.match(person, /\{pose\.armsFront \? null : pose\.yaw < 0 \?/, 'the far arm is not drawn behind the torso');
-  assert.match(person, /\{pose\.armsFront && !pose\.armsOver \? farArmFront : null\}/, 'it is drawn over it');
+  assert.match(person, /if \(effPose\.armsFront\) return false;/, 'armsFront keeps far arm out of behind layer');
+  assert.match(person, /\{armsFrontNode\}/, 'front arms are drawn over torso');
   const stage = fs.readFileSync(path.join(eng, 'stage.tsx'), 'utf8');
   assert.match(stage, /if \(stance === 'lie' && !seated\) \{[\s\S]{0,400}spin = y0 < 0 \? -90 : 90;\s+full\.y = spot\.y \+ \(90 - LIE_THICK\) \* scale;/);
   const shotSrc = fs.readFileSync(path.join(eng, 'shot.tsx'), 'utf8');
@@ -5914,8 +5955,8 @@ test('décors, hands, gaze and things in motion: four places, soft medium blur, 
   assert.match(person, /shoe\((?:j\.legR, 1|o, k === 'legL' \? -1 : 1)\)/);
   assert.match(person, /shoe\((?:j\.legL, -1|o, k === 'legL' \? -1 : 1)\)/);
   // --- hands, arms over the face, brows of another feeling
-  assert.match(person, /type HandKind = 'open' \| 'point' \| 'fist' \| 'palm' \| 'thumb'(?: \| 'grip')?;/);
-  assert.match(person, /\{pose\.armsOver \? <>\{pose\.armsFront \? farArmFront : null\}\{nearArm\}<\/> : null\}/);
+  assert.match(person, /export type GripHandKind = 'open' \| 'fist' \| 'point' \| 'palm' \| 'grip' \| 'thumb' \| 'pinch' \| 'cradle' \| 'handle' \| 'palm-under' \| 'pocket';/);
+  assert.match(person, /\{armsOverNode\}/);
   assert.match(person, /brows\[brow \?\? expr\]/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-acts-'));
   try {
@@ -5946,7 +5987,7 @@ test('décors, hands, gaze and things in motion: four places, soft medium blur, 
   assert.match(stage, /const gone = rel\.into \? clamp01\(\(k - 0\.7\) \/ 0\.3\) : 0;/);
   assert.match(stage, /released = gone >= 1 \? null :/);
   assert.match(stage, /const tip = pk \* 112 \* \(y0Sign < 0 \? -1 : 1\);/);
-  assert.match(shotSrc, /if \(holdSpec && \(level \|\| rel \|\| holdSpec\.pour\)\) \{/);
+  assert.match(shotSrc, /if \(holdSpec && \(holdSpec\.what !== undefined \|\| orient !== 'along' \|\| level \|\| twoHand \|\| rel \|\| holdSpec\.pour \|\| walksInShot\)\) \{/);
   for (const o of ['bucket', 'glass', 'mic']) { assert.match(objects, new RegExp(`\\n  ${o}: \\(c\\) => \\(`)); assert.match(objects, new RegExp(`HELD_NAMES: HeldName\\[\\] = \\[[^\\]]*'${o}'`)); }
   // --- the agent is told
   const guide = fs.readFileSync('src/orchestrator/director-guide.ts', 'utf8');
@@ -6067,7 +6108,8 @@ print("PY_OK")
     const sfxSrc = fs.readFileSync(path.resolve('pipeline/sfx_run.py'), 'utf8');
     assert.match(sfxSrc, /sfx = sfx \* \(0\.98 \/ 0\.52\)/, 'one scale for every episode');
     assert.doesNotMatch(sfxSrc, /write_wav\(pub \/ "sfx\.wav", sfx, 0\.98\)/, 'the track is no longer brought to its own peak');
-    assert.match(sfxSrc, /sfx_gain_db = min\(-0\.5, -1\.5 \+ max\(-6\.0, min\(3\.0, v_lufs \+ 18\.0\)\)/);
+    assert.match(sfxSrc, /sfx_gain_db = max\(-22\.0, min\(-4\.5, target_sfx_lufs - s_lufs\)\)/);
+    assert.match(sfxSrc, /duck_under_words\(sfx, words/);
     assert.match(sfxSrc, /plays in its place/);
     assert.match(fs.readFileSync(path.resolve('pipeline/master_run.py'), 'utf8'), /alimiter=limit=0\.4:level=false/);
   } finally {
@@ -6509,12 +6551,12 @@ test('beats carry things: hold, vfx and pose in a beat, picking a thing up on a 
   // what is in the hand follows the last beat that says so; null empties it
   assert.match(src, /const holdBeat = \[\.\.\.beatsAll\]\.reverse\(\)\.find\(\(b\) => b\.hold !== undefined && b\.at <= t\);/);
   assert.match(src, /const holdSpec = holdOf\(holdBeat \? holdBeat\.hold \?\? undefined : p\.hold\);/);
-  // the arm follows: 'hold' when the hand takes, 'idle' when it lets go, unless the beat gives an act
-  assert.match(src, /actionName\(b\.act\) \?\? \(b\.hold !== undefined \? \(b\.hold \? 'hold' : 'idle'\) : undefined\)/);
+  // the arm follows: smart prop defaultAct (or 'hold') when the hand takes, 'idle' when it lets go, unless the beat gives an act
+  assert.match(src, /actionName\(b\.act\) \?\? \(b\.hold !== undefined \? \(b\.hold \? bHoldAct : 'idle'\) : undefined\)/);
   // picking up: stand at the piece, reach ten frames before, the thing waits on the piece until the beat
   assert.match(src, /find\(\(b\) => b\.reach\)\?\.reach \?\? pickUpReach\(p\);/);
   assert.equal(src.split('?? pickUpReach(p);').length - 1, 2, 'both the stepping-in and the facing use it');
-  assert.match(src, /stageBeats\.push\(\{ at: Math\.max\(0, b\.at - 10\), reach: \{ to: pl\.pointOf\(fromPiece\) \} \}\);/);
+  assert.match(src, /stageBeats\.push\(\{ at: Math\.max\(0, b\.at - 10\), reach: \{ to: pl\.pointOf\(fromPiece\), side: bHoldSpec\?\.side \?\? \(pickYaw < 0 \? 'L' : 'R'\) \} \}\);/);
   assert.match(src, /if \(!h \|\| typeof fromPiece !== 'string' \|\| !fromPiece \|\| t >= b\.at\) return \[\];/);
   // accents and pose of a beat
   assert.match(src, /at: \(v as \{ at\?: number \}\)\.at \?\? b\.at/);
@@ -7819,4 +7861,28 @@ print("LOT9_PY_OK")
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Lot 10 — voice-clear SFX ducking, fast --remix-audio, dynamic insert pan-zoom, creative prompts & post-render UI feedback', async () => {
+  const { modernSystemPrompt } = await import('../dist/orchestrator/context.js');
+  const { SHOT_GUIDE } = await import('../dist/orchestrator/director-guide.js');
+  const sfxSrc = fs.readFileSync(path.resolve('pipeline/sfx_run.py'), 'utf8');
+  const masterSrc = fs.readFileSync(path.resolve('pipeline/master_run.py'), 'utf8');
+  const shotSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/shot.tsx'), 'utf8');
+  const accentsSrc = fs.readFileSync(path.resolve('engine-overlay/files/src/engine/accents.tsx'), 'utf8');
+  const appJs = fs.readFileSync(path.resolve('web/public/app.js'), 'utf8');
+
+  assert.match(sfxSrc, /target_sfx_lufs = v_lufs \+ float\(L\.get\("sfx_lu", -8\.5\)\)/);
+  assert.match(sfxSrc, /duck_under_words\(sfx, words/);
+  assert.match(sfxSrc, /m_block = re\.search\(r"\\bmessages:\\s\*\\\[/);
+  assert.match(masterSrc, /def remix_audio_into_raw\(/);
+  assert.match(masterSrc, /--remix-audio/);
+  assert.match(shotSrc, /let msgPulse = 0/);
+  assert.match(accentsSrc, /const panX = spec\.push === false/);
+  assert.match(accentsSrc, /const xDrift = \(drift - 0\.5\) \* 56/);
+  assert.match(modernSystemPrompt(), /Sois créatif et fabrique du sur-mesure/);
+  assert.match(modernSystemPrompt(), /--remix-audio/);
+  assert.match(SHOT_GUIDE, /Multi-cut montage inside a shot/);
+  assert.match(appJs, /feedback-card/);
+  assert.match(appJs, /--remix-audio/);
 });

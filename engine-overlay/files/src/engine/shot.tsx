@@ -13,15 +13,15 @@ export { defineAction } from './actions';
 import { faceAt } from './rig';
 import type { Expr } from './rig';
 import { AmbientParticles, HeadVfx, HookTitle, ShockBurst, SpeedLines, SpotlightOverlay, StampCard, ValueTag } from './accents';
-import { held, heldBottom, HELD_LEVEL } from './objects';
+import { held, heldBottom, HELD_LEVEL, propMetaOf } from './objects';
 import type { Carry } from './stage';
 import { animalHead, worn, wornOnTorso } from './worn';
 import type { AnimalSpec, WornSpec } from './worn';
 export { worn, animalHead, WORN_NAMES, ANIMAL_KINDS } from './worn';
 import type { HeldName, HeldOpts } from './objects';
-export { held, HELD_NAMES } from './objects';
+export { held, HELD_NAMES, HELD_LEVEL, PROP_META, propMetaOf } from './objects';
 export { HeldProp, heldProp, GRIP_PROP_NAMES } from './objects';
-export type { GripPropName, HeldPropProps } from './objects';
+export type { GripPropName, HeldPropProps, PropOrient, PropGrip, PropWeight, PropMeta } from './objects';
 export type { Carry } from './stage';
 import type { BurstSpec, HookTitleSpec, ParticleKind, PersonVfxKind, PersonVfxSpec, SpeedLinesSpec, SpotlightSpec, StampSpec, ValueTagSpec } from './accents';
 
@@ -78,7 +78,7 @@ export type PersonSpec = {
    * `level: true` keeps it level whatever the arm does (tray, plate and bottle are level by themselves).
    * `release` makes it leave the hand: { at: 52, to: 'table' } puts it on a piece, { at: 21, to: { u, w }, how: 'throw' }
    * throws it to a floor point (v: 0 floor … 1 head height), { at: 30, how: 'drop' } lets it fall at the feet. */
-  hold?: HeldName | ({ what?: HeldName; /** your own drawing (static or animated `(t, len) => ReactNode`), carried by the hand around (0, 10) in hand units */ node?: React.ReactNode | ((t: number, len: number) => React.ReactNode); side?: 'L' | 'R'; level?: boolean; release?: ReleaseSpec; /** tip it over at a frame: hold: { what: 'bucket', pour: { at: 30 } } */ pour?: PourSpec } & HeldOpts);
+  hold?: HeldName | ({ what?: HeldName; /** your own drawing (static or animated `(t, len) => ReactNode`), carried by the hand around (0, 10) in hand units */ node?: React.ReactNode | ((t: number, len: number) => React.ReactNode); side?: 'L' | 'R'; level?: boolean; /** carry bulky props with both hands anchored across `width` */ twoHand?: boolean; /** width in body units for two-hand anchor placement */ width?: number; release?: ReleaseSpec; /** tip it over at a frame: hold: { what: 'bucket', pour: { at: 30 } } */ pour?: PourSpec } & HeldOpts);
   /** worn things: 'crown' | 'eye-mask' | 'face-mask' | 'sunglasses' | 'cat-ears' | 'headphones' | 'collar' | 'tie' | 'scarf' | 'medal'… or { what, color } */
   wear?: WornSpec[];
   /** an animal that stands and talks: ears, muzzle, whiskers, mane on this person's head. 'cat' | 'dog' | 'lion' | 'bear' | 'rabbit' | 'wolf' | 'fox' | 'pig' | 'mouse', or { kind, fur, inner } */
@@ -233,7 +233,7 @@ export type ReleaseSpec = { at: number; to?: string | { u: number; w: number; v?
 export type PourSpec = { at: number; dur?: number; color?: string };
 
 /** `hold` as written by many hands: a name, { what }, the same under kind / name / object / item, a drawing, or { node }. */
-const holdOf = (h: unknown): ({ what?: string; node?: React.ReactNode; side?: 'L' | 'R'; level?: boolean; release?: ReleaseSpec; pour?: PourSpec } & HeldOpts) | undefined => {
+const holdOf = (h: unknown): ({ what?: string; node?: React.ReactNode; side?: 'L' | 'R'; level?: boolean; twoHand?: boolean; width?: number; release?: ReleaseSpec; pour?: PourSpec } & HeldOpts) | undefined => {
   if (h === undefined || h === null || h === false) return undefined;
   if (typeof h === 'string') return { what: h };
   if (React.isValidElement(h)) return { node: h };
@@ -811,13 +811,46 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
             ) : undefined;
             const torsoGear = p.torsoGear || torsoWorn.length ? <g>{torsoWorn.map((x, k) => <g key={k}>{worn(x.what, x)}</g>)}{p.torsoGear}</g> : undefined;
             const holdSpec = holdOf(holdBeat ? holdBeat.hold ?? undefined : p.hold);
-            const heldNode = holdSpec ? (holdSpec.node !== undefined ? evalNode(holdSpec.node) : held(holdSpec.what as string, holdSpec)) : undefined;
-            // a thing that stays level or leaves the hand is carried by Staged, which knows the arm at every frame
+            const holdSide: 'L' | 'R' = holdSpec?.side ?? (yawNow < 0 ? 'L' : 'R');
+            const meta = holdSpec?.what ? propMetaOf(holdSpec.what) : undefined;
+            const twoHand = Boolean(holdSpec?.twoHand ?? meta?.twoHand);
+            const orient = holdSpec?.level ? 'level' : meta?.orient ?? 'along';
+            const heldNode = holdSpec
+              ? (holdSpec.node !== undefined
+                  ? evalNode(holdSpec.node)
+                  : held(holdSpec.what as string, { ...holdSpec, side: twoHand ? undefined : holdSide }))
+              : undefined;
+            const moving = !!p.walkTo && !on && walkK(p) < 1;
+            const WALKS = ['walk', 'run', 'sneak'];
+            // a walk ends where it goes: no stepping on the spot after the arrival
+            const pAct = actionName(p.act);
+            const defaultHoldAct: ActName = twoHand && !meta ? 'carry-box' : ((meta?.defaultAct as ActName) ?? 'hold');
+            const act: ActName | undefined = p.walkTo && !on
+              ? (moving ? (pAct && WALKS.includes(pAct) ? pAct : 'walk') : (pAct && !WALKS.includes(pAct) ? pAct : holdSpec ? defaultHoldAct : 'idle'))
+              : pAct ?? (holdSpec ? defaultHoldAct : undefined);
+            // built-in, oriented, two-hand, releasing, pouring, or walk-carried holds go through Staged's carry pipeline
             const rel = holdSpec?.release;
-            const level = holdSpec ? holdSpec.level ?? (holdSpec.what !== undefined && HELD_LEVEL.includes(holdSpec.what)) : false;
+            const level = holdSpec ? (holdSpec.level ?? (orient === 'level' || orient === 'hang' || (holdSpec.what !== undefined && HELD_LEVEL.includes(holdSpec.what)))) : false;
+            const walksInShot = moving || (act !== undefined && WALKS.includes(act)) || beatsAll.some((b) => {
+              const ba = actionName(b.act);
+              return ba !== undefined && WALKS.includes(ba);
+            });
             let carry: Carry | undefined;
-            if (holdSpec && (level || rel || holdSpec.pour)) {
-              carry = { node: heldNode, side: holdSpec.side, level, bottom: heldBottom(holdSpec.what) * (holdSpec.scale ?? 1), pour: holdSpec.pour };
+            if (holdSpec && (holdSpec.what !== undefined || orient !== 'along' || level || twoHand || rel || holdSpec.pour || walksInShot)) {
+              const carryHandKind = meta ? (meta.grip === 'two-hand' ? 'grip' : meta.grip) : undefined;
+              carry = {
+                node: heldNode,
+                side: holdSide,
+                level,
+                orient,
+                tiltDeg: meta?.tiltDeg,
+                handKind: carryHandKind,
+                twoHand,
+                width: holdSpec.width ?? meta?.width,
+                holdAct: defaultHoldAct,
+                bottom: heldBottom(holdSpec.what) * (holdSpec.scale ?? 1),
+                pour: holdSpec.pour,
+              };
               if (rel) {
                 if (typeof rel.at !== 'number') throw new Error(`hold.release needs the frame the thing leaves the hand: release: { at: 52, to: 'table' }. Got ${JSON.stringify(rel)}`);
                 const w0 = whereOf(p, i, rel.at);
@@ -837,15 +870,8 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
                 carry.release = { at: rel.at, how: rel.how ?? (rel.to === undefined ? 'drop' : 'put'), dur: rel.dur, into: rel.into, to: { x: to.x + (rel.dx ?? 0), y: to.y + (rel.dy ?? 0) }, spot };
               }
             }
-            const handLProp = p.handLProp ?? (!carry && holdSpec?.side === 'L' ? heldNode : undefined);
-            const handRProp = p.handRProp ?? (!carry && holdSpec && holdSpec.side !== 'L' ? heldNode : undefined);
-            const moving = !!p.walkTo && !on && walkK(p) < 1;
-            const WALKS = ['walk', 'run', 'sneak'];
-            // a walk ends where it goes: no stepping on the spot after the arrival
-            const pAct = actionName(p.act);
-            const act: ActName | undefined = p.walkTo && !on
-              ? (moving ? (pAct && WALKS.includes(pAct) ? pAct : 'walk') : (pAct && !WALKS.includes(pAct) ? pAct : holdSpec ? 'hold' : 'idle'))
-              : pAct ?? (holdSpec ? 'hold' : undefined);
+            const handLProp = p.handLProp ?? (!carry && holdSpec && holdSide === 'L' ? heldNode : undefined);
+            const handRProp = p.handRProp ?? (!carry && holdSpec && holdSide === 'R' ? heldNode : undefined);
             const beats = sortBeats(p.beats);
             // faces given in beats join the face keyframes
             const baseFace: [number, FaceExpr][] = p.face === undefined ? [] : typeof p.face === 'string' ? [[0, p.face]] : p.face;
@@ -855,13 +881,22 @@ export const shot = (spec: ShotSpec): React.FC<ShotProps> => {
               if (b.yaw !== undefined || b.look !== undefined) yawRun = yawToward(i, b.look, flipYaw(b.yaw) ?? yawRun) ?? yawRun;
               const picks = b.hold && typeof b.hold === 'object' && !React.isValidElement(b.hold) && typeof (b.hold as { from?: unknown }).from === 'string';
               // a hand that takes or lets go changes what the arm does, unless the beat says it
-              const actNow = actionName(b.act) ?? (b.hold !== undefined ? (b.hold ? 'hold' : 'idle') : undefined);
+              const bHold = b.hold !== undefined ? holdOf(b.hold) : undefined;
+              const bMeta = bHold?.what ? propMetaOf(bHold.what) : undefined;
+              const bTwoHand = Boolean(bHold?.twoHand ?? bMeta?.twoHand);
+              const bHoldAct: ActName = bTwoHand && !bMeta ? 'carry-box' : ((bMeta?.defaultAct as ActName) ?? 'hold');
+              const actNow = actionName(b.act) ?? (b.hold !== undefined ? (b.hold ? bHoldAct : 'idle') : undefined);
               return { at: b.at, act: actNow, yaw: b.yaw !== undefined || b.look !== undefined ? yawRun : undefined, reach: b.reach !== undefined ? targetOf(b.reach) : picks ? null : undefined };
             });
-            // picking up: the hand goes to the piece ten frames before the thing is in it
+            // picking up: the hand goes to the piece ten frames before the thing is in it (matching the active hold side)
+            let pickYaw = yawToward(i, p.look, flipYaw(baseYaw(p), walkingNow(p))) ?? 0;
             for (const b of beats) {
+              if (b.yaw !== undefined || b.look !== undefined) pickYaw = yawToward(i, b.look, flipYaw(b.yaw) ?? pickYaw) ?? pickYaw;
               const fromPiece = b.hold && typeof b.hold === 'object' && !React.isValidElement(b.hold) ? (b.hold as { from?: unknown }).from : undefined;
-              if (typeof fromPiece === 'string' && fromPiece) stageBeats.push({ at: Math.max(0, b.at - 10), reach: { to: pl.pointOf(fromPiece) } });
+              if (typeof fromPiece === 'string' && fromPiece) {
+                const bHoldSpec = holdOf(b.hold);
+                stageBeats.push({ at: Math.max(0, b.at - 10), reach: { to: pl.pointOf(fromPiece), side: bHoldSpec?.side ?? (pickYaw < 0 ? 'L' : 'R') } });
+              }
             }
             stageBeats.sort((a, b) => a.at - b.at);
             // the arm stops carrying once the thing is gone, unless the shot says what the person does next
@@ -1122,14 +1157,20 @@ const PhoneScreenUI: React.FC<{ spec: PhoneSpec; t: number; W: number; H: number
       <g clipPath={`url(#phoneChatClip-${uid})`}>
         {blocks.map(({ m, lines, h }, i) => {
           const mine = m.from === 'me';
-          const k = ease01((t - m.at) / 6);
+          const dt = Math.max(0, t - m.at);
+          const k = ease01(dt / 6);
+          const popOver = m.at > 0 ? 1 + 0.065 * Math.sin(clamp(dt / 10, 0, 1) * Math.PI) * Math.exp(-dt / 9) : 1;
+          const flash = m.at > 0 && dt < 14 ? (1 - dt / 14) * 0.55 : 0;
           const bw = Math.min(W * 0.86, Math.max(cf * 2.6, Math.max(...lines.map((l) => l.length)) * cf * 0.58 + cf * 1.5));
           const x = mine ? W - pad * 0.7 - bw : pad * 0.7;
           const top = y;
           y += h + gap;
           return (
-            <g key={i} transform={`translate(${x + (mine ? bw : 0)} ${top + h}) scale(${0.6 + 0.4 * k}) translate(${-(x + (mine ? bw : 0))} ${-(top + h)})`} opacity={k}>
+            <g key={i} transform={`translate(${x + (mine ? bw : 0)} ${top + h}) scale(${(0.62 + 0.38 * k) * popOver}) translate(${-(x + (mine ? bw : 0))} ${-(top + h)})`} opacity={k}>
               <rect x={x} y={top} width={bw} height={h} rx={cf * 0.8} fill={mine ? accent : '#2A303C'} />
+              {flash > 0.01 ? (
+                <rect x={x - 3} y={top - 3} width={bw + 6} height={h + 6} rx={cf * 0.85} fill="none" stroke="#FFF3C4" strokeWidth={3.5} opacity={flash} />
+              ) : null}
               {lines.map((l, j) => (
                 <text key={j} x={x + cf * 0.7} y={top + cf * 1.25 + j * lineH} fontSize={cf} fill="#F4F6FA" fontFamily={font}>{l}</text>
               ))}
@@ -1159,13 +1200,26 @@ export const phoneShot = (spec: PhoneSpec): React.FC<ShotProps> => {
   const Back = spec.back ? shot({ place: spec.back, cam: 'wide', move: 'still' }) : null;
   const PhoneComp: React.FC<ShotProps> = ({ t, len }) => {
     const k = len > 0 ? clamp(t / len, 0, 1) : 0;
-    const zoom = spec.push === false ? 1 : 1 + 0.06 * k;
-    // the phone fills most of the frame height; a little sway so the shot breathes
+    const ek = ease01(k);
+    let msgPulse = 0;
+    for (const m of spec.messages ?? []) {
+      if (m.at > 0 && t >= m.at && t < m.at + 20) {
+        const dt = t - m.at;
+        msgPulse = Math.max(msgPulse, 0.032 * Math.sin(clamp(dt / 10, 0, 1) * Math.PI) * Math.exp(-dt / 12));
+      }
+    }
+    if (spec.notify && t >= spec.notify.at && t < spec.notify.at + 20) {
+      const dt = t - spec.notify.at;
+      msgPulse = Math.max(msgPulse, 0.034 * Math.sin(clamp(dt / 10, 0, 1) * Math.PI) * Math.exp(-dt / 12));
+    }
+    const zoom = (spec.push === false ? 1 : 1.02 + 0.16 * ek) + msgPulse;
     const H = FRAME.h * (PORTRAIT ? 0.8 : 0.86);
     const W = H * 0.5;
-    const cx = 960 + Math.sin(t / 23) * 4;
-    const cy = 540 + Math.cos(t / 29) * 3 + (PORTRAIT ? 30 : 10);
-    const tilt = -4 + Math.sin(t / 37) * 0.8;
+    const panX = spec.push === false ? 0 : (ek - 0.5) * 64;
+    const panY = spec.push === false ? 0 : (0.42 - ek) * 68;
+    const cx = 960 + panX + Math.sin(t / 21) * 5;
+    const cy = 540 + panY + Math.cos(t / 27) * 4 + (PORTRAIT ? 30 : 10);
+    const tilt = (spec.push === false ? -4 : -3.8 + 4.6 * ek) + Math.sin(t / 33) * 0.7;
     const bezel = W * 0.04;
     const skin = spec.skin === null ? null : spec.skin ?? spec.who?.skin ?? '#E9BE9A';
     const typingNow = spec.typing && t >= spec.typing.at && t <= spec.typing.at + (spec.typing.dur ?? 30);

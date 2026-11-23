@@ -57,14 +57,70 @@ def probe_duration(path: Path) -> float:
     return float(out or 0.0)
 
 
+def remix_audio_into_raw(studio: Path, slug: str, raw: Path, tmp_remux: Path) -> bool:
+    """Fast audio-only remix (`-c:v copy`): mixes updated voice/sfx/music stems from `timeline.json`
+    onto the existing rendered video track without re-rendering frames on Modal (~20-30 s total)."""
+    tl = load_json(studio / "src" / "episodes" / slug / "timeline.json") or {}
+    audio = tl.get("audio") if isinstance(tl.get("audio"), dict) else {}
+    pub = studio / "public"
+    stems: list[tuple[Path, float]] = []
+    for key, vol_key, default_vol in (
+        ("voice", "voiceVol", 1.0),
+        ("sfx", "sfxVol", 0.35),
+        ("music", "musicVol", 0.15),
+    ):
+        rel = audio.get(key)
+        if not rel:
+            continue
+        p = pub / str(rel)
+        if p.is_file() and p.stat().st_size > 44:
+            stems.append((p, float(audio.get(vol_key, default_vol))))
+    if not stems:
+        return False
+
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(raw)]
+    for p, _ in stems:
+        cmd += ["-i", str(p)]
+
+    filters: list[str] = []
+    labels: list[str] = []
+    for idx, (_, vol) in enumerate(stems, start=1):
+        lbl = f"a{idx}"
+        filters.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.4f}[{lbl}]")
+        labels.append(f"[{lbl}]")
+    if len(labels) == 1:
+        filters.append(f"{labels[0]}acopy[amixout]")
+    else:
+        filters.append(
+            f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[amixout]"
+        )
+
+    cmd += [
+        "-filter_complex", ";".join(filters),
+        "-map", "0:v:0",
+        "-map", "[amixout]",
+        "-c:v", "copy",
+        "-c:a", "pcm_s16le",
+        "-ar", "48000",
+        "-shortest",
+        str(tmp_remux),
+    ]
+    try:
+        subprocess.run(cmd, check=True)
+        return tmp_remux.is_file() and tmp_remux.stat().st_size > 1024
+    except subprocess.CalledProcessError:
+        return False
+
+
 def main(argv: list[str]) -> int:
     if not argv:
-        print("usage: master_run.py <slug> [--skip-render] [--force] [--concurrency N]", file=sys.stderr)
+        print("usage: master_run.py <slug> [--skip-render] [--remix-audio] [--force] [--concurrency N]", file=sys.stderr)
         return 2
 
     slug = argv[0]
     args = argv[1:]
     skip_render = "--skip-render" in args
+    remix_audio = "--remix-audio" in args
     force = "--force" in args
     force_render = "--force-render" in args
     conc = args[args.index("--concurrency") + 1] if "--concurrency" in args and args.index("--concurrency") + 1 < len(args) else None
@@ -96,13 +152,26 @@ def main(argv: list[str]) -> int:
         print(f"No raw render at {raw}", file=sys.stderr)
         return 2
 
-    # Fast idempotent cache: if render already mastered raw.mp4 and raw.mp4 hasn't changed, return immediately
+    # Detect whether any audio stem (sfx.wav / voice.wav / music.wav) is newer than raw.mp4 or final.mp4
+    pub_ep = studio / "public" / slug
+    stem_files = [
+        p for p in (pub_ep / "voice.wav", pub_ep / "voice.mp3", pub_ep / "sfx.wav", pub_ep / "music.wav")
+        if p.is_file()
+    ]
+    newest_stem_mtime = max((p.stat().st_mtime for p in stem_files), default=0.0)
+    raw_mtime = raw.stat().st_mtime
+    audio_newer_than_raw = newest_stem_mtime > raw_mtime + 1.0
+    need_remix = remix_audio or (skip_render and audio_newer_than_raw)
+
+    # Fast idempotent cache: if render already mastered raw.mp4 and neither raw nor audio stems changed, return immediately
     if (
         not force
+        and not remix_audio
         and final.is_file()
         and rep_path.is_file()
         and final.stat().st_size > 1024
-        and final.stat().st_mtime >= raw.stat().st_mtime
+        and final.stat().st_mtime >= raw_mtime
+        and final.stat().st_mtime >= newest_stem_mtime
     ):
         cached = load_json(rep_path)
         if isinstance(cached, dict) and cached.get("file"):
@@ -111,15 +180,25 @@ def main(argv: list[str]) -> int:
             print(f"RESULT_JSON:{json.dumps({'ok': True, 'cached': True, 'file': str(final), 'lufs': cached.get('lufs'), 'true_peak_dbtp': cached.get('true_peak_dbtp')})}")
             return 0
 
+    src_video = raw
+    tmp_remux = od / f".{slug}-remux.tmp.mkv"
+    if need_remix:
+        t_rmx = time.time()
+        if remix_audio_into_raw(studio, slug, raw, tmp_remux):
+            src_video = tmp_remux
+            print(f"[master] fast audio-only remix (-c:v copy) built in {time.time() - t_rmx:.1f} s")
+        else:
+            print("[master] warning: audio-only remix skipped (no stems found), using raw.mp4 audio", file=sys.stderr)
+
     I_TARGET, TP_TARGET, LRA_TARGET = -14.0, -1.2, 11.0
     BAD = ("", "-inf", "inf", "nan", "NaN")
 
     def normalise(out: Path, pre: str, aim: float) -> bool:
-        """Two-pass loudnorm of the raw render towards `aim`, after the optional `pre` filter. Audio-only analysis (`-vn`)."""
+        """Two-pass loudnorm of `src_video` towards `aim`, after the optional `pre` filter. Audio-only analysis (`-vn`)."""
         head = f"{pre}," if pre else ""
         first_stderr = subprocess.run(
             [
-                "ffmpeg", "-hide_banner", "-nostats", "-vn", "-i", str(raw),
+                "ffmpeg", "-hide_banner", "-nostats", "-vn", "-i", str(src_video),
                 "-af", f"{head}loudnorm=I={aim}:TP={TP_TARGET}:LRA={LRA_TARGET}:print_format=json",
                 "-f", "null", "-",
             ],
@@ -151,7 +230,7 @@ def main(argv: list[str]) -> int:
         try:
             subprocess.run(
                 [
-                    "ffmpeg", "-y", "-v", "error", "-i", str(raw),
+                    "ffmpeg", "-y", "-v", "error", "-i", str(src_video),
                     "-c:v", "copy", "-af", filt, "-ar", "48000", "-c:a", "aac", "-b:a", "256k",
                     "-movflags", "+faststart", str(out),
                 ],
@@ -200,6 +279,11 @@ def main(argv: list[str]) -> int:
         finally:
             if tmp_try.exists():
                 tmp_try.unlink()
+    if tmp_remux.exists():
+        try:
+            tmp_remux.unlink()
+        except OSError:
+            pass
     dur = probe_duration(final)
     tl = load_json(ep_dir / "timeline.json", {}) or {}
     costs = load_json(od / "costs.json", []) or []

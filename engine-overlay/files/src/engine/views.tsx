@@ -6,7 +6,7 @@ type HeadShapeKind = 'round' | 'oval' | 'square' | 'narrow';
 type Look = {
   skin: string; skinShade: string; jacket: string; jacketShade: string; accent: string; line: string; face: string; hair: string;
   extra?: string; accessory?: string;
-  cast?: { eyeR?: [number, number]; browW?: number; noseK?: number; headShape?: HeadShapeKind };
+  cast?: { eyeR?: [number, number]; browW?: number; noseK?: number; headShape?: HeadShapeKind; face?: { eyes?: 'round' | 'almond' | 'sleepy' | 'wide' } };
 };
 type Pose = { yaw: number; tilt: number; headTilt: number; brow?: string; expr: string; blink: number; look: number; glasses: number; sway?: number; talk?: number };
 
@@ -41,8 +41,8 @@ const headScaleTransform = (shape?: HeadShapeKind): string | undefined => {
   if (shape === 'narrow') return `translate(0 ${Y}) scale(0.91 1.03) translate(0 ${-Y})`;
   return undefined;
 };
-const SQUARE_PROFILE_SKULL = `M -60 ${Y - 8} Q -62 ${Y - 62} 0 ${Y - 62} Q 62 ${Y - 62} 60 ${Y - 8} L 58 ${Y + 34} Q 54 ${Y + 60} 12 ${Y + 61} Q -48 ${Y + 60} -58 ${Y + 30} Z`;
-const SQUARE_BACK_SKULL = `M -60 ${Y - 10} Q -62 ${Y - 62} 0 ${Y - 62} Q 62 ${Y - 62} 60 ${Y - 10} L 57 ${Y + 32} Q 54 ${Y + 60} 0 ${Y + 61} Q -54 ${Y + 60} -57 ${Y + 32} Z`;
+const SQUARE_PROFILE_SKULL = `M -58 ${Y - 10} Q -60 ${Y - 62} 0 ${Y - 62} Q 60 ${Y - 62} 58 ${Y - 10} L 54 ${Y + 26} Q 48 ${Y + 56} 10 ${Y + 60} Q -46 ${Y + 56} -54 ${Y + 24} Z`;
+const SQUARE_BACK_SKULL = `M -58 ${Y - 12} Q -60 ${Y - 62} 0 ${Y - 62} Q 60 ${Y - 62} 58 ${Y - 12} L 53 ${Y + 24} Q 46 ${Y + 54} 0 ${Y + 60} Q -46 ${Y + 54} -53 ${Y + 24} Z`;
 const CEL_HEAD_PROFILE = `M -16 ${Y - 57.8} A 60 60 0 0 0 -10 ${Y + 59.1} Q -42 ${Y + 4} -16 ${Y - 57.8} Z`;
 const CEL_HEAD_BACK = `M 16 ${Y - 57.8} A 60 60 0 0 1 10 ${Y + 59.1} Q 44 ${Y + 4} 16 ${Y - 57.8} Z`;
 
@@ -156,15 +156,36 @@ const eyeShape = (L: Look, pose: Pose, x: number, y: number): React.ReactNode =>
   if (e === 'dizzy') return <path d={`M ${x - 7} ${y - 7} L ${x + 7} ${y + 7} M ${x + 7} ${y - 7} L ${x - 7} ${y + 7}`} stroke={L.face} strokeWidth={5} strokeLinecap="round" />;
   if (e === 'oops') return <path d={`M ${x - 8} ${y - 6} L ${x + 4} ${y} L ${x - 8} ${y + 6}`} stroke={L.face} strokeWidth={6} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
   const big = e === 'shock';
-  const rx = big ? 11 : Math.max(7.5, (L.cast?.eyeR?.[0] ?? 7) + 1.5);
-  const ry = (big ? 13 : Math.max(10, (L.cast?.eyeR?.[1] ?? 10) + 1)) * open;
+  const eyeKind = L.cast?.face?.eyes;
+  const isAlmond = !big && eyeKind === 'almond';
+  const isWide = !big && eyeKind === 'wide';
+  const isSleepy = !big && eyeKind === 'sleepy';
+  const rx = big ? 11 : isAlmond ? 9.5 : isWide ? 9.6 : isSleepy ? 8.8 : Math.max(7.5, (L.cast?.eyeR?.[0] ?? 7) + 1.5);
+  const ry = (big ? 13 : isAlmond ? 8.0 : isWide ? 11.8 : isSleepy ? 7.4 : Math.max(8.5, (L.cast?.eyeR?.[1] ?? 10) + 1)) * open;
   const px = x + 1.5 + look * 0.85;
-  const pr = Math.min(rx, ry) * (big ? 0.56 : 0.62);
+  const pr = Math.min(rx, ry) * (big ? 0.56 : isWide ? 0.65 : 0.62);
   return (
     <g>
-      <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="#FAF8F4" stroke={L.face} strokeWidth={2.5} />
+      {isAlmond ? (
+        <path
+          d={`M ${x - rx} ${y + 0.5} Q ${x} ${y - ry * 1.45} ${x + rx} ${y - 0.5} Q ${x} ${y + ry * 1.3} ${x - rx} ${y + 0.5} Z`}
+          fill="#FAF8F4"
+          stroke={L.face}
+          strokeWidth={2.5}
+          strokeLinejoin="round"
+        />
+      ) : (
+        <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="#FAF8F4" stroke={L.face} strokeWidth={2.5} />
+      )}
       <circle cx={px} cy={y + 0.5} r={Math.max(2.6, pr)} fill={L.face} />
-      {open > 0.35 ? <circle cx={px + pr * 0.36} cy={y - pr * 0.34} r={big ? 2.8 : 2.1} fill="#FFFFFF" /> : null}
+      {open > 0.35 ? <circle cx={px + pr * 0.36} cy={y - pr * 0.34} r={big || isWide ? 2.6 : 2.0} fill="#FFFFFF" /> : null}
+      {isWide && open > 0.45 ? <circle cx={px - pr * 0.34} cy={y + pr * 0.36} r={1.2} fill="#FFFFFF" opacity={0.85} /> : null}
+      {isAlmond && open > 0.35 ? (
+        <path d={`M ${x - rx - 1.5} ${y - 1.8} Q ${x} ${y - ry * 1.4} ${x + rx} ${y - 0.5}`} stroke={L.face} strokeWidth={3} strokeLinecap="round" fill="none" />
+      ) : null}
+      {isSleepy && open > 0.35 ? (
+        <path d={`M ${x - rx - 1} ${y - ry * 0.55} Q ${x} ${y - ry * 0.7} ${x + rx + 1} ${y - ry * 0.55}`} stroke={L.face} strokeWidth={3.4} strokeLinecap="round" fill="none" />
+      ) : null}
       {e === 'smug' || e === 'cool' ? <path d={`M ${x - 12} ${y - 4} L ${x + 11} ${y - 2}`} stroke={L.face} strokeWidth={3.6} strokeLinecap="round" /> : null}
     </g>
   );
@@ -206,7 +227,7 @@ const browPath = (e: string, x: number, y: number): string => {
 
 const MouthProfile: React.FC<{ L: Look; pose: Pose }> = ({ L, pose }) => {
   const x = 42;
-  const y = Y + 38;
+  const y = Y + 30;
   const talk = Math.max(0, Math.min(1, pose.talk ?? 0));
   if (talk > 0.16 && pose.expr !== 'oops')
     return (
@@ -254,7 +275,7 @@ const MouthProfile: React.FC<{ L: Look; pose: Pose }> = ({ L, pose }) => {
 const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
   const st = stroke(L);
   const ex = 32;
-  const ey = Y - 8;
+  const ey = Y - 5;
   const hairBehind = L.extra === 'afro' || L.extra === 'ponytail';
   const shape = headShape ?? L.cast?.headShape ?? 'round';
   const scaleT = headScaleTransform(shape);
@@ -269,12 +290,12 @@ const ProfileHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
       <ellipse cx={30} cy={Y + 14} rx={12} ry={6.5} fill="#E87B74" opacity={0.22} />
       {/* the nose, in front of the skull */}
       <g transform={`translate(57 ${Y + 6}) scale(${L.cast?.noseK ?? 1}) translate(-57 ${-(Y + 6)})`}>
-        <path d={`M 54 ${Y - 8} Q 92 ${Y + 6} 54 ${Y + 20} Z`} fill={L.skin} />
-        <path d={`M 57 ${Y - 8} Q 92 ${Y + 6} 57 ${Y + 20}`} fill="none" {...st} />
+        <path d={`M 54 ${Y - 7} Q 85 ${Y + 6} 54 ${Y + 18} Z`} fill={L.skin} />
+        <path d={`M 57 ${Y - 7} Q 85 ${Y + 6} 57 ${Y + 18}`} fill="none" {...st} />
       </g>
-      {/* the ear */}
-      <ellipse cx={-12} cy={Y + 10} rx={8} ry={12} fill={L.skinShade} {...st} strokeWidth={3.5} />
-      <path d={`M -14 ${Y + 4} Q -8 ${Y + 10} -13 ${Y + 17}`} stroke={L.line} strokeWidth={2.5} fill="none" strokeLinecap="round" opacity={0.6} />
+      {/* the ear, set slightly back on the jaw hinge */}
+      <ellipse cx={-16} cy={Y + 6} rx={8} ry={11.5} fill={L.skinShade} {...st} strokeWidth={3.5} />
+      <path d={`M -18 ${Y + 1} Q -12 ${Y + 6} -17 ${Y + 13}`} stroke={L.line} strokeWidth={2.5} fill="none" strokeLinecap="round" opacity={0.6} />
       {hairBehind ? null : <HairProfile L={L} pose={pose} />}
       {browPath(pose.brow ?? pose.expr, ex, ey) ? <path d={browPath(pose.brow ?? pose.expr, ex, ey)} stroke={L.face} strokeWidth={L.cast?.browW ?? 5} fill="none" strokeLinecap="round" /> : null}
       {eyeShape(L, pose, ex, ey)}
@@ -437,11 +458,16 @@ const BackHead: React.FC<Ctx> = ({ L, pose, headShape }) => {
 /** A nose on the front head when it turns (the face has slid toward the side it faces). */
 const Nose: React.FC<{ L: Look; yaw: number }> = ({ L, yaw }) => {
   const s = yaw > 0 ? 1 : -1;
-  const a = Math.min(1, Math.abs(yaw) / 0.7);
-  const x = yaw * 36 + s * 6;
-  const y = Y + 10;
-  const len = (7 + a * 11) * (L.cast?.noseK ?? 1);
-  return <path d={`M ${x} ${y - 8} Q ${x + s * len} ${y + 2} ${x + s * 2} ${y + 8}`} stroke={L.line} strokeWidth={4} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+  const a = Math.min(1, Math.abs(yaw) / 0.72);
+  const x = yaw * 40 + s * 6;
+  const y = Y + 8;
+  const len = (7 + a * 13) * (L.cast?.noseK ?? 1);
+  return (
+    <g>
+      <path d={`M ${x + s * 1} ${y - 6} Q ${x + s * (len * 0.92)} ${y + 3} ${x + s * 1} ${y + 9} Z`} fill={L.skinShade} opacity={0.55} />
+      <path d={`M ${x} ${y - 8} Q ${x + s * len} ${y + 2} ${x + s * 2} ${y + 8}`} stroke={L.line} strokeWidth={3.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
 };
 
 // ---------------------------------------------------------------------------------------------- the pieces Hero uses

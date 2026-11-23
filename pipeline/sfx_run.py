@@ -213,14 +213,23 @@ def code_events(ep_dir: Path, lens: dict[str, int]) -> dict[str, list[list]]:
                 if k < n - 6:
                     add(k, "step", 0.16)
         if "phoneShot(" in code:
-            msg_ats = [int(x) for x in re.findall(r"\bfrom:\s*['\"]?(?:in|out|other|me|them)['\"]?[^{}]*?\bat:\s*(\d+)", code)]
+            msg_ats: list[int] = []
+            m_block = re.search(r"\bmessages:\s*\[([\s\S]*?)\]", code)
+            if m_block:
+                msg_ats = [int(x) for x in re.findall(r"\bat:\s*(\d+)", m_block[1])]
+            if not msg_ats:
+                msg_ats = [int(x) for x in re.findall(r"\bfrom:\s*['\"]?(?:in|out|other|me|them)['\"]?[^{}]*?\bat:\s*(\d+)", code)]
+            notif_m = re.search(r"\bnotify:\s*\{[^{}]*?\bat:\s*(\d+)", code)
             if msg_ats:
-                for ma in msg_ats[:2]:
-                    add(ma, "phone_notif", 0.22)
+                for idx_m, ma in enumerate(msg_ats[:4]):
+                    if ma > 0 or idx_m == 0:
+                        add(max(2, ma), "phone_notif" if idx_m == 0 else "pop", 0.19 if idx_m == 0 else 0.17)
             elif re.search(r"\bnotif|alert|banner|notification", code, re.I):
-                add(4, "phone_vibrate", 0.24)
+                add(4, "phone_vibrate", 0.22)
             else:
-                add(6, "phone_notif", 0.22)
+                add(6, "phone_notif", 0.20)
+            if notif_m:
+                add(int(notif_m[1]), "phone_notif", 0.18)
         if "polaroidShot(" in code:
             add(5, "camera_shutter", 0.24)
         if "screenShot(" in code:
@@ -813,6 +822,12 @@ def main(argv: list[str]) -> int:
     # One scale for every episode: a gain of 0.52 (the title impact) is full scale. The whole track used to be brought to
     # its own peak, so the same room tone came out 3.7 dB louder in an episode without a title impact.
     sfx = sfx * (0.98 / 0.52)
+    # Gentle speech-aware ducking on the SFX stem so dense hook/montage impacts never drown out the narrator's voice,
+    # while leaving pauses and non-speech spans punchy (no-op when words is empty).
+    L = {"sfx_lu": -8.5, "music_lu": -9.5, "sfx_db": 0.0, "sfx_duck_db": -5.5}
+    L.update(S.get("levels") or {})
+    if words and float(L.get("sfx_duck_db", -5.5)) < 0.0:
+        sfx = duck_under_words(sfx, words, depth_db=float(L.get("sfx_duck_db", -5.5)))
     # Gentle soft-clipper above 0.85 so overlapping impacts stay punchy instead of pulling down the entire SFX track
     over = np.abs(sfx) > 0.85
     if np.any(over):
@@ -828,8 +843,6 @@ def main(argv: list[str]) -> int:
         music_wav_path.unlink()
 
     voice_file = next((pub / f"voice.{ext}" for ext in ("wav", "mp3") if (pub / f"voice.{ext}").is_file()), None)
-    L = {"sfx_lu": -4.5, "music_lu": -9.5, "sfx_db": 1.5}
-    L.update(S.get("levels") or {})
     v_lufs, v_peak = loudness(voice_file) if voice_file else (-16.0, -1.0)
     if not np.isfinite(v_lufs):
         v_lufs = -16.0
@@ -842,10 +855,11 @@ def main(argv: list[str]) -> int:
     if has_music and not np.isfinite(m_lufs):
         m_lufs = -22.0
 
-    # The sounds follow the voice: 1.5 dB under a voice at -18 LUFS, and as much lower as the voice is quieter. The old
-    # rule compared the voice with the mean level of a nearly empty track, always hit its ceiling and gave 0.6731
-    # whatever the voice (10 runs of 12); `levels.sfx_db` shifts it.
-    sfx_gain_db = min(-0.5, -1.5 + max(-6.0, min(3.0, v_lufs + 18.0)) + float(L.get("sfx_db", 0.0)))
+    # Measure-aware voice-first balance: place SFX clearly under the narrator's measured loudness (`sfx_lu` = -8.5 LU
+    # by default, shifted by `levels.sfx_db`), clamped cleanly so sparse quiet foley isn't over-boosted and dense
+    # high-LUFS SFX stems (e.g. -14 LUFS vs -22 LUFS voice) never overpower speech.
+    target_sfx_lufs = v_lufs + float(L.get("sfx_lu", -8.5)) + float(L.get("sfx_db", 0.0))
+    sfx_gain_db = max(-22.0, min(-4.5, target_sfx_lufs - s_lufs))
     gain_db: dict[str, float] = {"voice": 0.0, "sfx": sfx_gain_db}
     if has_music:
         gain_db["music"] = min(-6.0, v_lufs + float(L["music_lu"]) - m_lufs)

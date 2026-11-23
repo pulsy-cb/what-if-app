@@ -1000,11 +1000,14 @@ function renderTabletopItem(it: TabletopItemSpec, t: number, len: number): React
 export const tabletopShot = (spec: TabletopSpec): React.FC<{ t: number; len: number; f?: number }> => {
   const TabletopComp: React.FC<{ t: number; len: number; f?: number }> = ({ t, len }) => {
     const pal = SURFACE_PALETTE[spec.surface ?? 'wood'] ?? SURFACE_PALETTE.wood;
-    const zoom = spec.push === false ? 1 : 1 + 0.06 * clamp01(t / Math.max(1, len));
+    const prog = clamp01(t / Math.max(1, len));
+    const zoom = spec.push === false ? 1 : 1.01 + 0.14 * easeOut3(prog);
+    const panX = spec.push === false ? 0 : (prog - 0.5) * 48;
+    const panY = spec.push === false ? 0 : (0.5 - prog) * 28;
 
     return (
       <g>
-        <g transform={`translate(960 540) scale(${zoom}) translate(-960 -540)`}>
+        <g transform={`translate(${960 + panX} ${540 + panY}) scale(${zoom}) translate(-960 -540)`}>
           <rect x={VB.x - 160} y={VB.y - 160} width={VB.w + 320} height={VB.h + 320} fill={pal.bg} />
           {[-420, -210, 0, 210, 420].map((dy, i) => (
             <rect
@@ -1801,9 +1804,11 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
     const bg = spec.bg ?? '#2B2233';
     const finalTilt = spec.tilt ?? -4;
     const dropP = easeOut3(t / 18);
-    const scale = 1.2 - 0.2 * dropP;
-    const yOff = -140 * (1 - dropP);
-    const rot = finalTilt + 11 * (1 - dropP);
+    const drift = clamp01(Math.max(0, t - 14) / Math.max(1, len - 14));
+    const scale = (1.2 - 0.2 * dropP) * (1 + 0.14 * drift);
+    const xDrift = (drift - 0.5) * 56;
+    const yOff = -140 * (1 - dropP) + (0.4 - drift) * 30;
+    const rot = finalTilt + 11 * (1 - dropP) + 3.2 * drift;
     const op = clamp01(t / 5);
     const shadowDx = 14 + 22 * (1 - dropP);
     const shadowDy = 20 + 30 * (1 - dropP);
@@ -1814,7 +1819,7 @@ export const polaroidShot = (spec: PolaroidShotSpec): React.FC<{ t: number; len:
     const photoH = cardH - 220;
     const photoTop = -cardH / 2 + 32;
     const photoCy = photoTop + photoH / 2;
-    const cx = 960;
+    const cx = 960 + xDrift;
     const cy = PORTRAIT ? 470 : 540;
 
     const captionLines = wrapLines(spec.caption, 24, 2);

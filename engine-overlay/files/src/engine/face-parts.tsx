@@ -17,7 +17,7 @@ export const FaceParts: React.FC<{ view: View; yaw: number; expr: string; c: Cas
 
   if (view === 'profile') {
     const ex = 32;
-    const ey = Y - 8;
+    const ey = Y - 5;
     return (
       <g>
         {f.brows !== 'none' && NO_BROW.has(expr) ? <path d={f.brows === 'arched' ? `M ${ex - 11} ${ey - 15} Q ${ex} ${ey - 26} ${ex + 12} ${ey - 16}` : `M ${ex - 11} ${ey - 17} L ${ex + 12} ${ey - 18}`} {...stroke} strokeWidth={c.browW ?? 5} /> : null}

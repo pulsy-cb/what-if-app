@@ -1,9 +1,9 @@
 import React from 'react';
 import type { Room } from './room';
 import { basePose, LOOKS } from './rig';
-import { Person, bodyOf, jointsOf, handOf, ikArmOf } from './person';
-import type { Body, BodyId, PersonLook, PersonPose } from './person';
-import { act as actOf, STANCES } from './actions';
+import { Person, bodyOf, resolveBodyOf, jointsOf, handOf, ikArmOf } from './person';
+import type { Body, BodyId, GripHandKind, PersonLook, PersonPose, TwoHandProp } from './person';
+import { act as actOf, overlayCarryOnWalk, STANCES } from './actions';
 import type { ActName, ActBits, Stance } from './actions';
 import type { Pose } from './rig';
 
@@ -109,10 +109,10 @@ const spotOf = (at: Place, ground?: Ground): { x: number; y: number; scale: numb
   return { x: at.x, y: at.y, scale: at.scale ?? 1 };
 };
 
-/** The lowest foot below the hips for this pose: whatever the legs do, the feet end up on the ground. */
+/** The lowest foot (or kneeling knee) below the hips for this pose: whatever the legs do, the body rests on the ground. */
 const feetBelowHips = (pose: PersonPose, b: Body): number => {
   const j = jointsOf(pose, b);
-  return Math.max(j.legL.end.y, j.legR.end.y);
+  return Math.max(j.legL.end.y, j.legR.end.y, j.legL.mid.y + b.leg * 0.9, j.legR.mid.y + b.leg * 0.9);
 };
 
 const Shadow: React.FC<{ x: number; y: number; scale: number; lift?: number; dir?: number }> = ({ x, y, scale, lift = 0, dir = 1 }) => {
@@ -135,16 +135,29 @@ const Shadow: React.FC<{ x: number; y: number; scale: number; lift?: number; dir
 type Pt = { x: number; y: number };
 /** A change at frame `at`: what the person does from then on. Unset fields keep their value. */
 export type StageBeat = { at: number; act?: ActName; yaw?: number; reach?: { to: Pt; side?: 'L' | 'R' } | null };
-/** Something carried in a hand. `release` makes it leave the hand at a frame and land on a world point. */
+/** Something carried in a hand (or both hands). `release` makes it leave the hand at a frame and land on a world point. */
 export type Carry = {
   node: React.ReactNode;
   side?: 'L' | 'R';
   /** stays level whatever the forearm does (a tray, a plate, a bottle) */ level?: boolean;
+  /** orientation policy: 'level' (gravity upright), 'hang' (vertical below handle), 'upright-tilt' (upright + gaze tilt), 'along' (follows forearm) */
+  orient?: 'level' | 'hang' | 'upright-tilt' | 'along';
+  /** extra tilt in degrees applied on top of upright counter-rotation for 'upright-tilt' props (signed by facing) */
+  tiltDeg?: number;
+  /** hand grip silhouette to apply while carrying ('grip' | 'pinch' | 'cradle' | 'handle' | 'palm-under' | ...) */
+  handKind?: string;
+  /** carry bulky props with both hands anchored across `width` */
+  twoHand?: boolean;
+  /** width in body units for two-hand anchor placement */
+  width?: number;
+  /** holding action used to compose carrying arm(s) over locomotion ('walk' | 'run' | 'sneak') */
+  holdAct?: ActName;
   /** how far below the palm line the drawing ends, so it rests on what it lands on */ bottom?: number;
   release?: { at: number; to: Pt; how?: 'put' | 'throw' | 'drop' | 'slide'; dur?: number; /** it goes into what it lands on and is seen no more */ into?: boolean; /** where the person stood at that frame */ spot?: { x: number; y: number; scale: number } };
   /** tipped over while held, its content falls to the ground: a bucket emptied, a glass poured out */
   pour?: { at: number; dur?: number; color?: string };
 };
+const WALK_ACTS = new Set<string>(['walk', 'run', 'sneak']);
 type Moment = { at: number; act?: ActName; from?: number; yaw: number; reach?: { to: Pt; side?: 'L' | 'R' } | null; reachAt: number };
 
  /** half the thickness of a body lying down, in body units */
@@ -153,16 +166,29 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const ease = (v: number) => v * v * (3 - 2 * v);
 const LIMBS = ['armL', 'armR', 'legL', 'legR'] as const;
 /** Blend two sets of action bits, so a change of action at a beat is a quick move, not a jump. */
-const blendBits = (a: ActBits, b: ActBits, k: number): ActBits => {
+const blendBits = (a: ActBits, b: ActBits, k: number, stanceRest: ActBits = {}): ActBits => {
   if (k >= 1) return b;
   const out: Record<string, unknown> = { ...b };
   for (const key of LIMBS) {
     const x = a[key];
     const y = b[key];
-    const rest = (basePose as unknown as Record<string, { a: number; b: number }>)[key];
+    // Never inject standing basePose legs when neither action touches legs (prevents seated beat stand-up glitches!)
+    if (x === undefined && y === undefined) continue;
+    const rest =
+      (stanceRest as Record<string, { a: number; b: number; lat?: number } | undefined>)[key] ??
+      (basePose as unknown as Record<string, { a: number; b: number; lat?: number }>)[key];
     const from = x ?? rest;
     const to = y ?? rest;
-    if (from && to) out[key] = { a: from.a + (to.a - from.a) * k, b: from.b + (to.b - from.b) * k };
+    if (from && to) {
+      const fromLat = (from as { lat?: number }).lat;
+      const toLat = (to as { lat?: number }).lat;
+      const lat = fromLat !== undefined || toLat !== undefined
+        ? (fromLat ?? 0.42) + ((toLat ?? 0.42) - (fromLat ?? 0.42)) * k
+        : undefined;
+      out[key] = lat !== undefined
+        ? { a: from.a + (to.a - from.a) * k, b: from.b + (to.b - from.b) * k, lat }
+        : { a: from.a + (to.a - from.a) * k, b: from.b + (to.b - from.b) * k };
+    }
   }
   for (const key of ['tilt', 'headTilt', 'squash', 'look', 'talk', 'sway', 'lift'] as const) {
     const x = (a[key] as number | undefined) ?? 0;
@@ -200,7 +226,7 @@ export const Staged: React.FC<{
 }> = ({ at, look = LOOKS.pipHood as PersonLook, pose = {}, yaw, body, height = 1, seated = false, stance, act, from, dur, reach, beats, carry, children, ...rest }) => {
   const { ground, t } = React.useContext(StageCtx);
   const spot = spotOf(at, ground);
-  const b = bodyOf(body ?? (look as { cast?: { body?: Body | BodyId } }).cast?.body);
+  const b = resolveBodyOf(body, (look as { cast?: Record<string, unknown> }).cast as never);
   const yawStart = yaw ?? (pose as { yaw?: number }).yaw ?? 0;
   if ((act || beats?.length) && t === undefined) throw new Error(`act and beats need the clock: write <Stage t={t} ...>`);
   // the moments of the shot: the start, then each beat (later beats win), each one keeping what it does not change
@@ -216,6 +242,7 @@ export const Staged: React.FC<{
       reachAt: beat.reach !== undefined ? beat.at : prev.reachAt,
     });
   }
+  const effStance: Stance = seated ? 'sit' : stance ?? 'stand';
   // the whole pose at a frame, standing on a spot: now, and the frame a carried thing leaves the hand
   const poseAtFrame = (now: number, spot: { x: number; y: number; scale: number }): { full: PersonPose; lift: number; scale: number } => {
   let idx = 0;
@@ -223,14 +250,26 @@ export const Staged: React.FC<{
   const cur = moments[idx]!;
   const prev = idx > 0 ? moments[idx - 1]! : null;
   const k = prev ? ease(clamp01((now - cur.at) / 6)) : 1;
-  const bitsOf = (m: Moment, y: number): ActBits => (m.act ? actOf(m.act, now, { from: m.from, dur: m === moments[0] ? dur : undefined, yaw: y, amp: b.amp, tempo: b.tempo }) : {});
+  const carryActive = Boolean(carry && (!carry.release || now <= carry.release.at));
+  const bitsOf = (m: Moment, y: number): ActBits => {
+    if (!m.act) return {};
+    const base = actOf(m.act, now, { from: m.from, dur: m === moments[0] ? dur : undefined, yaw: y, amp: b.amp, tempo: b.tempo, stance: effStance });
+    if (carryActive && carry && WALK_ACTS.has(m.act)) {
+      const defaultSide: 'L' | 'R' = y < 0 ? 'L' : 'R';
+      const activeSide: 'L' | 'R' = carry.side ?? defaultSide;
+      const holdActName: ActName = carry.holdAct ?? (carry.twoHand ? 'carry-box' : 'hold');
+      const carryBits = actOf(holdActName, now, { yaw: y, amp: b.amp, tempo: b.tempo, stance: effStance });
+      return overlayCarryOnWalk(base, carryBits, activeSide, Boolean(carry.twoHand), defaultSide);
+    }
+    return base;
+  };
   const y0 = prev ? prev.yaw + (cur.yaw - prev.yaw) * k : cur.yaw;
-  const bits = prev && prev.act !== cur.act ? blendBits(bitsOf(prev, y0), bitsOf(cur, y0), k) : bitsOf(cur, y0);
+  const bits = prev && prev.act !== cur.act ? blendBits(bitsOf(prev, y0), bitsOf(cur, y0), k, STANCES[effStance]) : bitsOf(cur, y0);
   // a turn goes through a blink, so the swap of drawings is not seen
   const turning = prev && prev.yaw !== cur.yaw && now >= cur.at - 1 && now <= cur.at + 6;
   const { lift = 0, ...limbs } = bits;
   const scale = spot.scale * height;
-  const full = { ...basePose, ...STANCES[seated ? 'sit' : stance ?? 'stand'], ...limbs, ...pose, ...(turning ? { blink: 1 } : {}), yaw: y0, x: spot.x, y: 0, scale } as unknown as PersonPose;
+  const full = { ...basePose, ...STANCES[effStance], ...limbs, ...pose, ...(turning ? { blink: 1 } : {}), yaw: y0, x: spot.x, y: 0, scale } as unknown as PersonPose;
   full.y = spot.y - (feetBelowHips(full, b) + lift) * scale;
   if (stance === 'lie' && !seated) {
     // the rig turns a body about the middle of its torso (0, -90): bring that point down to half a body's thickness
@@ -253,11 +292,15 @@ export const Staged: React.FC<{
   const now = t ?? 0;
   const { full, lift, scale } = poseAtFrame(now, spot);
   const y0Sign = (full as { yaw: number }).yaw;
-  // the carried thing: in the hand until it is released, then on its way to where it lands, then resting there
+  // the carried thing: in the hand(s) until it is released, then on its way to where it lands, then resting there
   const handProps: { handLProp?: React.ReactNode; handRProp?: React.ReactNode } = {};
+  let twoHandProp: TwoHandProp | undefined;
   let released: React.ReactNode = null;
   if (carry) {
-    const side = carry.side ?? 'R';
+    const side: 'L' | 'R' = carry.side ?? (y0Sign < 0 ? 'L' : 'R');
+    const orient = carry.orient ?? (carry.level ? 'level' : 'along');
+    const isLevel = orient === 'level' || orient === 'hang' || Boolean(carry.level);
+    const isUprightTilt = orient === 'upright-tilt';
     const armAngle = (p: PersonPose): number => {
       const j = jointsOf(p, b);
       const o = side === 'L' ? j.armL : j.armR;
@@ -265,31 +308,72 @@ export const Staged: React.FC<{
     };
     const rel = carry.release;
     if (!rel || now < rel.at) {
-      // pouring: the thing tips toward the side the person faces, holds, comes back
-      const pr = carry.pour;
-      const pk = pr && now >= pr.at ? Math.min(clamp01((now - pr.at) / 5), clamp01((pr.at + (pr.dur ?? 24) - now) / 5)) : 0;
-      const tip = pk * 112 * (y0Sign < 0 ? -1 : 1);
-      // the hand's drawing turns with the forearm; a level thing is turned back about the palm
-      const node = carry.level || pk > 0 ? <g transform={`rotate(${(carry.level ? armAngle(full) : 0) + tip} 0 10)`}>{carry.node}</g> : carry.node;
-      if (side === 'L') handProps.handLProp = node;
-      else handProps.handRProp = node;
-      if (pr && pk > 0.35) {
-        const h = handOf(full, side, b);
-        const x = h.x + (y0Sign < 0 ? -1 : 1) * 30 * scale;
-        const y = h.y + 12 * scale;
-        const fall = clamp01((now - pr.at - 3) / 6);
-        const yEnd = y + (spot.y - y) * fall;
-        released = (
-          <g>
-            <path d={`M ${x - 7 * scale} ${y} Q ${x + (y0Sign < 0 ? -1 : 1) * 10 * scale} ${(y + yEnd) / 2} ${x - 5 * scale} ${yEnd} L ${x + 9 * scale} ${yEnd} Q ${x + (y0Sign < 0 ? -1 : 1) * 22 * scale} ${(y + yEnd) / 2} ${x + 7 * scale} ${y} Z`} fill={pr.color ?? '#7CC4F2'} opacity={0.85} />
-            {fall >= 1 ? <ellipse cx={x} cy={spot.y + 3 * scale} rx={(26 + 34 * clamp01((now - pr.at - 9) / 12)) * scale} ry={(6 + 5 * clamp01((now - pr.at - 9) / 12)) * scale} fill={pr.color ?? '#7CC4F2'} opacity={0.75} /> : null}
-          </g>
-        );
+      const explicitPose = pose as { handL?: string; handR?: string };
+      if (carry.handKind) {
+        if (carry.twoHand) {
+          if (!explicitPose.handL) full.handL = carry.handKind;
+          if (!explicitPose.handR) full.handR = carry.handKind;
+        } else if (side === 'L') {
+          if (!explicitPose.handL) full.handL = carry.handKind;
+        } else {
+          if (!explicitPose.handR) full.handR = carry.handKind;
+        }
+      }
+      if (carry.twoHand) {
+        twoHandProp = {
+          node: carry.node,
+          width: carry.width,
+          handKind: carry.handKind as GripHandKind | undefined,
+          level: orient !== 'along',
+        };
+      } else {
+        // pouring: the thing tips toward the side the person faces, holds, comes back
+        const pr = carry.pour;
+        const pk = pr && now >= pr.at ? Math.min(clamp01((now - pr.at) / 5), clamp01((pr.at + (pr.dur ?? 24) - now) / 5)) : 0;
+        const tip = pk * 112 * (y0Sign < 0 ? -1 : 1);
+        let curActNow: ActName | undefined = act;
+        for (const m of moments) {
+          if (m.at <= now) curActNow = m.act;
+        }
+        // the hand's drawing turns with the forearm; level/hang/upright-tilt things counter-rotate about the palm (0, 10)
+        const effTiltDeg =
+          curActNow === 'call'
+            ? 14
+            : curActNow === 'drink' && isLevel
+              ? -16
+              : isUprightTilt
+                ? (carry.tiltDeg ?? -16)
+                : 0;
+        const extraTilt = effTiltDeg !== 0 ? effTiltDeg * (y0Sign < 0 ? -1 : 1) : 0;
+        const baseRot = (isLevel || isUprightTilt ? armAngle(full) : 0) + extraTilt;
+        const node = isLevel || isUprightTilt || extraTilt !== 0 || pk > 0 ? <g transform={`rotate(${(baseRot + tip).toFixed(2)} 0 10)`}>{carry.node}</g> : carry.node;
+        if (side === 'L') handProps.handLProp = node;
+        else handProps.handRProp = node;
+        if (pr && pk > 0.35) {
+          const h = handOf(full, side, b);
+          const x = h.x + (y0Sign < 0 ? -1 : 1) * 30 * scale;
+          const y = h.y + 12 * scale;
+          const fall = clamp01((now - pr.at - 3) / 6);
+          const yEnd = y + (spot.y - y) * fall;
+          released = (
+            <g>
+              <path d={`M ${x - 7 * scale} ${y} Q ${x + (y0Sign < 0 ? -1 : 1) * 10 * scale} ${(y + yEnd) / 2} ${x - 5 * scale} ${yEnd} L ${x + 9 * scale} ${yEnd} Q ${x + (y0Sign < 0 ? -1 : 1) * 22 * scale} ${(y + yEnd) / 2} ${x + 7 * scale} ${y} Z`} fill={pr.color ?? '#7CC4F2'} opacity={0.85} />
+              {fall >= 1 ? <ellipse cx={x} cy={spot.y + 3 * scale} rx={(26 + 34 * clamp01((now - pr.at - 9) / 12)) * scale} ry={(6 + 5 * clamp01((now - pr.at - 9) / 12)) * scale} fill={pr.color ?? '#7CC4F2'} opacity={0.75} /> : null}
+            </g>
+          );
+        }
       }
     } else {
       const then = poseAtFrame(rel.at, rel.spot ?? spot);
-      const start = handOf(then.full, side, b);
-      const ang = armAngle(then.full);
+      const start = carry.twoHand
+        ? (() => {
+            const hL = handOf(then.full, 'L', b);
+            const hR = handOf(then.full, 'R', b);
+            return { x: (hL.x + hR.x) / 2, y: (hL.y + hR.y) / 2 };
+          })()
+        : handOf(then.full, side, b);
+      const ang = carry.twoHand ? 0 : armAngle(then.full);
+      const staysLevel = isLevel || Boolean(carry.twoHand);
       const how = rel.how ?? 'put';
       const k = clamp01((now - rel.at) / Math.max(1, rel.dur ?? (how === 'throw' ? 14 : how === 'drop' ? 9 : how === 'slide' ? 14 : 8)));
       // sliding: fast at first, then it runs out of speed
@@ -299,7 +383,7 @@ export const Staged: React.FC<{
       const x = start.x + (end.x - start.x) * e;
       const y = start.y + (end.y - start.y) * e - Math.sin(Math.PI * k) * arc;
       // thrown, it spins and ends lying; put down or dropped, a level thing stays level and the others straighten
-      const turn = how === 'throw' ? (k < 1 ? (carry.level ? 0 : -ang) + 540 * k * (end.x < start.x ? -1 : 1) : 90) : carry.level ? 0 : -ang * (1 - e);
+      const turn = how === 'throw' ? (k < 1 ? (staysLevel ? 0 : -ang) + 540 * k * (end.x < start.x ? -1 : 1) : 90) : staysLevel ? 0 : -ang * (1 - e);
       // put into a box, a bag, a bin: it shrinks into the opening and is gone
       const gone = rel.into ? clamp01((k - 0.7) / 0.3) : 0;
       released = gone >= 1 ? null : <g transform={`translate(${x} ${y}) scale(${then.scale * (1 - 0.75 * gone)}) rotate(${turn})`} opacity={1 - gone}>{carry.node}</g>;
@@ -308,7 +392,7 @@ export const Staged: React.FC<{
   return (
     <AtDepth w={at.w ?? 0.5}>
       <Shadow x={spot.x} y={spot.y} scale={scale} lift={lift} />
-      <Person look={look} body={b} shadow={0} t={t} {...rest} {...handProps} pose={full}>
+      <Person look={look} body={b} shadow={0} t={t} {...rest} {...handProps} twoHandProp={twoHandProp} pose={full}>
         {children}
       </Person>
       {released}
@@ -339,7 +423,7 @@ export const Duo: React.FC<{ a: DuoSide; b: DuoSide; action: DuoAction; from?: n
     const spot = spotOf(s.at, ground);
     const there = spotOf(other.at, ground);
     const dir: 1 | -1 = there.x >= spot.x ? 1 : -1;
-    const bd = bodyOf(s.body ?? (s.look as { cast?: { body?: Body | BodyId } } | undefined)?.cast?.body);
+    const bd = resolveBodyOf(s.body, (s.look as { cast?: Record<string, unknown> } | undefined)?.cast as never);
     const pose = { ...basePose, yaw: dir * 0.7, ...s.pose, x: spot.x, y: 0, scale: spot.scale } as unknown as PersonPose;
     pose.y = spot.y - feetBelowHips(pose, bd) * spot.scale;
     const near: 'L' | 'R' = pose.yaw < 0 ? 'L' : 'R';
@@ -402,7 +486,11 @@ export const Duo: React.FC<{ a: DuoSide; b: DuoSide; action: DuoAction; from?: n
           <Person look={X.s.look ?? (LOOKS.pipHood as PersonLook)} body={X.bd} shadow={0} t={t} rimId={X.s.rimId} pose={X.pose} />
         </AtDepth>
       ))}
-      {propAt && prop ? <g transform={`translate(${propAt.x} ${propAt.y})`}>{prop}</g> : null}
+      {propAt && prop ? (
+        <g transform={`translate(${propAt.x.toFixed(1)} ${propAt.y.toFixed(1)}) scale(${(p < 0.5 ? A.pose.scale : B.pose.scale).toFixed(3)})`}>
+          {prop}
+        </g>
+      ) : null}
     </g>
   );
 };
