@@ -287,6 +287,7 @@ test('Red-Team Real Subprocess Env Isolation: verifies real spawned child env ac
     MODAL_TOKEN_SECRET: 'as-dummy-modal-sec-0007',
     WHATIF_MODAL_APP: 'dummy-modal-app',
     WHATIF_NOUVEAU_URL: 'http://127.0.0.1:18005',
+    WHATIF_SFX_LIB_DIR: '/tmp/dummy-sfx-lib',
   };
   const saved = {};
   for (const [k, v] of Object.entries(DUMMY)) {
@@ -321,9 +322,10 @@ test('Red-Team Real Subprocess Env Isolation: verifies real spawned child env ac
       assert.equal(seen.WHATIF_MCP_REVIEWER_TOKEN, null, `${step} must NOT receive WHATIF_MCP_REVIEWER_TOKEN`);
     }
 
-    // 2. Real subprocess for `sfx`: ONLY ELEVENLABS_API_KEY
+    // 2. Real subprocess for `sfx`: ONLY ELEVENLABS_API_KEY & WHATIF_SFX_LIB_DIR
     const seenSfx = await probeEnv(stepSubprocessEnv('sfx', 'modal'));
     assert.equal(seenSfx.ELEVENLABS_API_KEY, DUMMY.ELEVENLABS_API_KEY, 'sfx must receive ELEVENLABS_API_KEY');
+    assert.equal(seenSfx.WHATIF_SFX_LIB_DIR, DUMMY.WHATIF_SFX_LIB_DIR, 'sfx must receive WHATIF_SFX_LIB_DIR');
     assert.equal(seenSfx.MODAL_TOKEN_ID, null);
     assert.equal(seenSfx.MODAL_TOKEN_SECRET, null);
     assert.equal(seenSfx.WHATIF_API_KEY, null);
