@@ -11,7 +11,7 @@ import { applyEngineOverlay, overlaySummary } from './engine-overlay.js';
 import type { Artifact, Tool, ToolResult } from './types.js';
 import { kindOf, mimeOf, relOf, safeJoin } from './paths.js';
 import { readEpisodeShots, syncShotsBarrel } from './episode-source.js';
-import { formatIndexedWordsWindow, type WordToken } from './plan-shots.js';
+import { formatIndexedWordsWindow, preserveTimelineMixAndSubtitles, type WordToken } from './plan-shots.js';
 import { applyCardAngles, missingCards, stagingCodeProblems, usesStaging } from './staging.js';
 
 /** Relative luminance of a #RRGGBB hex colour (0 = black, 1 = white). */
@@ -1651,14 +1651,8 @@ const runStep: Tool = {
     const scripts = path.join(ctx.skillDir, 'scripts');
     const extra = input.args ?? [];
     syncStudioAspect(ctx.projectRoot, slug);
-    if (
-      (input.step === 'stills' || input.step === 'render') &&
-      process.env.WHATIF_ALLOW_ENGINE_WRITES !== '1' &&
-      fs.existsSync(path.join(ctx.projectRoot, 'src', 'engine', 'shot.tsx')) &&
-      fs.existsSync(path.join(ctx.projectRoot, 'src', 'engine', 'rig.tsx'))
-    ) {
-      applyEngineOverlay(ctx.projectRoot);
-    }
+    // Never silently overwrite an existing project's engine on stills/render;
+    // engine updates must happen explicitly via whatif_sync_engine (which backs up modified files first).
     // the audit's crash test needs react-dom in the project: the first episode of a machine has no node_modules yet
     if (input.step === 'stills' && !fs.existsSync(path.join(ctx.projectRoot, 'node_modules', 'react-dom'))) {
       ctx.log('node_modules missing: running npm install once');
@@ -1803,6 +1797,12 @@ const runStep: Tool = {
       if (step.timeoutMs) timeoutMs = step.timeoutMs;
     }
 
+    // Snapshot existing timeline mix/subtitles before `plan` so plan.py never silently drops them
+    const prevPlanTl =
+      input.step === 'plan'
+        ? readJsonFile(path.join(ctx.projectRoot, 'src', 'episodes', slug, 'timeline.json'))
+        : null;
+
     ctx.log(`whatif_run ${input.step} ${slug}: ${argv.join(' ')}`);
     const res = await exec(argv, {
       cwd: ctx.projectRoot,
@@ -1811,6 +1811,15 @@ const runStep: Tool = {
       env: stepSubprocessEnv(input.step, renderMode),
       onLine: forwardLine,
     });
+    if (input.step === 'plan' && res.code === 0 && prevPlanTl) {
+      const tlFile = path.join(ctx.projectRoot, 'src', 'episodes', slug, 'timeline.json');
+      const epNow = readJsonFile(path.join(ctx.projectRoot, 'src', 'episodes', slug, 'episode.json'));
+      const freshTl = readJsonFile(tlFile);
+      if (freshTl) {
+        const merged = preserveTimelineMixAndSubtitles(freshTl, prevPlanTl, epNow);
+        fs.writeFileSync(tlFile, `${JSON.stringify(merged, null, 1)}\n`);
+      }
+    }
     const lines = res.stdout.split('\n').filter(Boolean);
     // our pipeline scripts report one machine-readable line; the rest is the human log
     let payload: Record<string, unknown> | undefined;
@@ -1831,6 +1840,9 @@ const runStep: Tool = {
           ? payload.character_count
           : undefined;
     let failed = payload ? payload.ok === false : res.code !== 0;
+    if (input.step === 'voice' && typeof payload?.asrWarning === 'string' && payload.asrWarning.trim()) {
+      extraNotes.push(`WARNING (ASR): ${payload.asrWarning}`);
+    }
 
     // Auto-master right after Modal writes `<slug>-raw.mp4` so `<slug>-final.mp4` + `report.json` are ready immediately
     // without an extra LLM round-trip (and if the agent still calls `master` afterward, `master_run.py` returns the cached report in <0.1s).

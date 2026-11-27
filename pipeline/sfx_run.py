@@ -304,14 +304,20 @@ def auto_sound(ep: dict, tl: dict, ep_dir: Path, shots: list[dict], title_idx: i
             kept_spots.append(e)
         base_events = ambience_events + kept_spots
 
-    # Deduplicate physical code_events against Agent's explicit directorEvents on the same shot + clip
+    # Deduplicate physical code_events against Agent's explicit directorEvents on the same shot + clip,
+    # and suppress code_events completely on shots where the director explicitly forced silence (`sfx: []`).
     director_shot_clips = {
         (str(e[0]).split("+")[0].split("-")[0].upper(), str(e[1])) for e in director_events
     }
+    shots_with_director_events = {
+        str(e[0]).split("+")[0].split("-")[0].upper() for e in director_events
+    }
+    silent_director_shots = director_shots - shots_with_director_events
     shot_order = [str(s.get("id")) for s in shots]
     added_code = [
         e
         for sid in sorted(from_code, key=lambda k: shot_order.index(k) if k in shot_order else 1e9)
+        if str(sid).upper() not in silent_director_shots
         for e in from_code[sid]
         if (str(sid).upper(), str(e[1])) not in director_shot_clips
     ]
@@ -459,12 +465,16 @@ def loudness(path: Path) -> tuple[float, float]:
 
 def _candidate_lib_dirs(lib_dir: Path) -> list[Path]:
     dirs = [lib_dir]
+    sfx_env = os.environ.get("WHATIF_SFX_LIB_DIR")
+    if sfx_env:
+        p = Path(sfx_env)
+        if p not in dirs:
+            dirs.append(p)
     skill_env = os.environ.get("WHATIF_SKILL_DIR")
     if skill_env:
-        dirs.append(Path(skill_env) / "studio" / "library" / "sfx")
-    shared_host = Path("/home/azy/Musique/2d/what-if-animation/studio/library/sfx")
-    if shared_host not in dirs:
-        dirs.append(shared_host)
+        p = Path(skill_env) / "studio" / "library" / "sfx"
+        if p not in dirs:
+            dirs.append(p)
     return [d for d in dirs if d.is_dir()]
 
 

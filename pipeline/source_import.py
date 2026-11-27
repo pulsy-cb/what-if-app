@@ -175,7 +175,15 @@ def main(argv: List[str]) -> int:
     try:
         proposals = list(nv.translations(str(video_id)).get("proposals") or [])
     except NouveauError as e:
-        print(f"[source] could not list proposals ({e})", file=sys.stderr)
+        if e.status != 404:
+            proj.result(
+                ok=False,
+                error=f"transient :8005 error while listing translations ({e}); refusing to trigger paid transcription/translation",
+                videoId=video_id,
+                transientError=True,
+            )
+            return 6
+        print(f"[source] no translations on :8005 yet ({e})", file=sys.stderr)
     have_french = bool(usable(proposals)) and not want_generate
 
     # 1. English transcript (deepgram) — only run when the video has none yet.
@@ -183,6 +191,14 @@ def main(argv: List[str]) -> int:
     try:
         check = nv.transcript_check(str(video_id), lang="en")
     except NouveauError as e:
+        if e.status != 404 and not have_french:
+            proj.result(
+                ok=False,
+                error=f"transient :8005 error during transcript check ({e}); refusing to trigger paid transcription",
+                videoId=video_id,
+                transientError=True,
+            )
+            return 6
         print(f"[source] transcript check failed ({e}); continuing", file=sys.stderr)
     transcript_state = "exists" if check.get("exists") else "missing"
     if (transcript_state == "missing" and not have_french) or "--transcribe" in argv:

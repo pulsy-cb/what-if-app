@@ -416,11 +416,20 @@ def main(argv: List[str]) -> int:
         res: Dict[str, Any] = {}
         audio_path = ""
 
-        # Directly reuse existing :8005 audio when present (uploads or matching narrator voice), no local ASR/script verification.
+        # Reuse existing :8005 audio when present (uploads or matching narrator voice).
+        # Never treat a transient/network/5xx error as "missing" (prevents accidental paid regeneration).
         if not force:
             try:
                 chk = nv.tts_check(str(video_id))
-            except NouveauError:
+            except NouveauError as e:
+                if e.status != 404:
+                    proj.result(
+                        ok=False,
+                        error=f"transient :8005 error during tts_check ({e}); refusing to trigger paid TTS regeneration",
+                        videoId=video_id,
+                        transientError=True,
+                    )
+                    return 6
                 chk = {}
             if chk.get("exists") and chk.get("file_exists") and chk.get("path"):
                 raw_voice_tag = str(chk.get("voice") or "").strip()
@@ -499,18 +508,55 @@ def main(argv: List[str]) -> int:
         x = decode(raw_mp3)
         duration = len(x) / SR
 
-        # Transcribe the take via Deepgram on :8005, then realign it on the script words.
+        # Transcribe the take via Deepgram on :8005, then verify spoken words match script and realign.
         asr: List[Dict[str, Any]] = []
         asr_source = "deepgram"
+        asr_warning: Optional[str] = None
+        asr_overlap: Optional[float] = None
         try:
             tr = nv.tts_transcribe(str(video_id), audio, lang=ep_lang)
             asr = words_of(tr.get("transcript") or tr.get("segments") or [])
         except NouveauError as e:
-            print(f"[voice] TTS transcription unavailable ({e}); falling back to a proportional timeline", file=sys.stderr)
+            print(f"[voice] WARNING: TTS transcription unavailable ({e}); falling back to a proportional timeline", file=sys.stderr)
             asr_source = "proportional"
+            asr_warning = f"ASR Deepgram indisponible ({e}): timings proportionnels de secours — vérifier la synchronisation et la voix."
         if not asr:
             asr_source = "proportional"
-            print("[voice] no ASR words: spreading the script proportionally over the audio", file=sys.stderr)
+            if not asr_warning:
+                asr_warning = "ASR Deepgram vide: timings proportionnels de secours — vérifier la synchronisation et la voix."
+            print("[voice] WARNING: no ASR words: spreading the script proportionally over the audio", file=sys.stderr)
+        else:
+            import unicodedata
+
+            def _norm_tok(w: str) -> str:
+                s = unicodedata.normalize("NFKD", str(w or "").lower())
+                s = "".join(ch for ch in s if not unicodedata.combining(ch))
+                return re.sub(r"[^a-z0-9]", "", s)
+
+            script_toks = [_norm_tok(w) for w in script if len(_norm_tok(w)) >= 2]
+            asr_toks = [_norm_tok(str(w.get("w") or "")) for w in asr if len(_norm_tok(str(w.get("w") or ""))) >= 2]
+            if len(script_toks) >= 6 and len(asr_toks) >= 6:
+                s_set = set(script_toks)
+                a_set = set(asr_toks)
+                matched = sum(1 for tok in script_toks if tok in a_set)
+                matched_rev = sum(1 for tok in asr_toks if tok in s_set)
+                asr_overlap = round(max(matched / len(script_toks), matched_rev / len(asr_toks)), 3)
+                if asr_overlap < 0.35:
+                    msg = (
+                        f"voice_script_mismatch: spoken ASR words do not match episode script "
+                        f"(overlap={asr_overlap:.2f} < 0.35, audioPath={audio_path}). "
+                        "Refusing to use mismatched audio — check :8005 audio or regenerate with --force."
+                    )
+                    print(f"[voice] ERROR: {msg}", file=sys.stderr)
+                    proj.result(
+                        ok=False,
+                        error=msg,
+                        videoId=video_id,
+                        audioPath=audio_path,
+                        asrOverlap=asr_overlap,
+                        asrMismatch=True,
+                    )
+                    return 5
 
         words = realign(script, asr, duration)
         proj.save_json(raw_words_path, words)
@@ -529,6 +575,8 @@ def main(argv: List[str]) -> int:
                 "ttsId": res.get("id"),
                 "durationRaw": round(duration, 3),
                 "asr": asr_source,
+                "asrOverlap": asr_overlap,
+                "asrWarning": asr_warning,
                 "words": len(words),
                 "elapsedSec": round(time.time() - t0, 2),
             },
@@ -563,6 +611,7 @@ def main(argv: List[str]) -> int:
     write_wav(proj.pub_dir(slug) / "voice.wav", y)
     proj.save_json(proj.ep_dir(slug) / "words.json", out)
 
+    final_meta = proj.load_json(meta_path, {}) or {}
     proj.result(
         ok=True,
         slug=slug,
@@ -577,7 +626,10 @@ def main(argv: List[str]) -> int:
         tempo=tempo,
         voiceWav=f"public/{slug}/voice.wav",
         wordsJson=f"src/episodes/{slug}/words.json",
-        meta=proj.load_json(meta_path, {}),
+        asr=final_meta.get("asr"),
+        asrOverlap=final_meta.get("asrOverlap"),
+        asrWarning=final_meta.get("asrWarning"),
+        meta=final_meta,
     )
     return 0
 

@@ -496,6 +496,44 @@ export function buildTimelineFallback(slug: string, ep: any, words: WordToken[],
   return { slug, title, fps, total: end, segments, shots: info, fx, audio };
 }
 
+/** Merge previously computed audio mix volumes & subtitles onto a freshly built timeline so edits never silently wipe them. */
+export function preserveTimelineMixAndSubtitles(nextTl: any, prevTl: any, ep: any): any {
+  if (!nextTl || typeof nextTl !== 'object') return nextTl;
+  const prevAudio = prevTl?.audio && typeof prevTl.audio === 'object' ? prevTl.audio : null;
+  const nextAudio: Record<string, unknown> = nextTl.audio && typeof nextTl.audio === 'object' ? { ...nextTl.audio } : {};
+
+  if (prevAudio) {
+    for (const [stem, volKey] of [
+      ['voice', 'voiceVol'],
+      ['sfx', 'sfxVol'],
+      ['music', 'musicVol'],
+    ] as const) {
+      if (stem === 'music' && ep?.music !== true) {
+        delete nextAudio.music;
+        delete nextAudio.musicVol;
+        continue;
+      }
+      if (!nextAudio[stem] && typeof prevAudio[stem] === 'string') {
+        nextAudio[stem] = prevAudio[stem];
+      }
+      if (nextAudio[stem] && nextAudio[volKey] === undefined && typeof prevAudio[volKey] === 'number') {
+        nextAudio[volKey] = prevAudio[volKey];
+      }
+    }
+  } else if (ep?.music !== true) {
+    delete nextAudio.music;
+    delete nextAudio.musicVol;
+  }
+  nextTl.audio = nextAudio;
+
+  if (ep?.subtitles === false) {
+    delete nextTl.subtitles;
+  } else if (!(Array.isArray(nextTl.subtitles) && nextTl.subtitles.length > 0) && Array.isArray(prevTl?.subtitles) && prevTl.subtitles.length > 0) {
+    nextTl.subtitles = prevTl.subtitles;
+  }
+  return nextTl;
+}
+
 /** Run `plan.py` if present in `skillDir/scripts/plan.py`, else write identical schema-2 `timeline.json` via fallback. */
 export async function syncEpisodeTimeline(
   projectRoot: string,
@@ -507,6 +545,14 @@ export async function syncEpisodeTimeline(
 ): Promise<{ timeline: any; usedPlanPy: boolean; log: string }> {
   const planPy = skillDir ? path.join(skillDir, 'scripts', 'plan.py') : '';
   const tlPath = path.join(projectRoot, 'src', 'episodes', slug, 'timeline.json');
+  let prevTl: any = null;
+  if (fs.existsSync(tlPath)) {
+    try {
+      prevTl = JSON.parse(fs.readFileSync(tlPath, 'utf8'));
+    } catch {
+      prevTl = null;
+    }
+  }
   if (planPy && fs.existsSync(planPy)) {
     const r = await exec([PY, planPy, slug], {
       cwd: projectRoot,
@@ -517,10 +563,11 @@ export async function syncEpisodeTimeline(
     if (r.code !== 0) {
       throw new Error(`plan.py failed (exit ${r.code}): ${r.stderr || r.stdout}`.slice(0, 600));
     }
-    const timeline = JSON.parse(fs.readFileSync(tlPath, 'utf8'));
+    const timeline = preserveTimelineMixAndSubtitles(JSON.parse(fs.readFileSync(tlPath, 'utf8')), prevTl, ep);
+    fs.writeFileSync(tlPath, `${JSON.stringify(timeline, null, 1)}\n`);
     return { timeline, usedPlanPy: true, log: r.stdout.trim() };
   }
-  const timeline = buildTimelineFallback(slug, ep, words, projectRoot);
+  const timeline = preserveTimelineMixAndSubtitles(buildTimelineFallback(slug, ep, words, projectRoot), prevTl, ep);
   fs.writeFileSync(tlPath, `${JSON.stringify(timeline, null, 1)}\n`);
   return { timeline, usedPlanPy: false, log: 'timeline.json generated via built-in planner' };
 }

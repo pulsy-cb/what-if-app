@@ -232,6 +232,7 @@ export type OverlayReport = {
   identical: string[];
   patched: string[];
   skipped: { file: string; reason: string }[];
+  backupDir?: string;
 };
 
 function listFiles(dir: string, base = dir): string[] {
@@ -243,7 +244,9 @@ function listFiles(dir: string, base = dir): string[] {
   });
 }
 
-/** Apply (or, with dryRun, only report) the overlay on a project. Safe to run twice: the second run changes nothing. */
+/** Apply (or, with dryRun, only report) the overlay on a project. Safe to run twice: the second run changes nothing.
+ *  When not dryRun, any existing file that is about to be replaced or patched is backed up first under
+ *  `.whatif/engine-backups/<timestamp>/` so previous engine versions are always preserved. */
 export function applyEngineOverlay(projectRoot: string, opts: { dryRun?: boolean; overlayDir?: string } = {}): OverlayReport {
   const overlay = opts.overlayDir ?? OVERLAY_DIR;
   const report: OverlayReport = { added: [], replaced: [], identical: [], patched: [], skipped: [] };
@@ -252,15 +255,32 @@ export function applyEngineOverlay(projectRoot: string, opts: { dryRun?: boolean
     return report;
   }
 
+  let backupRel: string | undefined;
+  const backedUp = new Set<string>();
+  const ensureBackup = (rel: string, absTarget: string) => {
+    if (opts.dryRun || backedUp.has(rel) || !fs.existsSync(absTarget)) return;
+    if (!backupRel) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      backupRel = path.posix.join('.whatif', 'engine-backups', stamp);
+      report.backupDir = backupRel;
+    }
+    const dst = path.join(projectRoot, backupRel, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(absTarget, dst);
+    backedUp.add(rel);
+  };
+
   for (const rel of listFiles(path.join(overlay, 'files'))) {
     const from = path.join(overlay, 'files', rel);
     const to = path.join(projectRoot, rel);
-    if (!fs.existsSync(to)) report.added.push(rel);
+    const existed = fs.existsSync(to);
+    if (!existed) report.added.push(rel);
     else if (fs.readFileSync(from).equals(fs.readFileSync(to))) {
       report.identical.push(rel);
       continue;
     } else report.replaced.push(rel);
     if (!opts.dryRun) {
+      if (existed) ensureBackup(rel, to);
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
     }
@@ -283,7 +303,10 @@ export function applyEngineOverlay(projectRoot: string, opts: { dryRun?: boolean
       continue;
     }
     if (!report.patched.includes(g.file)) report.patched.push(g.file);
-    if (!opts.dryRun) fs.writeFileSync(target, res.out, 'utf8');
+    if (!opts.dryRun) {
+      ensureBackup(g.file, target);
+      fs.writeFileSync(target, res.out, 'utf8');
+    }
   }
   return report;
 }
@@ -294,6 +317,7 @@ export function overlaySummary(r: OverlayReport, applied: boolean): string {
     r.added.length ? `${verb}added: ${r.added.join(', ')}` : '',
     r.replaced.length ? `${verb}replaced: ${r.replaced.join(', ')}` : '',
     r.patched.length ? `${verb}patched: ${r.patched.join(', ')}` : '',
+    r.backupDir ? `backup: ${r.backupDir}` : '',
     r.skipped.length ? `skipped: ${r.skipped.map((s) => `${s.file} (${s.reason})`).join('; ')}` : '',
   ].filter(Boolean);
   return parts.length ? `engine overlay: ${parts.join(' | ')}` : 'engine overlay: already up to date';

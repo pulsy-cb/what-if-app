@@ -124,10 +124,10 @@ def remix_audio_into_raw(studio: Path, slug: str, raw: Path, tmp_remux: Path, sf
         filters.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.4f}[{lbl}]")
         labels.append(f"[{lbl}]")
     if len(labels) == 1:
-        filters.append(f"{labels[0]}acopy[amixout]")
+        filters.append(f"{labels[0]}apad[amixout]")
     else:
         filters.append(
-            f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[amixout]"
+            f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,apad[amixout]"
         )
 
     cmd += [
@@ -223,7 +223,10 @@ def main(argv: list[str]) -> int:
             src_video = tmp_remux
             print(f"[master] fast audio-only remix (-c:v copy) built in {time.time() - t_rmx:.1f} s")
         else:
-            print("[master] warning: audio-only remix skipped (no stems found), using raw.mp4 audio", file=sys.stderr)
+            msg = f"ERROR: audio-only remix failed for {slug} (missing/invalid stems or ffmpeg failure); refusing to fall back to stale raw.mp4 audio."
+            print(msg, file=sys.stderr)
+            print(f"RESULT_JSON:{json.dumps({'ok': False, 'error': 'remix_audio_failed', 'file': str(final)})}")
+            return 5
 
     # 1. Inspect raw voice stem alone (if present) — never alter voice volume, warn & fail if voice alone saturates
     voice_file = next((pub_ep / f"voice.{ext}" for ext in ("wav", "mp3") if (pub_ep / f"voice.{ext}").is_file()), None)
