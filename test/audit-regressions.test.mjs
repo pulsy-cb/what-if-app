@@ -336,7 +336,8 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
     assert.equal(blockedBoardRev.openingFrames?.verified, false);
     assert.equal(blockedBoardRev.openingFrames?.stale, true);
 
-    const blockedMcpSave = await callMcpTool(mcpDeps, 'whatif_save_review', {
+    // Forged round/maxRounds without packToken is rejected outright by Lot 6 anti-forgery
+    const forgedMcpSave = await callMcpTool(mcpDeps, 'whatif_save_review', {
       episode: slug,
       pass: true,
       summary: 'Ouverture validée.',
@@ -345,8 +346,23 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
       round: 5,
       maxRounds: 2,
     });
+    assert.equal(forgedMcpSave.ok, false, 'forged whatif_save_review without packToken/with forged round must be refused');
+
+    // Even WITH a fresh server-issued packToken, stale opening metadata MUST still block pass:true!
+    fs.rmSync(path.join(outDir, 'review.json'), { force: true });
+    const stalePack = await callMcpTool(mcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
+    assert.equal(stalePack.ok, true, stalePack.summary);
+    const blockedMcpSave = await callMcpTool(mcpDeps, 'whatif_save_review', {
+      episode: slug,
+      packToken: stalePack.data.packToken,
+      pass: true,
+      summary: 'Ouverture validée.',
+      issues: [],
+      mode: 'global',
+    });
+    assert.equal(blockedMcpSave.ok, true, blockedMcpSave.summary);
     assert.equal(blockedMcpSave.data.pass, false, 'MCP whatif_save_review must block pass:true on stale opening metadata');
-    assert.equal(blockedMcpSave.data.blocking, true, 'stale opening must remain blocking even at round >= maxRounds');
+    assert.equal(blockedMcpSave.data.blocking, true, 'stale opening must remain blocking');
 
     // Re-running board_sheets.py (still without re-rendering stills, with future mtime on f*.png!) also detects signature mismatch and removes opening.jpg!
     execFileSync('python3', [path.resolve('pipeline/board_sheets.py'), projRoot, slug], { stdio: 'pipe' });
@@ -382,13 +398,18 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
     assert.equal(missingImgStatus.hasSheet, false);
     assert.equal(missingImgStatus.reason, 'missing_or_corrupted_opening_image');
 
+    fs.rmSync(path.join(outDir, 'review.json'), { force: true });
+    const missingPack = await callMcpTool(mcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
+    assert.equal(missingPack.ok, true, missingPack.summary);
     const blockedMissingImg = await callMcpTool(mcpDeps, 'whatif_save_review', {
       episode: slug,
+      packToken: missingPack.data.packToken,
       pass: true,
       summary: 'Validé.',
       issues: [],
       mode: 'global',
     });
+    assert.equal(blockedMissingImg.ok, true, blockedMissingImg.summary);
     assert.equal(blockedMissingImg.data.pass, false, 'missing opening image must block validation');
     assert.equal(blockedMissingImg.data.blocking, true);
 
