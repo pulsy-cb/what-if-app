@@ -37,10 +37,15 @@ const PROXY_FORWARD_HEADERS = [
   'cf-connecting-ip',
   'cf-ray',
   'cf-visitor',
+  'cdn-loop',
   'x-forwarded-for',
   'x-forwarded-host',
   'x-forwarded-proto',
+  'x-forwarded-server',
+  'x-original-host',
+  'x-original-url',
   'forwarded',
+  'via',
   'x-real-ip',
   'true-client-ip',
 ] as const;
@@ -63,6 +68,17 @@ function hasNonLoopbackOrigin(req: http.IncomingMessage): boolean {
   if (!originHeader) return false;
   try {
     const h = new URL(originHeader).hostname.toLowerCase();
+    return !isLoopbackHost(h);
+  } catch {
+    return true;
+  }
+}
+
+function hasNonLoopbackReferer(req: http.IncomingMessage): boolean {
+  const refHeader = Array.isArray(req.headers.referer) ? req.headers.referer[0] : req.headers.referer;
+  if (!refHeader) return false;
+  try {
+    const h = new URL(refHeader).hostname.toLowerCase();
     return !isLoopbackHost(h);
   } catch {
     return true;
@@ -198,7 +214,13 @@ export function createApp(config: Config = loadConfig()): App {
 
   const authorised = (url: URL, req: http.IncomingMessage): boolean => {
     if (!config.authToken) {
-      if (requiresAuthByConfig || hasProxyForwardHeaders(req) || !isLoopbackRemoteAddress(req) || hasNonLoopbackOrigin(req)) {
+      if (
+        requiresAuthByConfig ||
+        hasProxyForwardHeaders(req) ||
+        !isLoopbackRemoteAddress(req) ||
+        hasNonLoopbackOrigin(req) ||
+        hasNonLoopbackReferer(req)
+      ) {
         return false;
       }
       return true;
@@ -213,18 +235,26 @@ export function createApp(config: Config = loadConfig()): App {
     );
   };
 
-  const mcpAuthorised = (req: http.IncomingMessage): boolean => {
+  const authenticateMcp = (req: http.IncomingMessage): { ok: boolean; role: 'reviewer' | 'shared-mcp' | null } => {
     // Proxied/tunnelled requests to MCP endpoints require an explicit configured token (never local file fallback).
-    const proxied = hasProxyForwardHeaders(req) || !isLoopbackRemoteAddress(req) || hasNonLoopbackOrigin(req);
-    if (proxied && !config.mcpToken && !config.authToken) return false;
+    const proxied =
+      hasProxyForwardHeaders(req) ||
+      !isLoopbackRemoteAddress(req) ||
+      hasNonLoopbackOrigin(req) ||
+      hasNonLoopbackReferer(req);
     const mcpHeader = String(req.headers['x-whatif-mcp-token'] ?? '');
+    const revHeader = String(req.headers['x-whatif-reviewer-token'] ?? '');
     const tokHeader = String(req.headers['x-whatif-token'] ?? '');
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-    return (
-      (mcpHeader.length > 0 && safeTokenEqual(mcpHeader, effectiveMcpToken)) ||
-      (tokHeader.length > 0 && safeTokenEqual(tokHeader, effectiveMcpToken)) ||
-      (bearer.length > 0 && safeTokenEqual(bearer, effectiveMcpToken))
-    );
+    const candidates = [revHeader, mcpHeader, tokHeader, bearer].filter((s) => s.length > 0);
+    if (config.mcpReviewerToken && candidates.some((c) => safeTokenEqual(c, config.mcpReviewerToken!))) {
+      return { ok: true, role: 'reviewer' };
+    }
+    if (proxied && !config.mcpToken && !config.authToken) return { ok: false, role: null };
+    if (candidates.some((c) => safeTokenEqual(c, effectiveMcpToken))) {
+      return { ok: true, role: 'shared-mcp' };
+    }
+    return { ok: false, role: null };
   };
 
   const server = http.createServer(async (req, res) => {
@@ -245,11 +275,16 @@ export function createApp(config: Config = loadConfig()): App {
         const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
         if (!isAllowedOrigin(originHeader, hostHeader)) return json(res, 403, { error: 'cross-origin request blocked' });
         if (pathname === '/api/health' && method === 'GET') {
-          return await api(method, pathname, url, req, res);
+          if (authorised(url, req)) {
+            return json(res, 200, { ok: true, skillDir: config.skillDir, node: process.version });
+          }
+          // Public liveness probe: expose zero filesystem paths or runtime versions when unauthenticated
+          return json(res, 200, { ok: true });
         }
         if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
-          if (!mcpAuthorised(req)) return json(res, 401, { error: 'unauthorized mcp request' });
-          return await api(method, pathname, url, req, res);
+          const authMcp = authenticateMcp(req);
+          if (!authMcp.ok) return json(res, 401, { error: 'unauthorized mcp request' });
+          return await api(method, pathname, url, req, res, authMcp.role ?? 'shared-mcp');
         }
         if (!authorised(url, req)) return json(res, 401, { error: 'unauthorized' });
         return await api(method, pathname, url, req, res);
@@ -280,7 +315,14 @@ export function createApp(config: Config = loadConfig()): App {
   }
 
   // ---------------------------------------------------------------- api
-  async function api(method: string, pathname: string, url: URL, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  async function api(
+    method: string,
+    pathname: string,
+    url: URL,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    mcpCallerRole?: 'reviewer' | 'shared-mcp',
+  ): Promise<void> {
     const parts = pathname.split('/').filter(Boolean); // ['api', ...]
 
     if (parts[1] === 'health') return json(res, 200, { ok: true, skillDir: config.skillDir, node: process.version });
@@ -341,7 +383,7 @@ export function createApp(config: Config = loadConfig()): App {
       req.on('close', () => {
         if (!res.writableEnded) ac.abort();
       });
-      const result = await callMcpTool({ db, bus, config, registry }, toolName, toolArgs, ac.signal);
+      const result = await callMcpTool({ db, bus, config, registry, callerRole: mcpCallerRole }, toolName, toolArgs, ac.signal);
       return json(res, 200, { ...result, dataRoot: config.dataRoot });
     }
 
@@ -682,8 +724,11 @@ export function createApp(config: Config = loadConfig()): App {
         baseName === '.env' ||
         baseName.startsWith('.env.') ||
         baseName === '.mcp-token' ||
+        baseName === '.review-pack.json' ||
+        baseName === '.modal.toml' ||
         baseName.toLowerCase() === 'providers.json' ||
-        abs.split(path.sep).includes('.git')
+        abs.split(path.sep).includes('.git') ||
+        abs.split(path.sep).includes('.review-packs')
       ) {
         return json(res, 403, { error: 'forbidden path' });
       }

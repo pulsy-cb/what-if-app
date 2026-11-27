@@ -47,6 +47,7 @@ const STUDIO_PORT = Number(process.env.WHATIF_PORT || dotEnv.WHATIF_PORT || 3000
 const STUDIO_HOST = process.env.WHATIF_STUDIO_HOST || '127.0.0.1';
 const AUTH_TOKEN = process.env.WHATIF_AUTH_TOKEN || dotEnv.WHATIF_AUTH_TOKEN || '';
 const EXPLICIT_MCP_TOKEN = process.env.WHATIF_MCP_TOKEN || dotEnv.WHATIF_MCP_TOKEN || '';
+const REVIEWER_MCP_TOKEN = process.env.WHATIF_MCP_REVIEWER_TOKEN || '';
 
 function resolveMcpToken(): string {
   if (EXPLICIT_MCP_TOKEN) return EXPLICIT_MCP_TOKEN;
@@ -93,6 +94,9 @@ function httpJson<T>(method: 'GET' | 'POST', urlPath: string, body?: unknown, ti
     const mcpToken = resolveMcpToken();
     if (mcpToken) {
       headers['X-Whatif-Mcp-Token'] = mcpToken;
+    }
+    if (REVIEWER_MCP_TOKEN) {
+      headers['X-Whatif-Reviewer-Token'] = REVIEWER_MCP_TOKEN;
     }
 
     const req = http.request(

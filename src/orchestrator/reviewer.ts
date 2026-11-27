@@ -56,10 +56,12 @@ export type ReviewReport = {
   reopened?: boolean;
   /** provenance of opening captures (f:0, f:30, f:60): verified=true only when all expected opening frames have cryptographic source+timeline+file proof */
   openingFrames?: { exact: number[]; unverified?: number[]; missing: number[]; verified: boolean; stale?: boolean; reason?: string };
-  /** SHA-256 digest binding the verdict to the exact inspected board/sheet/still files */
+  /** SHA-256 digest binding the verdict to the exact inspected board/sheet/still files and episode sources */
   evidenceHash?: string;
   evidenceFiles?: { path: string; sha256: string; bytes: number }[];
   packTokenHash?: string;
+  /** Caller authentication role ('reviewer' when WHATIF_MCP_REVIEWER_TOKEN is used, else 'shared-mcp') */
+  callerRole?: 'reviewer' | 'shared-mcp';
 };
 
 const MAX_REVIEW_IMAGES = 6;

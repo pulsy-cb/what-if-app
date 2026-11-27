@@ -41,7 +41,8 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
     norm.startsWith('.git/') ||
     /(^|\/)\.env(\.|$)/i.test(norm) ||
     /(^|\/)\.mcp-token$/i.test(norm) ||
-    /(^|\/)providers\.json$/i.test(norm)
+    /(^|\/)providers\.json$/i.test(norm) ||
+    /(^|\/)(?:\.eslintrc(?:\..+)?|eslint\.config\.[^/]+|\.babelrc(?:\..+)?|babel\.config\.[^/]+|webpack\.config\.[^/]+|postcss\.config\.[^/]+|remotion\.config\.[^/]+|tsconfig(?:\.[^/]+)?\.json|package(?:-lock)?\.json|\.npmrc|\.gitconfig|\.modal\.toml)$/i.test(norm)
   ) {
     throw new Error(`writing to "${norm || raw}" is refused by security policy`);
   }
@@ -220,7 +221,13 @@ const readFile: Tool = {
   },
   async run(input: { path: string; start?: number; end?: number; limit?: number }, ctx) {
     const normRel = relOf(ctx.projectRoot, safeJoin(ctx.projectRoot, input.path));
-    if (/(^|\/)\.env(\.|$)/i.test(normRel)) {
+    if (
+      /(^|\/)\.env(\.|$)/i.test(normRel) ||
+      /(^|\/)\.mcp-token$/i.test(normRel) ||
+      /(^|\/)\.review-pack\.json$/i.test(normRel) ||
+      /(^|\/)\.modal\.toml$/i.test(normRel) ||
+      /(^|\/)providers\.json$/i.test(normRel)
+    ) {
       throw new Error(`reading "${normRel}" is refused by security policy`);
     }
     const src = readText(ctx.projectRoot, input.path, 2_000_000);

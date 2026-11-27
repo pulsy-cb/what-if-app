@@ -10,6 +10,16 @@ export const ALLOWED_STUDIO_PY_SCRIPTS = new Set([
   'board_sheets.py',
 ]);
 
+/** Studio/skill Node script basenames explicitly permitted through the shell tool. */
+export const ALLOWED_STUDIO_JS_SCRIPTS = new Set([
+  'stills.mjs',
+]);
+
+const PROTECTED_WRITE_TARGET_RE =
+  /^(?:\.\/)?(?:scripts\/|src\/(?:engine|exports)\/|package(?:-lock)?\.json$|\.git\/|out\/[^/]+\/(?:review\.json|\.review-pack\.json|DEFAUTS-NON-CORRIGES\.md|opening\/|sheets\/opening\.json)$)/i;
+
+const SAFE_FFMPEG_MEDIA_EXT_RE = /\.(?:wav|mp3|mp4|mkv|mov|webm|m4a|aac|flac|ogg|png|jpe?g|webp|gif|srt|vtt)$/i;
+
 /** Command prefixes the agent may run. Everything else is refused: this is the shell sandbox of the app. */
 export const ALLOWED_PREFIXES: { re: RegExp; note: string }[] = [
   { re: /^npx remotion (still|bundle|compositions|versions)(?:\s|$)/, note: 'remotion' },
@@ -37,6 +47,9 @@ function isUnsafePathValue(val: string): boolean {
     /(^|[/:=,])\.\.(\/|$)/.test(val) ||
     /(^|[/:=,])\.env(\.|$)/i.test(val) ||
     /(^|[/:=,])\.mcp-token$/i.test(val) ||
+    /(^|[/:=,])\.review-pack\.json$/i.test(val) ||
+    /(^|[/:=,])\.review-packs(\/|$)/i.test(val) ||
+    /(^|[/:=,])\.modal\.toml$/i.test(val) ||
     /(^|[/:=,])providers\.json$/i.test(val)
   );
 }
@@ -99,8 +112,9 @@ export function checkCommand(line: string, opts?: CommandCheckOpts): CommandChec
   }
   if (cmd === 'node') {
     const scriptArg = argv[1] ?? '';
-    if (!/^scripts\/[\w.-]+\.mjs$/.test(scriptArg) || scriptArg.includes('..')) {
-      return { ok: false, reason: `node script "${scriptArg}" is refused: only relative scripts/*.mjs are allowed` };
+    const base = path.posix.basename(scriptArg);
+    if (!/^scripts\/[\w.-]+\.mjs$/.test(scriptArg) || scriptArg.includes('..') || !ALLOWED_STUDIO_JS_SCRIPTS.has(base)) {
+      return { ok: false, reason: `node script "${scriptArg}" is refused: only allowlisted studio scripts (${[...ALLOWED_STUDIO_JS_SCRIPTS].join(', ')}) are allowed` };
     }
     for (const a of argv.slice(2)) {
       if (isUnsafePathValue(a)) return { ok: false, reason: `argument "${a}" is refused by shell security policy` };
@@ -124,9 +138,44 @@ export function checkCommand(line: string, opts?: CommandCheckOpts): CommandChec
       }
     }
   }
-  if (cmd === 'npx' && (argv[1] === 'tsc' || argv[1] === 'eslint')) {
-    if (argv.slice(2).some((a) => /^(-c|--config|--rulesdir|--plugin|--outDir|--outFile|-o|--output|--fix)(?:=|$)/.test(a))) {
-      return { ok: false, reason: `dangerous ${argv[1]} flag refused (custom config/plugin/output/fix is not allowed)` };
+  if (cmd === 'npx' && argv[1] === 'tsc') {
+    const rest = argv.slice(2);
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i]!;
+      if (/^(-b|--build|-w|--watch|-c|--config|--plugins|--outDir|--outFile|-o|--output|--tsBuildInfoFile|--emitDeclarationOnly|--declaration)(?:=|$)/.test(a)) {
+        return { ok: false, reason: `dangerous tsc flag "${a}" is refused (read-only typecheck only)` };
+      }
+      if (a === '-p' || a === '--project') {
+        const next = rest[i + 1] ?? '';
+        if (next !== 'tsconfig.json' && next !== './tsconfig.json') {
+          return { ok: false, reason: `custom tsc project "${next}" is refused (only root tsconfig.json is allowed)` };
+        }
+        i++;
+        continue;
+      }
+      if (/^(?:-p|--project)=/.test(a)) {
+        const val = a.slice(a.indexOf('=') + 1);
+        if (val !== 'tsconfig.json' && val !== './tsconfig.json') {
+          return { ok: false, reason: `custom tsc project "${val}" is refused (only root tsconfig.json is allowed)` };
+        }
+        continue;
+      }
+      if (isUnsafePathValue(a)) {
+        return { ok: false, reason: `unsafe tsc argument "${a}" is refused` };
+      }
+    }
+  }
+  if (cmd === 'npx' && argv[1] === 'eslint') {
+    if (
+      argv
+        .slice(2)
+        .some(
+          (a) =>
+            /^(-c|--config|--rulesdir|--plugin|--parser|--formatter|--resolve-plugins-relative-to|--outDir|--outFile|-o|--output|--output-file|--fix|--fix-dry-run|--env-file)(?:=|$)/.test(a) ||
+            isUnsafePathValue(a),
+        )
+    ) {
+      return { ok: false, reason: 'dangerous eslint flag refused (custom config/plugin/parser/formatter/output/fix is not allowed)' };
     }
   }
   if (cmd === 'npm') {
@@ -147,24 +196,48 @@ export function checkCommand(line: string, opts?: CommandCheckOpts): CommandChec
   if (cmd === 'git') {
     if (
       argv.slice(1).some((a) =>
-        /^(-c|--config-env|--exec-path|--git-dir|--work-tree|--output|--ext-diff|--textconv|--upload-pack|--receive-pack)(?:=|$)/.test(a) ||
+        /^-c(?:$|.+)/.test(a) ||
+        /^(--config-env|--exec-path|--git-dir|--work-tree|--output|--ext-diff|--textconv|--upload-pack|--receive-pack|--no-index|--paginate)(?:=|$)/.test(a) ||
         isUnsafePathValue(a),
       )
     ) {
       return { ok: false, reason: 'git config/output overrides and sensitive or out-of-project paths are refused' };
     }
   }
-  if (cmd === 'cat' || cmd === 'ls' || cmd === 'find' || cmd === 'ffmpeg' || cmd === 'ffprobe') {
+  if (cmd === 'ffmpeg') {
+    const rest = argv.slice(1);
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i]!;
+      if (/^-(filter_script(?::\w+)?|filter_complex_script|report|vstats_file|passlogfile|sdp_file|dump_attachment(?::\w+)?)(?:=|$)/.test(arg)) {
+        return { ok: false, reason: `dangerous ffmpeg flag "${arg}" is refused` };
+      }
+      if (arg.startsWith('-')) {
+        const attached = flagAttachedValue(arg);
+        if (attached && (isUnsafePathValue(attached) || PROTECTED_WRITE_TARGET_RE.test(attached))) {
+          return { ok: false, reason: `ffmpeg argument "${arg}" is refused by security policy` };
+        }
+        continue;
+      }
+      if (isUnsafePathValue(arg) || /\b(?:movie|amovie)\s*=\s*(?:\/|\.\.)/i.test(arg) || PROTECTED_WRITE_TARGET_RE.test(arg)) {
+        return { ok: false, reason: `ffmpeg path "${arg}" is refused by security policy` };
+      }
+      // Final positional argument (output file, unless '-' for null sink) must be a media file inside the project
+      if (i === rest.length - 1 && arg !== '-' && !SAFE_FFMPEG_MEDIA_EXT_RE.test(arg)) {
+        return { ok: false, reason: `ffmpeg output "${arg}" must use a media file extension (or "-" for null sink)` };
+      }
+    }
+  }
+  if (cmd === 'cat' || cmd === 'ls' || cmd === 'find' || cmd === 'ffprobe') {
     for (const arg of argv.slice(1)) {
       if (arg.startsWith('-')) {
         const attached = flagAttachedValue(arg);
         if (attached && isUnsafePathValue(attached)) {
-          return { ok: false, reason: `argument "${arg}" must stay inside the project folder (no absolute paths, protocols, .., .env, .mcp-token, or providers.json)` };
+          return { ok: false, reason: `argument "${arg}" must stay inside the project folder (no absolute paths, protocols, .., .env, .mcp-token, .review-pack.json, or providers.json)` };
         }
         continue;
       }
       if (isUnsafePathValue(arg) || /\b(?:movie|amovie)\s*=\s*(?:\/|\.\.)/i.test(arg)) {
-        return { ok: false, reason: `argument "${arg}" must stay inside the project folder (no absolute paths, protocols, .., .env, .mcp-token, or providers.json)` };
+        return { ok: false, reason: `argument "${arg}" must stay inside the project folder (no absolute paths, protocols, .., .env, .mcp-token, .review-pack.json, or providers.json)` };
       }
     }
   }

@@ -88,19 +88,45 @@ function computeReviewEvidence(
   projectRoot: string,
   slug: string,
   relativeImagePaths: string[],
-): { hash: string; files: ReviewEvidenceFile[] } {
-  const uniquePaths = [...new Set(relativeImagePaths)].sort();
+): { hash: string; files: ReviewEvidenceFile[]; imageFiles: ReviewEvidenceFile[] } {
+  const imagePaths = [...new Set(relativeImagePaths)];
   const boardRel = `out/${slug}/storyboard.jpg`;
-  const allToHash = [...uniquePaths];
   try {
-    if (fs.existsSync(safeJoin(projectRoot, boardRel)) && !allToHash.includes(boardRel)) {
-      allToHash.push(boardRel);
+    if (fs.existsSync(safeJoin(projectRoot, boardRel)) && !imagePaths.includes(boardRel)) {
+      imagePaths.push(boardRel);
     }
   } catch {
     /* ignore */
   }
-  allToHash.sort();
+  const sourcePaths: string[] = [];
+  for (const rel of [
+    `src/episodes/${slug}/episode.json`,
+    `src/episodes/${slug}/timeline.json`,
+    `src/episodes/${slug}/DIRECTOR.md`,
+    `src/episodes/${slug}/shared.tsx`,
+    `src/episodes/${slug}/shots.tsx`,
+  ]) {
+    try {
+      if (fs.existsSync(safeJoin(projectRoot, rel))) sourcePaths.push(rel);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    const shotsDir = safeJoin(projectRoot, `src/episodes/${slug}/shots`);
+    if (fs.existsSync(shotsDir) && fs.statSync(shotsDir).isDirectory()) {
+      for (const n of fs.readdirSync(shotsDir).filter((f) => /^S\d+\.tsx$/i.test(f)).sort()) {
+        sourcePaths.push(`src/episodes/${slug}/shots/${n}`);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const imageSet = new Set(imagePaths);
+  const allToHash = [...new Set([...imagePaths, ...sourcePaths])].sort();
   const files: ReviewEvidenceFile[] = [];
+  const imageFiles: ReviewEvidenceFile[] = [];
   const overall = crypto.createHash('sha256');
   for (const rel of allToHash) {
     try {
@@ -108,31 +134,45 @@ function computeReviewEvidence(
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
       const bytes = fs.readFileSync(abs);
       const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-      files.push({ path: rel, sha256, bytes: bytes.length });
+      const entry = { path: rel, sha256, bytes: bytes.length };
+      files.push(entry);
+      if (imageSet.has(rel) && bytes.length > 0) imageFiles.push(entry);
       overall.update(`${rel}:${bytes.length}:${sha256}\n`);
     } catch {
       /* ignore missing/escaped file */
     }
   }
-  return { hash: overall.digest('hex'), files };
+  return { hash: overall.digest('hex'), files, imageFiles };
 }
 
 function verifyReviewEvidence(projectRoot: string, slug: string, rev: ReviewReport): boolean {
   if (!rev.evidenceHash || !Array.isArray(rev.evidenceFiles)) return true;
-  const rels = rev.evidenceFiles.map((f) => f.path);
+  const rels = rev.evidenceFiles.map((f) => f.path).filter((p) => p.startsWith('out/'));
   const cur = computeReviewEvidence(projectRoot, slug, rels);
   return cur.hash === rev.evidenceHash;
 }
 
-function readReviewPackState(outDir: string): ReviewPackState | null {
+/** Store review pack tokens OUTSIDE projectRoot (under dataRoot/.review-packs/) so project read/shell tools cannot read them. */
+function reviewPackStatePath(dataRoot: string, projectId: string, slug: string): string {
+  const safeProj = slugify(projectId || 'default');
+  return path.join(dataRoot, '.review-packs', safeProj, `${slug}.json`);
+}
+
+function readReviewPackState(dataRoot: string, projectId: string, slug: string): ReviewPackState | null {
   try {
-    const raw = fs.readFileSync(path.join(outDir, '.review-pack.json'), 'utf8');
+    const raw = fs.readFileSync(reviewPackStatePath(dataRoot, projectId, slug), 'utf8');
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && typeof parsed.token === 'string') return parsed as ReviewPackState;
   } catch {
     /* none */
   }
   return null;
+}
+
+function writeReviewPackState(dataRoot: string, projectId: string, slug: string, state: ReviewPackState): void {
+  const file = reviewPackStatePath(dataRoot, projectId, slug);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify(state, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
 }
 
 function readPreviousReview(outDir: string): ReviewReport | null {
@@ -426,7 +466,7 @@ function journalMcpCall(db: Db, name: string, rawArgs: Record<string, unknown>, 
 }
 
 export async function callMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry },
+  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: 'reviewer' | 'shared-mcp' },
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
@@ -444,7 +484,7 @@ export async function callMcpTool(
 }
 
 async function runMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry },
+  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: 'reviewer' | 'shared-mcp' },
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
@@ -864,8 +904,7 @@ async function runMcpTool(
       imageDigests: evidence.files,
       createdAt: new Date().toISOString(),
     };
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, '.review-pack.json'), JSON.stringify(packState, null, 2) + '\n');
+    writeReviewPackState(config.dataRoot, projectId, slug, packState);
 
     return {
       ok: true,
@@ -905,11 +944,20 @@ async function runMcpTool(
     if (!slug) {
       return { ok: false, projectRoot, summary: `invalid episode slug: ${JSON.stringify(rawArgs.episode)}` };
     }
+    // Optional strict cryptographic role separation: when WHATIF_MCP_REVIEWER_TOKEN is configured,
+    // only a caller authenticated with that dedicated reviewer credential may record a verdict.
+    if (config.mcpReviewerToken && deps.callerRole !== 'reviewer') {
+      return {
+        ok: false,
+        projectRoot,
+        summary: `whatif_save_review refused: server enforces role separation (WHATIF_MCP_REVIEWER_TOKEN is configured); only an independent reviewer authenticated with the reviewer token may submit verdicts.`,
+      };
+    }
     const outDir = safeJoin(projectRoot, `out/${slug}`);
     const epDir = safeJoin(projectRoot, `src/episodes/${slug}`);
 
-    // Require an active, unconsumed server-issued pack from whatif_review_pack bound to the exact images on disk
-    const pack = readReviewPackState(outDir);
+    // Require an active, unconsumed server-issued pack from whatif_review_pack (stored outside projectRoot)
+    const pack = readReviewPackState(config.dataRoot, projectId, slug);
     if (!pack || pack.episode !== slug || pack.usedAt) {
       return {
         ok: false,
@@ -930,7 +978,15 @@ async function runMcpTool(
       return {
         ok: false,
         projectRoot,
-        summary: `whatif_save_review refused: storyboard/sheet images changed after whatif_review_pack was issued. Call whatif_review_pack again to inspect the updated images.`,
+        summary: `whatif_save_review refused: storyboard/sheet images or episode sources changed after whatif_review_pack was issued. Call whatif_review_pack again to inspect the updated artifacts.`,
+      };
+    }
+    const sawImages = pack.imagePaths.length > 0 && curEvidence.imageFiles.length > 0;
+    if (Boolean(rawArgs.pass) && !sawImages) {
+      return {
+        ok: false,
+        projectRoot,
+        summary: `whatif_save_review refused: cannot record pass: true with zero verified board/sheet images (sawImages=false). Render stills + board and run whatif_review_pack first.`,
       };
     }
 
@@ -997,10 +1053,11 @@ async function runMcpTool(
       createdAt: new Date(Date.now() + 1_000).toISOString(),
       mode,
       round,
-      sawImages: pack.imagePaths.length > 0 && curEvidence.files.length > 0,
+      sawImages,
       evidenceHash: curEvidence.hash,
       evidenceFiles: curEvidence.files,
       packTokenHash: crypto.createHash('sha256').update(pack.token).digest('hex'),
+      callerRole: deps.callerRole ?? 'shared-mcp',
       openingFrames: {
         exact: openingStatus.exact,
         ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
@@ -1026,7 +1083,7 @@ async function runMcpTool(
     fs.writeFileSync(path.join(outDir, 'review.json'), JSON.stringify(report, null, 2) + '\n');
     // Consume the pack token so it cannot be replayed
     pack.usedAt = new Date().toISOString();
-    fs.writeFileSync(path.join(outDir, '.review-pack.json'), JSON.stringify(pack, null, 2) + '\n');
+    writeReviewPackState(config.dataRoot, projectId, slug, pack);
 
     const affectedShots = sortShotIds(issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
     const wordMarks = affectedShots.length ? shotWordFrames(projectRoot, slug, affectedShots) : [];

@@ -20,16 +20,24 @@ const shell: Tool = {
     additionalProperties: false,
   },
   validate: (input) => {
-    const check = checkCommand(String(input.command ?? ''));
+    const check = checkCommand(String(input.command ?? ''), { skillDir: process.env.WHATIF_SKILL_DIR });
     return check.ok ? null : check.reason;
   },
   async run(input: { command: string; timeoutMs?: number }, ctx) {
     const check = checkCommand(input.command, { skillDir: ctx.skillDir });
     if (!check.ok) return { ok: false, summary: `shell refused: ${check.reason}` };
     const argv = splitCommand(input.command);
-    // Verify relative studio script is not a symlink escaping projectRoot/scripts
+    // Runtime symlink containment for relative studio scripts and file-reading/media arguments
     if ((argv[0] === 'python' || argv[0] === 'python3' || argv[0] === 'node') && argv[1] && argv[1].startsWith('scripts/')) {
       safeJoin(ctx.projectRoot, argv[1]);
+    }
+    if (argv[0] === 'cat' || argv[0] === 'ls' || argv[0] === 'find' || argv[0] === 'ffmpeg' || argv[0] === 'ffprobe') {
+      for (const a of argv.slice(1)) {
+        if (!a || a === '-' || a.startsWith('-')) continue;
+        if (fs.existsSync(path.resolve(ctx.projectRoot, a)) || a.includes('/')) {
+          safeJoin(ctx.projectRoot, a);
+        }
+      }
     }
     const res = await exec(argv, {
       cwd: ctx.projectRoot,

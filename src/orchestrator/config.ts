@@ -13,6 +13,8 @@ export type Config = {
   webDir: string;
   authToken: string | null;
   mcpToken: string | null;
+  /** Optional separate token for independent Reviewer subagents; when set, only callers authenticating with it may call whatif_save_review. */
+  mcpReviewerToken?: string | null;
   maxSteps: number;
   contextChars: number;
   approvalTimeoutMs: number;
@@ -89,6 +91,7 @@ export function loadConfig(): Config {
     webDir: path.join(packageRoot, 'web', 'public'),
     authToken: process.env.WHATIF_AUTH_TOKEN?.trim() || null,
     mcpToken: process.env.WHATIF_MCP_TOKEN?.trim() || null,
+    mcpReviewerToken: process.env.WHATIF_MCP_REVIEWER_TOKEN?.trim() || null,
     maxSteps: intEnv(process.env.WHATIF_MAX_STEPS, 1_000, 1),
     contextChars: intEnv(process.env.WHATIF_CONTEXT_CHARS, 180_000, 2_000),
     approvalTimeoutMs: intEnv(process.env.WHATIF_APPROVAL_TIMEOUT_MS, 30 * 60_000, 100),
