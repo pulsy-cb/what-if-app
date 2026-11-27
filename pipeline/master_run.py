@@ -1,14 +1,16 @@
-"""Fast Step 8 (`master`): normalizes `out/<slug>/<slug>-raw.mp4` to -14 LUFS (true peak <= -1.0 dBTP)
-without decoding 1080p video frames during audio loudness passes (`-vn`, ~6.3x faster on multi-minute episodes),
-avoids the `-14.8 LUFS` linear-headroom clamp that caused false `! loudness off target` agent retry loops,
-and skips redundant re-mastering when `<slug>-final.mp4` is already up to date with `<slug>-raw.mp4`.
+"""Fast Step 8 (`master`): keeps the narrator's raw voice level intact (no loudnorm, no alimiter on voice),
+checks decoded audio peak & EBU R128 loudness, attenuates ONLY SFX/music when combined stems clip while
+voice alone is clean, warns and fails when voice alone saturates, and skips redundant re-mastering when
+`<slug>-final.mp4` is already up to date with `<slug>-raw.mp4`.
 
-    python3 pipeline/master_run.py <slug> [--skip-render] [--force] [--concurrency 6]
+    python3 pipeline/master_run.py <slug> [--skip-render] [--remix-audio] [--force] [--concurrency 6]
 """
 
 from __future__ import annotations
 
+import array
 import json
+import math
 import os
 import re
 import subprocess
@@ -16,6 +18,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+
+VOICE_CLIP_TP_DBTP = -0.1
+VOICE_CLIP_PEAK = 0.995
+SAFE_MIX_TARGET_PEAK = 0.93
 
 
 def load_json(p: Path, default: Any = None) -> Any:
@@ -47,6 +54,32 @@ def measure_ebur128_audio_only(path: Path) -> tuple[float, float]:
     return to_f(i_m), to_f(tp_m)
 
 
+def measure_pcm_stats(path: Path) -> tuple[float, float]:
+    """Decode audio stream to float32 PCM (`-vn`) and return (max_abs_peak, rms_dbfs)."""
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-vn", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", "48000", "-"],
+        capture_output=True,
+    )
+    raw_bytes = r.stdout or b""
+    usable_len = len(raw_bytes) - (len(raw_bytes) % 4)
+    if usable_len <= 0:
+        return 0.0, float("-inf")
+    samples = array.array("f")
+    samples.frombytes(raw_bytes[:usable_len])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    peak = 0.0
+    sum_sq = 0.0
+    for s in samples:
+        a = -s if s < 0.0 else s
+        if a > peak:
+            peak = a
+        sum_sq += s * s
+    rms = math.sqrt(sum_sq / len(samples)) if samples else 0.0
+    rms_db = 20.0 * math.log10(rms) if rms > 1e-9 else float("-inf")
+    return peak, rms_db
+
+
 def probe_duration(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
@@ -57,13 +90,14 @@ def probe_duration(path: Path) -> float:
     return float(out or 0.0)
 
 
-def remix_audio_into_raw(studio: Path, slug: str, raw: Path, tmp_remux: Path) -> bool:
-    """Fast audio-only remix (`-c:v copy`): mixes updated voice/sfx/music stems from `timeline.json`
-    onto the existing rendered video track without re-rendering frames on Modal (~20-30 s total)."""
+def remix_audio_into_raw(studio: Path, slug: str, raw: Path, tmp_remux: Path, sfx_scale: float = 1.0) -> bool:
+    """Fast audio-only remix (`-c:v copy`): mixes voice/sfx/music stems from `timeline.json`
+    onto the existing rendered video track without re-rendering frames on Modal.
+    `sfx_scale` attenuates ONLY non-voice stems (sfx/music); voice stays intact at voiceVol (1.0)."""
     tl = load_json(studio / "src" / "episodes" / slug / "timeline.json") or {}
     audio = tl.get("audio") if isinstance(tl.get("audio"), dict) else {}
     pub = studio / "public"
-    stems: list[tuple[Path, float]] = []
+    stems: list[tuple[str, Path, float]] = []
     for key, vol_key, default_vol in (
         ("voice", "voiceVol", 1.0),
         ("sfx", "sfxVol", 0.35),
@@ -74,17 +108,18 @@ def remix_audio_into_raw(studio: Path, slug: str, raw: Path, tmp_remux: Path) ->
             continue
         p = pub / str(rel)
         if p.is_file() and p.stat().st_size > 44:
-            stems.append((p, float(audio.get(vol_key, default_vol))))
+            vol = 1.0 if key == "voice" else max(0.0, float(audio.get(vol_key, default_vol)) * sfx_scale)
+            stems.append((key, p, vol))
     if not stems:
         return False
 
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(raw)]
-    for p, _ in stems:
+    for _, p, _ in stems:
         cmd += ["-i", str(p)]
 
     filters: list[str] = []
     labels: list[str] = []
-    for idx, (_, vol) in enumerate(stems, start=1):
+    for idx, (_, _, vol) in enumerate(stems, start=1):
         lbl = f"a{idx}"
         filters.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.4f}[{lbl}]")
         labels.append(f"[{lbl}]")
@@ -190,100 +225,127 @@ def main(argv: list[str]) -> int:
         else:
             print("[master] warning: audio-only remix skipped (no stems found), using raw.mp4 audio", file=sys.stderr)
 
-    I_TARGET, TP_TARGET, LRA_TARGET = -14.0, -1.2, 11.0
-    BAD = ("", "-inf", "inf", "nan", "NaN")
-
-    def normalise(out: Path, pre: str, aim: float) -> bool:
-        """Two-pass loudnorm of `src_video` towards `aim`, after the optional `pre` filter. Audio-only analysis (`-vn`)."""
-        head = f"{pre}," if pre else ""
-        first_stderr = subprocess.run(
-            [
-                "ffmpeg", "-hide_banner", "-nostats", "-vn", "-i", str(src_video),
-                "-af", f"{head}loudnorm=I={aim}:TP={TP_TARGET}:LRA={LRA_TARGET}:print_format=json",
-                "-f", "null", "-",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="ignore",
-        ).stderr
-        j_start = first_stderr.rfind("{")
-        j_end = first_stderr.rfind("}") + 1
-        try:
-            m = json.loads(first_stderr[j_start:j_end]) if j_start >= 0 and j_end > j_start else {}
-        except ValueError:
-            m = {}
-        vals = [str(m.get(k, "-inf")) for k in ("input_i", "input_tp", "input_lra", "input_thresh")] + [str(m.get("target_offset", "0.0"))]
-        in_i = float(vals[0]) if vals[0] not in BAD else -99.0
-        in_tp = float(vals[1]) if vals[1] not in BAD else -3.0
-        if m and all(v not in BAD for v in vals) and in_i > -70.0:
-            # linear only when the true-peak headroom lets a plain gain reach the target; otherwise the dynamic mode
-            can_linear = (in_tp + (aim - in_i)) <= (TP_TARGET + 0.05)
-            filt = (
-                f"{head}loudnorm=I={aim}:TP={TP_TARGET}:LRA={LRA_TARGET}"
-                f":measured_I={vals[0]}:measured_TP={vals[1]}:measured_LRA={vals[2]}"
-                f":measured_thresh={vals[3]}:offset={vals[4]}"
-                f":linear={'true' if can_linear else 'false'}"
+    # 1. Inspect raw voice stem alone (if present) — never alter voice volume, warn & fail if voice alone saturates
+    voice_file = next((pub_ep / f"voice.{ext}" for ext in ("wav", "mp3") if (pub_ep / f"voice.{ext}").is_file()), None)
+    if voice_file is not None:
+        v_lufs, v_tp = measure_ebur128_audio_only(voice_file)
+        v_peak, v_rms_db = measure_pcm_stats(voice_file)
+        if v_tp > VOICE_CLIP_TP_DBTP or v_peak >= VOICE_CLIP_PEAK:
+            msg = (
+                f"ERROR: raw voice track alone saturates/clips ({voice_file.name}: "
+                f"peak={v_peak:.4f}, true_peak={v_tp:.2f} dBTP, lufs={v_lufs:.1f}). "
+                "Refusing to apply hidden gain/limiter on voice — fix the voice source first."
             )
-        else:
-            filt = f"{head}loudnorm=I={aim}:TP={TP_TARGET}:LRA={LRA_TARGET}"
-        try:
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error", "-i", str(src_video),
-                    "-c:v", "copy", "-af", filt, "-ar", "48000", "-c:a", "aac", "-b:a", "256k",
-                    "-movflags", "+faststart", str(out),
-                ],
-                check=True,
-            )
-            return True
-        except subprocess.CalledProcessError:
-            return False
+            print(msg, file=sys.stderr)
+            rep_err = {
+                "episode": ep.get("id", slug),
+                "file": str(final),
+                "lufs": round(v_lufs, 2) if v_lufs > -90 else -99.0,
+                "true_peak_dbtp": round(v_tp, 2) if v_tp > -90 else -99.0,
+                "voice_rms_dbfs": round(v_rms_db, 2) if v_rms_db > -90 else -99.0,
+                "voice_saturated": True,
+                "ok": False,
+            }
+            save_json(rep_path, rep_err)
+            print(f"RESULT_JSON:{json.dumps({'ok': False, 'error': 'voice_saturated', 'file': str(final), 'lufs': rep_err['lufs'], 'true_peak_dbtp': rep_err['true_peak_dbtp']})}")
+            if tmp_remux.exists():
+                try:
+                    tmp_remux.unlink()
+                except OSError:
+                    pass
+            return 4
 
-    # Written through a temporary file so a failed or interrupted encode never poisons the mtime cache
+    # 2. Check combined mix saturation. If combined mix clips while voice alone is clean,
+    # attenuate ONLY SFX/music stems (leaving voice intact at 1.0) and remix.
+    sfx_attenuation = 1.0
+    src_lufs, src_tp = measure_ebur128_audio_only(src_video)
+    src_peak, _ = measure_pcm_stats(src_video)
+    tl_now = load_json(ep_dir / "timeline.json") or {}
+    audio_cfg = tl_now.get("audio") if isinstance(tl_now.get("audio"), dict) else {}
+    has_non_voice_stems = any(
+        bool(audio_cfg.get(k)) and (studio / "public" / str(audio_cfg.get(k))).is_file()
+        for k in ("sfx", "music")
+    )
+
+    if src_tp > VOICE_CLIP_TP_DBTP or src_peak >= VOICE_CLIP_PEAK:
+        recovered = False
+        if voice_file is not None and has_non_voice_stems:
+            for cand_scale in (0.6, 0.4, 0.25, 0.15, 0.08, 0.03, 0.0):
+                tmp_try_rmx = od / f".{slug}-remux-att.tmp.mkv"
+                try:
+                    if not remix_audio_into_raw(studio, slug, raw, tmp_try_rmx, sfx_scale=cand_scale):
+                        continue
+                    c_lufs, c_tp = measure_ebur128_audio_only(tmp_try_rmx)
+                    c_peak, _ = measure_pcm_stats(tmp_try_rmx)
+                    if c_tp <= VOICE_CLIP_TP_DBTP and c_peak < VOICE_CLIP_PEAK:
+                        os.replace(tmp_try_rmx, tmp_remux)
+                        src_video = tmp_remux
+                        sfx_attenuation = cand_scale
+                        src_lufs, src_tp, src_peak = c_lufs, c_tp, c_peak
+                        recovered = True
+                        print(
+                            f"[master] mix clipped: attenuated SFX/music only (scale={cand_scale:.2f}, voice intact at 1.0) "
+                            f"-> {c_lufs:.1f} LUFS / {c_tp:.2f} dBTP"
+                        )
+                        break
+                finally:
+                    if tmp_try_rmx.exists():
+                        try:
+                            tmp_try_rmx.unlink()
+                        except OSError:
+                            pass
+        if not recovered:
+            msg = (
+                f"ERROR: audio track saturates/clips (peak={src_peak:.4f}, true_peak={src_tp:.2f} dBTP) "
+                "and cannot be recovered by SFX-only attenuation (voice itself clips or no separate stems)."
+            )
+            print(msg, file=sys.stderr)
+            rep_err = {
+                "episode": ep.get("id", slug),
+                "file": str(final),
+                "lufs": round(src_lufs, 2) if src_lufs > -90 else -99.0,
+                "true_peak_dbtp": round(src_tp, 2) if src_tp > -90 else -99.0,
+                "voice_saturated": True,
+                "ok": False,
+            }
+            save_json(rep_path, rep_err)
+            print(f"RESULT_JSON:{json.dumps({'ok': False, 'error': 'voice_saturated', 'file': str(final), 'lufs': rep_err['lufs'], 'true_peak_dbtp': rep_err['true_peak_dbtp']})}")
+            if tmp_remux.exists():
+                try:
+                    tmp_remux.unlink()
+                except OSError:
+                    pass
+            return 4
+
+    # 3. Direct transparent encode (NO loudnorm, NO alimiter, NO gain change on voice)
     tmp_final = final.with_name(f".{slug}-final.tmp.mp4")
     try:
-        if not normalise(tmp_final, "", I_TARGET):
-            print(f"master failed on {raw}", file=sys.stderr)
-            return 1
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-i", str(src_video),
+                "-c:v", "copy", "-ar", "48000", "-c:a", "aac", "-b:a", "256k",
+                "-movflags", "+faststart", str(tmp_final),
+            ],
+            check=True,
+        )
         os.replace(tmp_final, final)
+    except subprocess.CalledProcessError:
+        print(f"master failed on {raw}", file=sys.stderr)
+        return 1
     finally:
         if tmp_final.exists():
             try:
                 tmp_final.unlink()
             except OSError:
                 pass
+        if tmp_remux.exists():
+            try:
+                tmp_remux.unlink()
+            except OSError:
+                pass
 
     lufs, true_peak = measure_ebur128_audio_only(final)
-    # Catch-up. The mix of a real episode sits near -21 LUFS with peaks already at -1.3 dBTP (six episodes, 2026-11-19):
-    # no gain can bring it to -14, and the pass above lands at -15. The peaks are held 8 dB down before the
-    # normalisation, then the aim is raised by what is still missing. A try replaces the final only when it is nearer the
-    # target with a safe peak (one real file came out at +1.0 dBTP), and every try says what it gave.
-    PRE = "alimiter=limit=0.4:level=false:attack=5:release=60"
-    tmp_try = final.with_name(f".{slug}-final.try.mp4")
-    aim = I_TARGET
-    for _ in range(2):
-        if not (lufs > -70.0 and abs(lufs - I_TARGET) > 0.3):
-            break
-        try:
-            if not normalise(tmp_try, PRE, aim):
-                print(f"level catch-up: try at {aim:.1f} LUFS failed to encode")
-                break
-            new_lufs, new_peak = measure_ebur128_audio_only(tmp_try)
-            kept = abs(new_lufs - I_TARGET) < abs(lufs - I_TARGET) and new_peak <= -0.9
-            print(f"level catch-up: peaks held, aim {aim:.1f} -> {new_lufs:.1f} LUFS, peak {new_peak:.1f} dBTP, {'kept' if kept else 'rejected'} (was {lufs:.1f} LUFS)")
-            if kept:
-                os.replace(tmp_try, final)
-                lufs, true_peak = new_lufs, new_peak
-            aim = min(I_TARGET + 1.2, aim + max(0.2, I_TARGET - new_lufs))
-        finally:
-            if tmp_try.exists():
-                tmp_try.unlink()
-    if tmp_remux.exists():
-        try:
-            tmp_remux.unlink()
-        except OSError:
-            pass
+    final_peak, final_rms_db = measure_pcm_stats(final)
     dur = probe_duration(final)
     tl = load_json(ep_dir / "timeline.json", {}) or {}
     costs = load_json(od / "costs.json", []) or []
@@ -293,13 +355,16 @@ def main(argv: list[str]) -> int:
     cuts_per_min = round(max(0, len(segs) - 1) / max(0.01, total_f / fps) * 60.0, 1) if segs else 0.0
 
     has_audible_track = lufs > -70.0
-    loudness_in_range = has_audible_track and abs(lufs + 14.0) <= 0.8 and true_peak <= -0.9
     report = {
         "episode": ep.get("id", slug),
         "file": str(final),
         "seconds": round(dur, 2),
         "lufs": round(lufs, 2) if lufs > -90 else -99.0,
         "true_peak_dbtp": round(true_peak, 2) if true_peak > -90 else -99.0,
+        "rms_dbfs": round(final_rms_db, 2) if final_rms_db > -90 else -99.0,
+        "decoded_peak": round(final_peak, 4),
+        "voice_preserved": True,
+        "sfx_attenuation": round(sfx_attenuation, 4),
         "silent": not has_audible_track,
         "segments": len(segs),
         "cuts_per_min": cuts_per_min,
@@ -311,8 +376,8 @@ def main(argv: list[str]) -> int:
     if not has_audible_track:
         print("WARNING: output audio track is silent (-inf LUFS)!", file=sys.stderr)
     else:
-        print("loudness OK" if loudness_in_range else f"loudness note: {lufs:.1f} LUFS / {true_peak:.2f} dBTP (within broadcast safety)")
-    print(f"RESULT_JSON:{json.dumps({'ok': has_audible_track, 'cached': False, 'file': str(final), 'lufs': report['lufs'], 'true_peak_dbtp': report['true_peak_dbtp']})}")
+        print(f"audio OK (voice preserved intact: {lufs:.1f} LUFS / {true_peak:.2f} dBTP, sfx_attenuation={sfx_attenuation:.2f})")
+    print(f"RESULT_JSON:{json.dumps({'ok': has_audible_track, 'cached': False, 'file': str(final), 'lufs': report['lufs'], 'true_peak_dbtp': report['true_peak_dbtp'], 'voice_preserved': True, 'sfx_attenuation': report['sfx_attenuation']})}")
     return 0 if has_audible_track else 3
 
 

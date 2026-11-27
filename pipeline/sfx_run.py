@@ -855,24 +855,55 @@ def main(argv: list[str]) -> int:
     if has_music and not np.isfinite(m_lufs):
         m_lufs = -22.0
 
-    # Measure-aware voice-first balance: place SFX clearly under the narrator's measured loudness (`sfx_lu` = -8.5 LU
-    # by default, shifted by `levels.sfx_db`), clamped cleanly so sparse quiet foley isn't over-boosted and dense
-    # high-LUFS SFX stems (e.g. -14 LUFS vs -22 LUFS voice) never overpower speech.
+    # Keep raw narrator voice completely untouched (voiceVol = 1.0).
+    # Place SFX (and optional music) under the narrator's measured loudness, then check the decoded
+    # combined waveform for clipping and attenuate ONLY SFX/music if needed (never touch voiceVol).
     target_sfx_lufs = v_lufs + float(L.get("sfx_lu", -8.5)) + float(L.get("sfx_db", 0.0))
     sfx_gain_db = max(-22.0, min(-4.5, target_sfx_lufs - s_lufs))
-    gain_db: dict[str, float] = {"voice": 0.0, "sfx": sfx_gain_db}
+    sfx_vol = round(10 ** (sfx_gain_db / 20.0), 4)
+    vols: dict[str, float] = {"voice": 1.0, "sfx": sfx_vol}
     if has_music:
-        gain_db["music"] = min(-6.0, v_lufs + float(L["music_lu"]) - m_lufs)
-    top = max(gain_db.values())
-    # Target -16 LUFS for un-normalized quiet voice stems without clipping peaks above -1 dBFS (cap at 1.4x),
-    # while keeping the 0.8 headroom baseline for stems already at or above -16 LUFS.
-    if v_lufs < -16.0:
-        needed_vol = 10 ** ((-16.0 - v_lufs) / 20.0)
-        peak_cap = 10 ** ((-1.0 - v_peak) / 20.0)
-        voice_base = max(0.8, min(1.4, needed_vol, peak_cap))
-    else:
-        voice_base = 0.8
-    vols = {k: round(min(1.4, voice_base * 10 ** ((g - top) / 20.0)), 4) for k, g in gain_db.items()}
+        music_gain_db = min(-6.0, v_lufs + float(L["music_lu"]) - m_lufs)
+        vols["music"] = round(10 ** (music_gain_db / 20.0), 4)
+
+    voice_saturates = False
+    if voice_file is not None:
+        try:
+            voice_pcm = decode(voice_file)
+            v_dec_peak = float(np.abs(voice_pcm).max()) if len(voice_pcm) else 0.0
+            if v_peak > -0.1 or v_dec_peak >= 0.995:
+                voice_saturates = True
+                print(
+                    f"[sfx] WARNING: raw voice track alone saturates/clips "
+                    f"(peak={v_dec_peak:.4f}, true_peak={v_peak:.2f} dBFS) — keeping voiceVol=1.0 untouched",
+                    file=sys.stderr,
+                )
+            else:
+                non_voice = sfx * vols["sfx"]
+                if has_music:
+                    m_len = min(len(non_voice), len(music))
+                    non_voice = non_voice.copy()
+                    non_voice[:m_len] += music[:m_len] * vols["music"]
+                n_mix = min(len(voice_pcm), len(non_voice))
+                if n_mix > 0:
+                    mix_peak = float(np.abs(voice_pcm[:n_mix] + non_voice[:n_mix]).max())
+                    if mix_peak > 0.95:
+                        # Attenuate ONLY sfx/music so voice + sfx (+ music) stays cleanly below clipping
+                        scale = 1.0
+                        for cand in (0.75, 0.55, 0.4, 0.25, 0.15, 0.08, 0.03, 0.0):
+                            if float(np.abs(voice_pcm[:n_mix] + non_voice[:n_mix] * cand).max()) <= 0.95:
+                                scale = cand
+                                break
+                        else:
+                            scale = 0.0
+                        vols["sfx"] = round(vols["sfx"] * scale, 4)
+                        if has_music:
+                            vols["music"] = round(vols["music"] * scale, 4)
+                        print(
+                            f"[sfx] combined mix peak {mix_peak:.3f} > 0.95: attenuated SFX/music only (x{scale:.2f}), voiceVol stays 1.0"
+                        )
+        except Exception as exc:
+            print(f"[sfx] voice peak check skipped ({exc})", file=sys.stderr)
 
     audio = dict(tl.get("audio") or {})
     if voice_file:
@@ -905,6 +936,7 @@ def main(argv: list[str]) -> int:
                 "sfxWav": f"public/{slug}/sfx.wav",
                 "musicWav": f"public/{slug}/music.wav" if has_music else None,
                 "volumes": vols,
+                "voiceSaturates": voice_saturates,
             }
         )
     )

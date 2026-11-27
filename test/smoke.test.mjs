@@ -2968,7 +2968,7 @@ test('step 3 — sfx_run.py: continuous crossfade ambience (>45s without 12.5s d
     );
 
     // 3. Voice-dominant mix (quiet stems boosted up to 1.4x cap without clipping)
-    assert.ok(savedTl.audio.voiceVol >= 0.8 && savedTl.audio.voiceVol <= 1.4, `voiceVol (${savedTl.audio.voiceVol}) within [0.8, 1.4]`);
+    assert.equal(savedTl.audio.voiceVol, 1, `voiceVol (${savedTl.audio.voiceVol}) stays intact at 1`);
     assert.ok(savedTl.audio.sfxVol < savedTl.audio.voiceVol, `sfxVol (${savedTl.audio.sfxVol}) stays below voiceVol (${savedTl.audio.voiceVol})`);
 
     // 4. Continuous ambience across the full 45s (8s room_tone/roof_wind crossfade-tiled without dropping to silence at 15s, 28s, or 41s)
@@ -6111,7 +6111,9 @@ print("PY_OK")
     assert.match(sfxSrc, /sfx_gain_db = max\(-22\.0, min\(-4\.5, target_sfx_lufs - s_lufs\)\)/);
     assert.match(sfxSrc, /duck_under_words\(sfx, words/);
     assert.match(sfxSrc, /plays in its place/);
-    assert.match(fs.readFileSync(path.resolve('pipeline/master_run.py'), 'utf8'), /alimiter=limit=0\.4:level=false/);
+    const masterSrc = fs.readFileSync(path.resolve('pipeline/master_run.py'), 'utf8');
+    assert.doesNotMatch(masterSrc, /alimiter=/, 'master_run.py no longer limits narrator voice');
+    assert.doesNotMatch(masterSrc, /loudnorm=/, 'master_run.py no longer runs loudnorm on narrator voice');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -6239,7 +6241,7 @@ print("PY_OK")
   assert.match(fs.readFileSync(path.resolve('src/orchestrator/director-guide.ts'), 'utf8'), /Evocation shots\./);
 });
 
-test('master: a final that lands under the target is brought up to it under a limiter, the peak stays safe', async () => {
+test('master: preserves raw voice level intact without loudnorm/alimiter and keeps peaks clean', async () => {
   const { execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-level-'));
   try {
@@ -6248,8 +6250,6 @@ test('master: a final that lands under the target is brought up to it under a li
     fs.mkdirSync(outDir, { recursive: true });
     fs.mkdirSync(path.join(dir, 'src', 'episodes', slug), { recursive: true });
     fs.writeFileSync(path.join(dir, 'src', 'episodes', slug, 'episode.json'), JSON.stringify({ id: slug }));
-    // A quiet, speech-like bed with a low thump every four seconds: the two-pass normalisation lands it at -14.7 LUFS with
-    // the peak already at the ceiling, which is what the real episodes did (-14.5 to -15.0 LUFS, -1.1 dBTP).
     const bed = '0.05*(0.5+0.5*sin(2*PI*3*t))*gt(sin(2*PI*0.4*t),-0.5)*(sin(2*PI*160*t)+0.6*sin(2*PI*480*t)+0.4*sin(2*PI*1400*t)+0.3*sin(2*PI*2600*t))';
     const thump = 'if(lt(mod(t,4.1),0.3),0.5*sin(2*PI*90*t)*exp(-9*mod(t,4.1)),0)';
     execFileSync(
@@ -6258,10 +6258,11 @@ test('master: a final that lands under the target is brought up to it under a li
       { stdio: 'pipe' },
     );
     const out = execFileSync('python3', [path.resolve('pipeline/master_run.py'), slug, '--skip-render'], { cwd: dir, encoding: 'utf8' });
-    assert.match(out, /level catch-up: peaks held, aim -1[34]\.\d -> -\d+\.\d LUFS, peak -\d+\.\d dBTP, kept/, 'the try is kept and says what it gave');
+    assert.match(out, /voice preserved intact/, 'reports voice preserved intact');
     const rep = JSON.parse(fs.readFileSync(path.join(outDir, 'report.json'), 'utf8'));
-    assert.ok(Math.abs(rep.lufs + 14.0) <= 0.3, `expected the final within 0.3 dB of -14 LUFS, got ${rep.lufs}`);
-    assert.ok(rep.true_peak_dbtp <= -0.9, `the peak stays under -0.9 dBTP, got ${rep.true_peak_dbtp}`);
+    assert.equal(rep.voice_preserved, true);
+    assert.ok(rep.lufs > -70 && rep.lufs < -15, `raw level stays intact without forced -14 LUFS boost, got ${rep.lufs}`);
+    assert.ok(rep.true_peak_dbtp <= -0.1, `peak stays unclipped, got ${rep.true_peak_dbtp}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

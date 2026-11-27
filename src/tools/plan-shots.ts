@@ -291,13 +291,13 @@ export function formatIndexedWordsWindow(
   const nextHint =
     windows.length > 1
       ? win.windowIndex < win.totalWindows
-        ? `Long-video batching: call plan_shots({ episode, ${win.windowIndex === 1 ? 'mood, time, music, ' : 'append: true, '}finalize: false, shots: [...] }) for words ${win.startWord}..${win.endWord}; the tool will automatically return Window ${win.windowIndex + 1}/${win.totalWindows}.`
+        ? `Long-video batching: call plan_shots({ episode, ${win.windowIndex === 1 ? 'mood, time, ' : 'append: true, '}finalize: false, shots: [...] }) for words ${win.startWord}..${win.endWord}; the tool will automatically return Window ${win.windowIndex + 1}/${win.totalWindows}.`
         : `Final window: call plan_shots({ episode, append: true, finalize: true, shots: [...] }) covering through word ${win.endWord} to finalize timeline.json.`
-      : `Call plan_shots({ episode, mood, time, music, cutBefore?, defaultSet, shots: [{ fromWord: 0, set, size, look?, fx?, sfx? }, ...] }) to direct the cut, atmosphere & sound in one shot!`;
+      : `Call plan_shots({ episode, mood, time, music?, cutBefore?, defaultSet, shots: [{ fromWord: 0, set, size, look?, fx?, sfx? }, ...] }) to direct the cut, atmosphere & sound in one shot! (Music is OFF by default — omit \`music\` unless the user explicitly asks for music.)`;
 
   const catalogLine =
     `Catalog hints — mood: horror|tension|warm|quirky|mystery (pick quirky for ironic/funny stories, NOT tension!) · time: day|dusk|night · ` +
-    `music: bed_tension|bed_mystery|bed_warm|bed_quirky|none · sets: bedroom, home-bathroom (family tub/vanity), bathroom (public/school stalls), closet, living, kitchen, corridor, street, school/classroom, hospital, supermarket, restaurant, bus, car, subway, hotel, forest, beach, desert, pool, blank · ` +
+    `music (optional, default none): none|bed_tension|bed_mystery|bed_warm|bed_quirky · sets: bedroom, home-bathroom (family tub/vanity), bathroom (public/school stalls), closet, living, kitchen, corridor, street, school/classroom, hospital, supermarket, restaurant, bus, car, subway, hotel, forest, beach, desert, pool, blank · ` +
     `move: still|snap|pull|pan|track|whip|push (VARY actively — max 55% same move, never 3 identical in a row, stop defaulting everything to slow push!) · ` +
     `look: memory|tension|revelation|nightmare · fx (min 2-3 per episode, include 1 in S1..S3 hook!): punch|flash|shake|glitch|vignette_pulse|freeze|blackout|whip-left|whip-right|fade · ` +
     `sfx (min 40% of shots!): cached clips (whoosh_fast, boom_impact, sub_drop, slap_hit, door_creak, door_slam, phone_notif, phone_vibrate, camera_shutter, cash_beep, gavel_hit, car_brake, siren_distant, gasp, crowd_gasp, clock_back, soft_thud, paper_land, clink, shatter, step, riser_tension, heartbeat_loop, vinyl_stop, ding, sparkle, buzzer, chair_scrape) OR custom { at, clip, prompt, secs, vol }.`;
@@ -569,12 +569,12 @@ export const planShots: Tool = {
       episode: { type: 'string', description: 'Episode slug (e.g. "my-story").' },
       append: { type: 'boolean', description: 'For long videos (>280 words): true to append the next window of shots onto the previous batch.' },
       finalize: { type: 'boolean', description: 'Build timeline.json and run full-episode pace validation (default true; pass false on intermediate windows of a long video).' },
-      mood: { type: 'string', enum: [...VALID_MOODS], description: 'Story emotional tone (decides ambience & default music bed).' },
+      mood: { type: 'string', enum: [...VALID_MOODS], description: 'Story emotional tone (decides ambience and optional music bed when music is explicitly enabled).' },
       time: { type: 'string', enum: [...VALID_TIMES], description: 'Story time of day (day | dusk | night).' },
       music: {
         type: 'string',
         enum: [...VALID_BEDS],
-        description: 'Underscore bed ("bed_tension" | "bed_mystery" | "bed_warm" | "bed_quirky", or "none" to disable music).',
+        description: 'Optional underscore bed ("none" by default; pass "bed_tension" | "bed_mystery" | "bed_warm" | "bed_quirky" only when music is explicitly requested).',
       },
       cutBefore: { type: 'string', description: 'Shot ID or cue where the underscore music cuts cleanly right before the twist/climax (e.g. "S12" or "S12-12").' },
       defaultSet: { type: 'string', description: 'Primary location recipe slug (e.g. "bedroom", "living", "hospital", "supermarket").' },
@@ -1012,9 +1012,16 @@ export const planShots: Tool = {
     } else if (typeof input.music === 'string') {
       ep.music = true;
       soundObj.music = { ...(soundObj.music ?? {}), clip: input.music };
-    } else if (input.music === true || (!isAppend && ep.music !== false)) {
+    } else if (input.music === true) {
       ep.music = true;
       soundObj.music = { ...(soundObj.music ?? {}), clip: soundObj.music?.clip ?? MOOD_DEFAULT_BED[moodNow] ?? 'bed_mystery' };
+    } else if (!isAppend) {
+      if (ep.music === true) {
+        soundObj.music = { ...(soundObj.music ?? {}), clip: soundObj.music?.clip ?? MOOD_DEFAULT_BED[moodNow] ?? 'bed_mystery' };
+      } else {
+        ep.music = false;
+        delete soundObj.music;
+      }
     }
 
     if (input.cutBefore && ep.music === true) {

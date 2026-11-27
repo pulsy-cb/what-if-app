@@ -21,7 +21,7 @@ Never stop halfway to ask "should I continue?". Run every step in order until `<
    - Pass `{ episode: "<slug>", video: "<videoId>", aspect: "9:16" | "16:9" }` (default `"9:16"` for Shorts, `"16:9"` for long-form).
    - Note the returned `hostProjectRoot` (`/home/azy/Musique/2d/what-if-app/data/projects/<slug>`).
 2. **If a `:8005` `video` ID was provided**:
-   - Call MCP `whatif_run` with `{ episode: "<slug>", step: "source", args: ["--pick", "hook", "--apply"] }`.
+   - Call MCP `whatif_run` with `{ episode: "<slug>", step: "source", args: ["--apply"] }` (respects the exact proposal selected on `:8005` without overwriting it; pass `--pick <id|kind>` only if explicitly requested).
    - **CRITICAL**: NEVER translate, shorten, summarize, or rewrite the `:8005` proposal — whether it is in **French (`fr`)** or **English (`en`)**, keep 100% of the proposal text and continue in that same language!
    - Read `src/episodes/<slug>/episode.json` via `whatif_read_file` and set `"defaultSet"` to a clean short `place()` recipe slug (`"classroom"`, `"living"`, `"hospital"`, `"corridor"`, `"auditorium"`, `"street"`, `"office"`, `"bedroom"`, `"restaurant"`, etc.) via `whatif_write_file` (preserving `script`, `lang`, `voice`, `title`, and `aspect`).
 3. **If standalone (no `:8005` video ID)**:
@@ -30,7 +30,7 @@ Never stop halfway to ask "should I continue?". Run every step in order until `<
 ### 2. Voice, Agent-Directed Cut (`whatif_plan_shots`) & Timeline Plan
 1. `whatif_run { episode: "<slug>", step: "voice" }` (do **NOT** pass `--force`: it automatically picks **Léa** or **Hugo** from the FR/EN script content, reuses matching `:8005` audio, aligns word timestamps via Deepgram in `fr` or `en`, and returns the indexed spoken words `[0@0.0s] ...` right in the output!).
 2. **Direct the cut, atmosphere, locations, FX & SFX yourself** via `whatif_plan_shots` (replaces brittle Python keyword heuristics and builds `timeline.json` automatically):
-   - Short episodes (≤ 280 words): call `whatif_plan_shots({ episode: "<slug>", mood, time, music, cutBefore?, defaultSet, shots: [{ fromWord: 0, set, size, view?, move?, look?, fx?, sfx? }, ...] })` in ONE call!
+   - Short episodes (≤ 280 words): call `whatif_plan_shots({ episode: "<slug>", mood, time, defaultSet, shots: [{ fromWord: 0, set, size, view?, move?, look?, fx?, sfx? }, ...] })` in ONE call! (Music is OFF by default — omit `music` unless explicitly requested.)
    - Long episodes (> 280 words / 3–15 min): cut window-by-window (~200 words) using `finalize: false` on earlier windows (the tool automatically returns the next window's indexed words, or fetch any window via `whatif_shot_words { episode, mode: "script", window }`) and `append: true, finalize: true` on the final window.
    - Use library SFX clip names OR custom ElevenLabs SFX prompts (`{ at: "+6", clip: "custom_slug", prompt: "...", secs: 1.2, vol: 0.24 }`). *(Legacy 1-click fallback: `whatif_run { step: "shotlist" }` + `whatif_run { step: "plan" }` remain available if explicitly requested.)*
 3. Call `whatif_episode_pin { episode: "<slug>", includeEngineDigest: true }` and `whatif_shot_words { episode: "<slug>" }` to read the language lock (`fr`/`en`), narrator gender/POV lock (`first` vs `third`), exact `word@frame` timings per shot, and every shot's `len / size / view / accent / look`.

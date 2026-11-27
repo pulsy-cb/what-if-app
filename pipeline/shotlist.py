@@ -1538,8 +1538,8 @@ def main() -> int:
     ep["time"] = story_time
     # Tight 0.25s tail (instead of plan.py's 0.9s dead air) keeps Short retention strong right to the last frame
     ep.setdefault("tail", 0.25)
-    # Adaptive subtle underscore bed on by default for new episodes (explicit `"music": false` turns it off)
-    ep.setdefault("music", True)
+    # Music is OFF by default for new episodes (explicit `"music": true` enables an underscore bed)
+    ep.setdefault("music", False)
     ep["shots"] = shots
     ep["edit"] = edit
     last_id = shots[-1]["id"]

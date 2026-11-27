@@ -270,7 +270,7 @@ export function episodeAudit(episode: any, slug: string): string | null {
   }
   const fullText = script.map((b: any) => String(b?.text ?? '')).join(' ');
   if (/\bTODO\b/i.test(fullText)) {
-    return `episode.json.script still contains "TODO": write the complete narration (or run whatif_run { step: "source", args: ["--pick", "hook", "--apply"] }) before running the pipeline.`;
+    return `episode.json.script still contains "TODO": write the complete narration (or run whatif_run { step: "source", args: ["--apply"] }) before running the pipeline.`;
   }
 
   const scriptWords = countScriptWords(script);
@@ -278,7 +278,7 @@ export function episodeAudit(episode: any, slug: string): string | null {
   if (hasSourceVideo && sourceWords >= 40 && scriptWords < Math.floor(sourceWords * 0.75)) {
     return (
       `episode.json.script (${scriptWords} words) is under 75 % of the :8005 proposal (${sourceWords} words): a correction keeps the story, it does not cut it. ` +
-      `Restore the full narration of out/${slug}/source.fr.md with whatif_run { episode: "${slug}", step: "source", args: ["--pick", "hook", "--apply"] }, ` +
+      `Restore the full narration of out/${slug}/source.fr.md with whatif_run { episode: "${slug}", step: "source", args: ["--apply"] }, ` +
       `then correct it inside the bounds of whatif_run { step: "script" }.`
     );
   }

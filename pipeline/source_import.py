@@ -142,7 +142,7 @@ def main(argv: List[str]) -> int:
         proj.result(ok=False, error="no video id: pass --video <video_id> or set source.videoId in episode.json")
         return 2
 
-    want = proj.arg(argv, "--pick") or proj.arg(argv, "--proposal") or "hook"
+    want = proj.arg(argv, "--pick") or proj.arg(argv, "--proposal")
     script_mode = proj.arg(argv, "--script-mode", "elevenlabs") or "elevenlabs"
     # Try the requested model first, then fallback models on :8005 if a provider is temporarily out of quota
     primary_model = proj.arg(argv, "--model") or os.environ.get("WHATIF_NARRATION_MODEL") or "deepseek/deepseek-v4-flash-0731"
@@ -239,10 +239,13 @@ def main(argv: List[str]) -> int:
     pool = usable(proposals)
     chosen = pick(pool, want)
     fell_back = False
-    if chosen is None and want:
-        # nouveau may only have a plain French translation for this video: a wanted *kind* is a preference,
-        # not a requirement — but NEVER fall back to `proposals` (which may contain English `source_transcript`).
-        chosen = pick(pool, None) or (pool[0] if pool else None)
+    if chosen is None:
+        # Realistic fallback ONLY when the requested kind is absent or no proposal has is_selected=True.
+        # NEVER fall back to raw `proposals` (which may contain English `source_transcript`).
+        if want:
+            chosen = pick(pool, None) or (pool[0] if pool else None)
+        else:
+            chosen = pick(pool, "hook") or (pool[0] if pool else None)
         fell_back = chosen is not None
     if chosen is None:
         proj.result(ok=False, error="no French proposal available", videoId=video_id,
@@ -270,11 +273,7 @@ def main(argv: List[str]) -> int:
     }
 
     if chosen is not None:
-        if chosen.get("id") is not None:
-            try:
-                nv.select_proposal(str(video_id), chosen.get("id"))
-            except NouveauError as e:
-                print(f"[source] select failed ({e}); keeping text anyway", file=sys.stderr)
+        # Respect the exact user selection on :8005 without mutating server-side selection state.
         raw_translation = str(chosen.get("translation") or "").strip()
         detected_lang = detect_text_language(f"{chosen.get('title') or title}\n{raw_translation}")
         text = clean_french_spacing(raw_translation) if detected_lang == "fr" else raw_translation
