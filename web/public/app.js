@@ -1,7 +1,8 @@
 // What If Studio — Slack-inspired frontend. Zero framework, zero build step.
 
 const S = {
-  token: localStorage.getItem('whatif.token') || '',
+  authenticated: false,
+  authRequired: true,
   theme: document.documentElement.dataset.theme || 'dark',
   search: '',
   showArchivedProjects: false,
@@ -182,12 +183,11 @@ $('#lightbox')?.addEventListener('click', (e) => {
 // ------------------------------------------------------------------ API
 async function api(path, opts = {}) {
   const url = new URL(path, location.origin);
-  if (S.token) url.searchParams.set('token', S.token);
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...opts,
     headers: {
       'content-type': 'application/json',
-      ...(S.token ? { 'x-whatif-token': S.token } : {}),
       ...(opts.headers || {}),
     },
   });
@@ -197,7 +197,9 @@ async function api(path, opts = {}) {
       const body = await res.json();
       if (body.error) msg = body.error;
     } catch {}
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   return res.status === 204 ? null : res.json();
 }
@@ -206,7 +208,6 @@ function fileUrl(rel) {
   const url = new URL('/api/file', location.origin);
   url.searchParams.set('project', S.project?.id ?? '');
   url.searchParams.set('path', rel);
-  if (S.token) url.searchParams.set('token', S.token);
   return url.toString();
 }
 
@@ -894,7 +895,6 @@ async function loadDeliverables() {
   if (gen !== S.delivGen || S.project?.id !== projId) return;
   const artifactUrl = (p) => {
     const u = new URL(`/api/file?project=${encodeURIComponent(projId)}&path=${encodeURIComponent(p)}`, location.origin);
-    if (S.token) u.searchParams.set('token', S.token);
     return u;
   };
   const finals = files.filter((f) => /-final\.mp4$/.test(f.name)).slice(0, 2);
@@ -1049,9 +1049,8 @@ async function selectThread(thread) {
 
 function connect(threadId, sinceSeq = 0) {
   const url = new URL(`/api/threads/${threadId}/events`, location.origin);
-  if (S.token) url.searchParams.set('token', S.token);
   if (sinceSeq > 0) url.searchParams.set('since', String(sinceSeq));
-  const es = new EventSource(url);
+  const es = new EventSource(url, { withCredentials: true });
   S.es = es;
   const on = (type, fn) =>
     es.addEventListener(type, (e) => {
@@ -1637,8 +1636,58 @@ function renderCatalogStatusBanner(s) {
   }
 }
 
+function setSettingsAuthMode(mode, statusMsg = '') {
+  const dlg = $('#settings');
+  if (dlg) dlg.dataset.authMode = mode;
+  const isLogin = mode === 'login';
+  if ($('#s-provider-fields')) $('#s-provider-fields').hidden = isLogin;
+  if ($('#s-refresh-models')) $('#s-refresh-models').hidden = isLogin;
+  if ($('#s-logout')) $('#s-logout').hidden = isLogin || !S.authRequired;
+  if ($('#s-save')) $('#s-save').textContent = isLogin ? 'Se connecter' : 'Enregistrer';
+  if ($('#s-token')) {
+    $('#s-token').value = '';
+    $('#s-token').placeholder = isLogin
+      ? "Saisir le token d'accès (.auth-token ou WHATIF_AUTH_TOKEN)"
+      : '(session active — laisser vide pour conserver)';
+  }
+  const st = $('#s-auth-status');
+  if (st) {
+    st.hidden = !statusMsg;
+    st.textContent = statusMsg;
+  }
+}
+
 async function openSettings() {
-  const s = await api('/api/settings');
+  let authRequired = S.authRequired;
+  try {
+    const authStatus = await api('/api/auth/status');
+    authRequired = Boolean(authStatus?.authRequired);
+    S.authRequired = authRequired;
+    S.authenticated = Boolean(authStatus?.authenticated);
+  } catch {
+    /* fall through to /api/settings check */
+  }
+
+  let s;
+  try {
+    s = await api('/api/settings');
+    S.authenticated = true;
+  } catch (err) {
+    if (err?.status === 401) {
+      S.authenticated = false;
+      setSettingsAuthMode(
+        'login',
+        "Authentification requise : saisis le token d'accès du serveur (fichier .auth-token ou WHATIF_AUTH_TOKEN).",
+      );
+      const dlg = $('#settings');
+      if (dlg && !dlg.open) dlg.showModal();
+      $('#s-token')?.focus();
+      return;
+    }
+    throw err;
+  }
+
+  setSettingsAuthMode('settings', '');
   S.settings = s;
   S.presets = s.presets || S.presets;
   S.modelsByProvider = {};
@@ -1666,7 +1715,6 @@ async function openSettings() {
           : s.hasKey
             ? '(clé enregistrée)'
             : 'sk-…';
-  $('#s-token').value = S.token;
   syncSettingsApiKeyVisibility();
   renderCatalogStatusBanner(s);
 
@@ -1694,7 +1742,8 @@ async function openSettings() {
       : 'Binaire agy non détecté dans le conteneur : vérifie ~/.local/bin/agy.';
   }
   $('#s-skill').textContent = `skill : ${s.skillDir || 'introuvable (WHATIF_SKILL_DIR)'}`;
-  $('#settings').showModal();
+  const dlg = $('#settings');
+  if (dlg && !dlg.open) dlg.showModal();
 
   await Promise.all([
     syncModelControl(s.provider, 'agent', $('#s-model-select'), $('#s-model'), s.model),
@@ -1757,10 +1806,41 @@ $('#settings').addEventListener('click', (e) => {
 
 $('#s-save').addEventListener('click', async (e) => {
   e.preventDefault();
-  if ($('#s-theme')) applyTheme($('#s-theme').value);
+  const dlg = $('#settings');
+  const mode = dlg?.dataset.authMode || 'settings';
   const token = $('#s-token').value.trim();
-  S.token = token;
-  localStorage.setItem('whatif.token', token);
+
+  // Login or session token rotation via HttpOnly server-side session cookie (never stored in localStorage)
+  if (mode === 'login' || token.length > 0) {
+    if (!token) {
+      setSettingsAuthMode('login', "Saisis le token d'accès pour te connecter.");
+      $('#s-token')?.focus();
+      return;
+    }
+    try {
+      await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      });
+    } catch (err) {
+      $('#s-token').value = '';
+      setSettingsAuthMode(mode, `Authentification refusée (${err?.status || 'erreur'}) : vérifie le token d'accès.`);
+      $('#s-token')?.focus();
+      return;
+    }
+    $('#s-token').value = '';
+    try {
+      localStorage.removeItem('whatif.token');
+    } catch {}
+    S.authenticated = true;
+    if (mode === 'login') {
+      dlg?.close();
+      await hydrateAuthenticatedWorkspace();
+      return;
+    }
+  }
+
+  if ($('#s-theme')) applyTheme($('#s-theme').value);
   const prov = $('#s-provider').value;
   const revProv = $('#s-rev-provider')?.value || prov;
   const revPreset = S.presets[revProv];
@@ -1778,12 +1858,41 @@ $('#s-save').addEventListener('click', async (e) => {
       apiKey: $('#s-key').value,
     }),
   });
-  $('#settings').close();
+  dlg?.close();
   const s = await api('/api/settings');
   S.settings = s;
   S.presets = s.presets || S.presets;
   $('#model').textContent = formatModelSummary(s);
   await loadProjects();
+});
+
+$('#s-logout')?.addEventListener('click', async () => {
+  try {
+    await api('/api/auth/logout', { method: 'POST', body: '{}' });
+  } catch {
+    /* ignore */
+  }
+  try {
+    localStorage.removeItem('whatif.token');
+  } catch {}
+  S.authenticated = false;
+  S.settings = null;
+  S.projects = [];
+  S.project = null;
+  S.threads = [];
+  S.thread = null;
+  if (S.es) {
+    S.es.close();
+    S.es = null;
+  }
+  $('#settings')?.close();
+  $('#projects').innerHTML = '';
+  $('#threads').innerHTML = '';
+  $('#model').textContent = 'connexion requise';
+  messagesBox().innerHTML = '';
+  messagesBox().append(
+    el('div', { class: 'think-row', text: "Déconnecté. Ouvre ⚙ pour saisir le token d'accès." }),
+  );
 });
 
 // ---- Per-project model dialog
@@ -1890,26 +1999,43 @@ $('#pm-save')?.addEventListener('click', async (e) => {
 });
 
 // ------------------------------------------------------------------ boot
+async function hydrateAuthenticatedWorkspace() {
+  const s = await api('/api/settings');
+  S.authenticated = true;
+  S.settings = s;
+  S.presets = s.presets || S.presets;
+  $('#model').textContent = formatModelSummary(s);
+  if (!s.skillDir) $('#model').title = 'WHATIF_SKILL_DIR introuvable : le scaffold et les scripts ne marcheront pas';
+  await loadProjects();
+  if (S.projects.length) {
+    const savedId = localStorage.getItem('whatif.lastProject');
+    const ordered = sortedProjects(S.projects);
+    const initial =
+      ordered.find((p) => p.id === savedId && !p.archived_at) ||
+      ordered.find((p) => !p.archived_at) ||
+      ordered[0];
+    await selectProject(initial);
+  } else {
+    renderEmptyWorkspace();
+  }
+}
+
 (async function boot() {
+  // Never keep auth tokens in localStorage (clean up any legacy value from older builds)
   try {
-    const s = await api('/api/settings');
-    S.settings = s;
-    S.presets = s.presets || S.presets;
-    $('#model').textContent = formatModelSummary(s);
-    if (!s.skillDir) $('#model').title = 'WHATIF_SKILL_DIR introuvable : le scaffold et les scripts ne marcheront pas';
-    await loadProjects();
-    if (S.projects.length) {
-      const savedId = localStorage.getItem('whatif.lastProject');
-      const ordered = sortedProjects(S.projects);
-      const initial =
-        ordered.find((p) => p.id === savedId && !p.archived_at) ||
-        ordered.find((p) => !p.archived_at) ||
-        ordered[0];
-      await selectProject(initial);
-    } else {
-      renderEmptyWorkspace();
-    }
+    localStorage.removeItem('whatif.token');
+  } catch {}
+  try {
+    const st = await api('/api/auth/status');
+    S.authRequired = Boolean(st?.authRequired);
+    S.authenticated = Boolean(st?.authenticated);
+  } catch {
+    /* ignore */
+  }
+  try {
+    await hydrateAuthenticatedWorkspace();
   } catch (e) {
+    S.authenticated = false;
     messagesBox().append(
       el('div', { class: 'think-row', text: `Connexion impossible : ${e.message}. Si le serveur exige un token, ouvre ⚙.` }),
     );

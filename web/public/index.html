@@ -210,45 +210,49 @@
           </div>
           <p class="muted small">Les listes de modèles sont récupérées directement auprès de chaque fournisseur (abonnement AGY, Codex ou API personnalisée).</p>
         </div>
-        <label>Apparence
-          <select id="s-theme">
-            <option value="dark">Sombre (Slack Dark)</option>
-            <option value="light">Clair (Slack Light)</option>
-          </select>
-        </label>
-        <div class="form-grid-2">
-          <label>Fournisseur Agent (défaut)
-            <select id="s-provider"></select>
+        <div id="s-provider-fields">
+          <label>Apparence
+            <select id="s-theme">
+              <option value="dark">Sombre (Slack Dark)</option>
+              <option value="light">Clair (Slack Light)</option>
+            </select>
           </label>
-          <label>Modèle Agent (défaut)
-            <select id="s-model-select" hidden></select>
-            <input id="s-model" placeholder="gpt-6.1-terra" />
+          <div class="form-grid-2">
+            <label>Fournisseur Agent (défaut)
+              <select id="s-provider"></select>
+            </label>
+            <label>Modèle Agent (défaut)
+              <select id="s-model-select" hidden></select>
+              <input id="s-model" placeholder="gpt-6.1-terra" />
+            </label>
+          </div>
+          <div class="form-grid-2">
+            <label>Fournisseur Reviewer (défaut)
+              <select id="s-rev-provider"></select>
+            </label>
+            <label>Modèle Reviewer (défaut)
+              <select id="s-rev-model-select" hidden></select>
+              <input id="s-rev-model" placeholder="gpt-6.1-sol" />
+            </label>
+          </div>
+          <label id="s-baseurl-wrap">Base URL Agent
+            <input id="s-baseurl" placeholder="https://api.openai.com/v1" />
           </label>
+          <label id="s-key-wrap">Clé API (inutile pour codex et agy)
+            <input id="s-key" type="password" placeholder="(inchangée)" autocomplete="off" />
+          </label>
+          <p id="s-catalog-status" class="info-callout small" hidden></p>
+          <p id="s-env-status" class="info-callout small" hidden></p>
+          <p id="s-codex-status" class="info-callout small" hidden></p>
+          <p id="s-agy-status" class="info-callout small" hidden></p>
+          <p id="s-skill" class="muted small"></p>
         </div>
-        <div class="form-grid-2">
-          <label>Fournisseur Reviewer (défaut)
-            <select id="s-rev-provider"></select>
-          </label>
-          <label>Modèle Reviewer (défaut)
-            <select id="s-rev-model-select" hidden></select>
-            <input id="s-rev-model" placeholder="gpt-6.1-sol" />
-          </label>
-        </div>
-        <label id="s-baseurl-wrap">Base URL Agent
-          <input id="s-baseurl" placeholder="https://api.openai.com/v1" />
+        <label>Token d'accès serveur
+          <input id="s-token" type="password" placeholder="(saisir le token d'accès)" autocomplete="off" />
         </label>
-        <label id="s-key-wrap">Clé API (inutile pour codex et agy)
-          <input id="s-key" type="password" placeholder="(inchangée)" autocomplete="off" />
-        </label>
-        <label>Token d'accès serveur (facultatif)
-          <input id="s-token" type="password" placeholder="(facultatif)" autocomplete="off" />
-        </label>
-        <p id="s-catalog-status" class="info-callout small" hidden></p>
-        <p id="s-env-status" class="info-callout small" hidden></p>
-        <p id="s-codex-status" class="info-callout small" hidden></p>
-        <p id="s-agy-status" class="info-callout small" hidden></p>
-        <p id="s-skill" class="muted small"></p>
+        <p id="s-auth-status" class="info-callout small" hidden></p>
         <menu>
+          <button id="s-logout" type="button" class="ghost" hidden>Se déconnecter</button>
           <button value="cancel" class="ghost">Annuler</button>
           <button id="s-save" value="save" class="primary">Enregistrer</button>
         </menu>

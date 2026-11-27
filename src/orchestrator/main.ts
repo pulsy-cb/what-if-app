@@ -90,6 +90,44 @@ function hasCrossSiteFetch(req: http.IncomingMessage): boolean {
   return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'cross-site';
 }
 
+const SESSION_COOKIE_NAME = 'whatif_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_SESSIONS = 256;
+
+function readSessionCookie(req: http.IncomingMessage): string {
+  const raw = Array.isArray(req.headers.cookie) ? req.headers.cookie.join('; ') : String(req.headers.cookie ?? '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    if (name === SESSION_COOKIE_NAME) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return '';
+}
+
+function isHttpsRequest(req: http.IncomingMessage): boolean {
+  if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted) return true;
+  const proto = Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'][0]
+    : req.headers['x-forwarded-proto'];
+  return typeof proto === 'string' && proto.split(',')[0]!.trim().toLowerCase() === 'https';
+}
+
+function formatSessionCookie(value: string, req: http.IncomingMessage, maxAgeSec: number): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${value}`,
+    'HttpOnly',
+    'Path=/',
+    'SameSite=Strict',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isHttpsRequest(req)) parts.push('Secure');
+  return parts.join('; ');
+}
+
 function ensureLocalSecretFile(dataRoot: string, filename: string): string {
   const tokenPath = path.join(dataRoot, filename);
   try {
@@ -233,7 +271,45 @@ export function createApp(config: Config = loadConfig()): App {
     (!config.allowSharedMcpReview ? ensureLocalSecretFile(config.dataRoot, '.mcp-reviewer-token') : null);
   const requiresAuthByConfig = !isLoopbackHost(config.host) || (config.allowedOrigins?.length ?? 0) > 0;
 
-  const authorised = (url: URL, req: http.IncomingMessage): boolean => {
+  const sessions = new Map<string, { createdAt: number; expiresAt: number }>();
+
+  const pruneSessions = (now = Date.now()) => {
+    for (const [sid, s] of sessions) {
+      if (s.expiresAt <= now) sessions.delete(sid);
+    }
+    while (sessions.size >= MAX_SESSIONS) {
+      const oldest = sessions.keys().next().value;
+      if (!oldest) break;
+      sessions.delete(oldest);
+    }
+  };
+
+  const isValidSessionCookie = (req: http.IncomingMessage): boolean => {
+    const sid = readSessionCookie(req);
+    if (!sid || sid.length < 32) return false;
+    const entry = sessions.get(sid);
+    if (!entry) return false;
+    if (entry.expiresAt <= Date.now()) {
+      sessions.delete(sid);
+      return false;
+    }
+    return true;
+  };
+
+  const hasSameOriginSignal = (req: http.IncomingMessage, originHeader: string | undefined, hostHeader: string | undefined): boolean => {
+    if (hasCrossSiteFetch(req)) return false;
+    if (originHeader && isAllowedOrigin(originHeader, hostHeader)) return true;
+    const sfs = Array.isArray(req.headers['sec-fetch-site']) ? req.headers['sec-fetch-site'][0] : req.headers['sec-fetch-site'];
+    return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'same-origin';
+  };
+
+  const checkAuth = (
+    url: URL,
+    req: http.IncomingMessage,
+    method: string,
+    originHeader: string | undefined,
+    hostHeader: string | undefined,
+  ): { ok: boolean; status: 200 | 401 | 403; error?: string } => {
     const proxied =
       hasProxyForwardHeaders(req) ||
       !isLoopbackRemoteAddress(req) ||
@@ -241,19 +317,34 @@ export function createApp(config: Config = loadConfig()): App {
       hasNonLoopbackReferer(req) ||
       hasCrossSiteFetch(req);
     if (!effectiveAuthToken) {
-      if (requiresAuthByConfig || proxied) return false;
-      return true;
+      if (requiresAuthByConfig || proxied) return { ok: false, status: 401, error: 'unauthorized' };
+      return { ok: true, status: 200 };
     }
     // Proxied/tunnelled requests require an explicit configured WHATIF_AUTH_TOKEN (never local file fallback).
-    if (proxied && !config.authToken) return false;
+    if (proxied && !config.authToken) return { ok: false, status: 401, error: 'unauthorized' };
     const header = String(req.headers['x-whatif-token'] ?? '');
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const qToken = url.searchParams.get('token') ?? '';
-    return (
+    const tokenAuthed =
       (header.length > 0 && safeTokenEqual(header, effectiveAuthToken)) ||
       (bearer.length > 0 && safeTokenEqual(bearer, effectiveAuthToken)) ||
-      (qToken.length > 0 && safeTokenEqual(qToken, effectiveAuthToken))
-    );
+      (qToken.length > 0 && safeTokenEqual(qToken, effectiveAuthToken));
+    if (tokenAuthed) return { ok: true, status: 200 };
+
+    if (isValidSessionCookie(req)) {
+      const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+      if (isMutation && !hasSameOriginSignal(req, originHeader, hostHeader)) {
+        return { ok: false, status: 403, error: 'csrf check failed' };
+      }
+      return { ok: true, status: 200 };
+    }
+    return { ok: false, status: 401, error: 'unauthorized' };
+  };
+
+  const authorised = (url: URL, req: http.IncomingMessage): boolean => {
+    const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
+    const hostHeader = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
+    return checkAuth(url, req, req.method ?? 'GET', originHeader, hostHeader).ok;
   };
 
   const authenticateMcp = (
@@ -314,12 +405,72 @@ export function createApp(config: Config = loadConfig()): App {
           // Public liveness probe: expose zero filesystem paths or runtime versions when unauthenticated
           return json(res, 200, { ok: true });
         }
+        if (pathname === '/api/auth/status' && method === 'GET') {
+          const authRes = checkAuth(url, req, method, originHeader, hostHeader);
+          return json(res, 200, { authenticated: authRes.ok, authRequired: Boolean(effectiveAuthToken) });
+        }
+        if (pathname === '/api/auth/login' && method === 'POST') {
+          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site login blocked' });
+          const proxied =
+            hasProxyForwardHeaders(req) ||
+            !isLoopbackRemoteAddress(req) ||
+            hasNonLoopbackOrigin(req) ||
+            hasNonLoopbackReferer(req);
+          if (proxied && !config.authToken) return json(res, 401, { error: 'unauthorized' });
+          if (!effectiveAuthToken) {
+            if (requiresAuthByConfig || proxied) return json(res, 401, { error: 'unauthorized' });
+            return json(res, 200, { ok: true, authenticated: true });
+          }
+          let body: any;
+          try {
+            body = await readJson(req);
+          } catch {
+            return json(res, 400, { error: 'invalid json' });
+          }
+          const submitted = typeof body?.token === 'string' ? body.token.trim() : '';
+          if (!submitted || !safeTokenEqual(submitted, effectiveAuthToken)) {
+            return json(res, 401, { error: 'invalid token' });
+          }
+          const prevSid = readSessionCookie(req);
+          if (prevSid) sessions.delete(prevSid);
+          pruneSessions();
+          const sid = crypto.randomBytes(32).toString('hex');
+          const now = Date.now();
+          sessions.set(sid, { createdAt: now, expiresAt: now + SESSION_TTL_MS });
+          const payload = Buffer.from(JSON.stringify({ ok: true, authenticated: true }));
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': payload.length,
+            'set-cookie': formatSessionCookie(sid, req, Math.floor(SESSION_TTL_MS / 1000)),
+            'cache-control': 'no-store',
+          });
+          res.end(payload);
+          return;
+        }
+        if (pathname === '/api/auth/logout' && method === 'POST') {
+          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site logout blocked' });
+          const sid = readSessionCookie(req);
+          if (sid && !hasSameOriginSignal(req, originHeader, hostHeader)) {
+            return json(res, 403, { error: 'csrf check failed' });
+          }
+          if (sid) sessions.delete(sid);
+          const payload = Buffer.from(JSON.stringify({ ok: true, authenticated: false }));
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': payload.length,
+            'set-cookie': formatSessionCookie('', req, 0),
+            'cache-control': 'no-store',
+          });
+          res.end(payload);
+          return;
+        }
         if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
           const authMcp = authenticateMcp(req);
           if (!authMcp.ok) return json(res, 401, { error: 'unauthorized mcp request' });
           return await api(method, pathname, url, req, res, authMcp.role ?? 'coding-mcp');
         }
-        if (!authorised(url, req)) return json(res, 401, { error: 'unauthorized' });
+        const authRes = checkAuth(url, req, method, originHeader, hostHeader);
+        if (!authRes.ok) return json(res, authRes.status, { error: authRes.error ?? 'unauthorized' });
         return await api(method, pathname, url, req, res);
       }
       return serveStatic(pathname, res);
