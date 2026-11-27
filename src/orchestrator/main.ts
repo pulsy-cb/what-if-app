@@ -244,6 +244,9 @@ export function createApp(config: Config = loadConfig()): App {
         if (!isAllowedHost(hostHeader)) return json(res, 403, { error: 'forbidden host' });
         const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
         if (!isAllowedOrigin(originHeader, hostHeader)) return json(res, 403, { error: 'cross-origin request blocked' });
+        if (pathname === '/api/health' && method === 'GET') {
+          return await api(method, pathname, url, req, res);
+        }
         if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
           if (!mcpAuthorised(req)) return json(res, 401, { error: 'unauthorized mcp request' });
           return await api(method, pathname, url, req, res);

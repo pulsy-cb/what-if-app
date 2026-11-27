@@ -533,7 +533,11 @@ def main(argv: List[str]) -> int:
                 s = "".join(ch for ch in s if not unicodedata.combining(ch))
                 return re.sub(r"[^a-z0-9]", "", s)
 
-            script_toks = [_norm_tok(w) for w in script if len(_norm_tok(w)) >= 2]
+            script_toks = [
+                _norm_tok(w.get("w") if isinstance(w, dict) else w)
+                for w in script
+                if len(_norm_tok(w.get("w") if isinstance(w, dict) else w)) >= 2
+            ]
             asr_toks = [_norm_tok(str(w.get("w") or "")) for w in asr if len(_norm_tok(str(w.get("w") or ""))) >= 2]
             if len(script_toks) >= 6 and len(asr_toks) >= 6:
                 s_set = set(script_toks)

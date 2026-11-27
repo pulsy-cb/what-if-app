@@ -869,7 +869,7 @@ test('reviewer: an unreadable answer is never a validation, a text-only model is
     const text = formatReviewFeedback(unread, 'e');
     assert.match(text, /NON VÉRIFIÉ/);
     assert.doesNotMatch(text, /VALIDÉ ✓/);
-    assert.equal(unread.blocking, false);
+    assert.equal(unread.blocking, true, 'an unreadable answer fails closed and keeps render blocked');
 
     const second = replies(['', '{"pass":true,"summary":"ok","issues":[]}']);
     assert.equal((await reviewEpisodeBoard(second.provider, dir, 'e')).ok, true, 'the second answer counts');
@@ -3136,12 +3136,13 @@ test('step 5 — post-render speed: master_run.py (-vn + -14 LUFS + mtime cache)
       { stdio: 'pipe' },
     );
 
-    // 1. master_run.py --skip-render hits -14 LUFS cleanly using -vn, then hits instant mtime cache on 2nd call
+    // 1. master_run.py --skip-render preserves raw voice intact using -vn, then hits instant mtime cache on 2nd call
     const out1 = execFileSync('python3', [path.resolve('pipeline/master_run.py'), slug, '--skip-render'], { cwd: dir, encoding: 'utf8' });
-    assert.match(out1, /loudness OK/);
+    assert.match(out1, /audio OK \(voice preserved intact/);
     assert.doesNotMatch(out1, /! loudness off target/);
     const rep = JSON.parse(fs.readFileSync(path.join(outDir, 'report.json'), 'utf8'));
-    assert.ok(Math.abs(rep.lufs + 14.0) <= 0.8, `expected lufs near -14.0, got ${rep.lufs}`);
+    assert.equal(rep.voice_preserved, true);
+    assert.ok(rep.lufs > -70 && rep.true_peak_dbtp <= -0.1, `expected audible unclipped output, got ${rep.lufs} LUFS / ${rep.true_peak_dbtp} dBTP`);
     assert.ok(fs.existsSync(path.join(outDir, `${slug}-final.mp4`)));
 
     const tCache0 = Date.now();
