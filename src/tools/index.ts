@@ -1,5 +1,5 @@
 import type { JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
-import { validateSchema } from './types.js';
+import { coerceSchemaArgs, validateSchema } from './types.js';
 import { fsTools } from './fs.js';
 import { planShots } from './plan-shots.js';
 import { shotWords } from './shot-words.js';
@@ -42,7 +42,7 @@ export class ToolRegistry {
   async run(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {
     const tool = this.get(name);
     if (!tool) return { ok: false, summary: `unknown tool "${name}". Available: ${this.list().map((t) => t.name).join(', ')}` };
-    const args = (input ?? {}) as Record<string, unknown>;
+    const args = coerceSchemaArgs(tool.schema, input ?? {}) as Record<string, unknown>;
     const errors = validateSchema(tool.schema, args);
     if (tool.validate) {
       const extra = tool.validate(args);

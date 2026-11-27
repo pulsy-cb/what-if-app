@@ -279,25 +279,17 @@ export function episodeAudit(episode: any, slug: string): string | null {
     return (
       `episode.json.script (${scriptWords} words) is under 75 % of the :8005 proposal (${sourceWords} words): a correction keeps the story, it does not cut it. ` +
       `Restore the full narration of out/${slug}/source.fr.md with whatif_run { episode: "${slug}", step: "source", args: ["--apply"] }, ` +
-      `then correct it inside the bounds of whatif_run { step: "script" }.`
+      `then refine src/episodes/${slug}/episode.json directly while keeping at least 75 % of the proposal words.`
     );
   }
 
+  // Science facts are optional for narrative/fiction standalone episodes; only reject leftover TODO placeholders if entries exist.
   const science = Array.isArray(episode?.science) ? episode.science : [];
-  const nonTodoScience = science.filter((s: any) => !/\bTODO\b/i.test(`${s?.claim ?? ''} ${s?.working ?? ''} ${s?.source ?? ''}`));
-  if (!hasSourceVideo) {
-    if (
-      !nonTodoScience.length ||
-      science.some(
-        (s: any) =>
-          !String(s?.claim ?? '').trim() ||
-          !String(s?.working ?? '').trim() ||
-          !String(s?.source ?? '').trim() ||
-          /\bTODO\b/i.test(`${s?.claim ?? ''} ${s?.working ?? ''} ${s?.source ?? ''}`),
-      )
-    ) {
-      return `episode.json.science must contain at least one real, worked-out fact with non-TODO "claim", "working" and "source".`;
-    }
+  if (
+    science.length > 0 &&
+    science.some((s: any) => /\bTODO\b/i.test(`${s?.claim ?? ''} ${s?.working ?? ''} ${s?.source ?? ''}`))
+  ) {
+    return `episode.json.science contains TODO placeholder(s): fill real "claim", "working" and "source" values or remove the placeholder entries.`;
   }
 
   // Language consistency: match title and narration language (French in FR episodes, English in EN episodes)

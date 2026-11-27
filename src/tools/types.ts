@@ -55,6 +55,60 @@ export type JsonSchema = {
   additionalProperties?: boolean;
 };
 
+/**
+ * Coerce JSON-stringified objects/arrays into real JS values when the tool schema expects an object or array
+ * (common LLM tool-call quirk for `plan_shots` and `stage_shots`). Leaves malformed JSON untouched so
+ * `validateSchema` reports a clear error.
+ */
+export function coerceSchemaArgs(schema: JsonSchema, value: unknown): unknown {
+  if (!schema || typeof schema !== 'object' || value === undefined || value === null) return value;
+
+  let cur = value;
+  if (typeof cur === 'string') {
+    const trimmed = cur.trim();
+    if (schema.type === 'array' && trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) cur = parsed;
+      } catch {
+        /* leave as string for validateSchema to reject */
+      }
+    } else if (schema.type === 'object' && trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cur = parsed;
+      } catch {
+        /* leave as string for validateSchema to reject */
+      }
+    } else if (!schema.type && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') cur = parsed;
+      } catch {
+        /* leave as plain string (e.g. shorthand fx kind or clip name) */
+      }
+    }
+  }
+
+  if (schema.type === 'object' && cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    const src = cur as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...src };
+    for (const [key, sub] of Object.entries(schema.properties ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(src, key) && src[key] !== undefined) {
+        out[key] = coerceSchemaArgs(sub, src[key]);
+      }
+    }
+    return out;
+  }
+
+  if (schema.type === 'array' && Array.isArray(cur)) {
+    if (!schema.items) return cur;
+    return cur.map((item) => coerceSchemaArgs(schema.items!, item));
+  }
+
+  return cur;
+}
+
 /** Minimal JSON Schema validation: enough for tool inputs, no dependency, no surprises. */
 export function validateSchema(schema: JsonSchema, value: unknown, path = '$'): string[] {
   const errors: string[] = [];

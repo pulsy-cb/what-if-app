@@ -590,6 +590,7 @@ export type PlanShotsArgs = {
   episode: string;
   append?: boolean;
   finalize?: boolean;
+  force?: boolean;
   mood?: EpisodeMood;
   time?: EpisodeTime;
   music?: MusicBed | boolean;
@@ -616,6 +617,7 @@ export const planShots: Tool = {
       episode: { type: 'string', description: 'Episode slug (e.g. "my-story").' },
       append: { type: 'boolean', description: 'For long videos (>280 words): true to append the next window of shots onto the previous batch.' },
       finalize: { type: 'boolean', description: 'Build timeline.json and run full-episode pace validation (default true; pass false on intermediate windows of a long video).' },
+      force: { type: 'boolean', description: 'Explicitly allow overwriting an already-staged episode (otherwise non-append plan_shots refuses to wipe existing stage cards & sound direction).' },
       mood: { type: 'string', enum: [...VALID_MOODS], description: 'Story emotional tone (decides ambience and optional music bed when music is explicitly enabled).' },
       time: { type: 'string', enum: [...VALID_TIMES], description: 'Story time of day (day | dusk | night).' },
       music: {
@@ -696,6 +698,20 @@ export const planShots: Tool = {
     const want = rhythmLimits(totalDurSec, aspect);
     const isAppend = Boolean(input.append);
     const shouldFinalize = input.finalize !== false;
+
+    // Protect already-staged episodes from accidental reset when re-running plan_shots without append
+    if (!isAppend && !input.force && Array.isArray(ep.shots)) {
+      const stagedCount = ep.shots.filter((s: any) => s?.stage && typeof s.stage === 'object').length;
+      if (stagedCount > 0) {
+        return {
+          ok: false,
+          summary:
+            `plan_shots refused: episode "${slug}" already has ${stagedCount} staged shot card(s) in episode.json. ` +
+            `Re-running plan_shots without append: true would wipe staging cards and sound settings. ` +
+            `Use stage_shots to adjust individual shots, or pass force: true to intentionally overwrite the whole plan.`,
+        };
+      }
+    }
 
     // Gather existing shots if appending a long-video window
     type DraftShot = PlanShotInput & { _existingId?: string; _existingEdit?: any; _existingShot?: any };
