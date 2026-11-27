@@ -107,6 +107,12 @@ const git: Tool = {
       case 'restore': {
         if (!input.path) return { ok: false, summary: 'restore needs a path' };
         const rel = relOf(ctx.projectRoot, safeJoin(ctx.projectRoot, input.path));
+        if (
+          /^out\/[^/]+\/(?:review\.json|\.review-pack\.json|DEFAUTS-NON-CORRIGES\.md|opening\/|sheets\/opening\.json)$/i.test(rel) ||
+          /(^|\/)\.(?:env|auth-token|mcp-token|mcp-reviewer-token|verdict-key|review-state|review-packs|owner-invites\.db)/i.test(rel)
+        ) {
+          return { ok: false, summary: `git restore refused: "${rel}" is managed exclusively by the server.` };
+        }
         // Since checkpoints are taken BEFORE mutating tools, uncommitted edits on `rel` can be restored from HEAD;
         // if the working copy is already clean and HEAD~1 exists, restore from HEAD~1.
         const dirty = await run(['status', '--porcelain', '--', rel]);

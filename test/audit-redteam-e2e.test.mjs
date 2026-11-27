@@ -513,8 +513,44 @@ process.stdout.write('RESULT_JSON:' + JSON.stringify({ ok: true }) + '\\n');
       assert.equal(capSfx.env.WHATIF_API_KEY, null);
       assert.equal(capSfx.env.WHATIF_AUTH_TOKEN, null);
 
-      // 6d. Real `whatif_run` render (LOCAL mode) -> spawns `npx remotion render ...` with ZERO secrets!
+      // 6d. Real `whatif_run` render requires an authoritative signed verdict (fails closed before review, succeeds from staging snapshot after review)
+      const { ReviewVerdictStore, computeFullReviewEvidence } = await import('../dist/orchestrator/review-verdicts.js');
       process.env.WHATIF_RENDER = 'local';
+      const rUnreviewed = await reg.run('whatif_run', { episode: slug, step: 'render' }, runCtx);
+      assert.equal(rUnreviewed.ok, false, 'whatif_run render must fail closed without authoritative verdict');
+
+      const verdictStore = new ReviewVerdictStore({ dataRoot: tmpDir });
+      try {
+        const ev = computeFullReviewEvidence(proj, slug);
+        verdictStore.saveAuthoritativeVerdict({
+          version: 2,
+          projectId: slug,
+          episode: slug,
+          ok: true,
+          pass: true,
+          blocking: false,
+          timedOut: false,
+          round: 1,
+          mode: 'global',
+          model: 'mock-reviewer',
+          sourceRole: 'server-reviewer',
+          roleSeparationEnforced: true,
+          summary: 'Signed verdict for subprocess env isolation check.',
+          issues: [],
+          strikes: {},
+          gaveUpOn: [],
+          reopened: false,
+          sawImages: true,
+          evidenceHash: ev.evidenceHash,
+          renderContentHash: ev.renderContentHash,
+          boardEvidenceHash: ev.boardEvidenceHash,
+          createdAt: new Date().toISOString(),
+        });
+      } finally {
+        verdictStore.close();
+      }
+
+      // Real `whatif_run` render (LOCAL mode) -> spawns `npx remotion render ...` with ZERO secrets!
       const rLocal = await reg.run('whatif_run', { episode: slug, step: 'render' }, runCtx);
       assert.equal(rLocal.ok, true, rLocal.summary);
       const capLocal = readLastCapture();

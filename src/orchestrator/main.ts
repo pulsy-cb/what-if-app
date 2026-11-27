@@ -14,6 +14,12 @@ import {
   isValidInviteTokenFormat,
   normalizeExactOrigin,
 } from './invites.js';
+import {
+  REVIEW_STATE_DIRNAME,
+  REVIEW_VERDICTS_DB_FILENAME,
+  REVIEW_VERDICT_KEY_FILENAME,
+  ReviewVerdictStore,
+} from './review-verdicts.js';
 import { defaultRegistry, type ToolContext, type ToolRegistry } from '../tools/index.js';
 import {
   clearProvidersCatalogCache,
@@ -296,6 +302,7 @@ export type App = {
   server: http.Server;
   db: Db;
   invites: OwnerInviteStore;
+  verdicts: ReviewVerdictStore;
   bus: Bus;
   config: Config;
   registry: ToolRegistry;
@@ -326,6 +333,11 @@ export function createApp(config: Config = loadConfig()): App {
 
   const db = new Db(config.dbPath);
   const invites = new OwnerInviteStore(config.dataRoot);
+  const verdicts = new ReviewVerdictStore({
+    dataRoot: config.dataRoot,
+    reviewStateDir: config.reviewStateDir,
+    verdictSecret: config.reviewVerdictSecret,
+  });
   // Expire any stale pending approvals left over from a previous crashed/restarted server process
   try {
     db.raw.prepare("UPDATE approvals SET status = 'timeout', decided_at = datetime('now') WHERE status = 'pending'").run();
@@ -449,6 +461,9 @@ export function createApp(config: Config = loadConfig()): App {
       skillDir: config.skillDir,
       log: (line) => bus.emit(threadId, 'log', { line }),
       signal,
+      reviewStateDir: verdicts.stateDir,
+      verdictStore: verdicts,
+      roleSeparationEnforced: !config.allowSharedMcpReview,
     };
   };
 
@@ -976,7 +991,7 @@ export function createApp(config: Config = loadConfig()): App {
       req.on('close', () => {
         if (!res.writableEnded) ac.abort();
       });
-      const result = await callMcpTool({ db, bus, config, registry, callerRole: mcpCallerRole }, toolName, toolArgs, ac.signal);
+      const result = await callMcpTool({ db, bus, config, registry, callerRole: mcpCallerRole, verdictStore: verdicts }, toolName, toolArgs, ac.signal);
       return json(res, 200, { ...result, dataRoot: config.dataRoot });
     }
 
@@ -1221,6 +1236,7 @@ export function createApp(config: Config = loadConfig()): App {
             config,
             registry,
             approvals,
+            verdictStore: verdicts,
             provider: () => resolveProvider(db, db.getProject(thread!.project_id)),
             reviewProvider: () => resolveReviewProvider(db, db.getProject(thread!.project_id)),
           },
@@ -1321,11 +1337,17 @@ export function createApp(config: Config = loadConfig()): App {
         baseName === '.mcp-reviewer-token' ||
         baseName === INVITE_STORE_FILENAME ||
         baseName.startsWith(`${INVITE_STORE_FILENAME}-`) ||
+        baseName === REVIEW_VERDICT_KEY_FILENAME ||
+        baseName === REVIEW_VERDICTS_DB_FILENAME ||
+        baseName.startsWith(`${REVIEW_VERDICTS_DB_FILENAME}-`) ||
         baseName === '.review-pack.json' ||
         baseName === '.modal.toml' ||
         baseName.toLowerCase() === 'providers.json' ||
         abs.split(path.sep).includes('.git') ||
-        abs.split(path.sep).includes('.review-packs')
+        abs.split(path.sep).includes('.review-packs') ||
+        abs.split(path.sep).includes(REVIEW_STATE_DIRNAME) ||
+        abs.split(path.sep).includes('.locks') ||
+        abs.split(path.sep).includes('.render-staging')
       ) {
         return json(res, 403, { error: 'forbidden path' });
       }
@@ -1387,11 +1409,12 @@ export function createApp(config: Config = loadConfig()): App {
       ]);
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    verdicts.close();
     invites.close();
     db.close();
   };
 
-  return { server, db, invites, bus, config, registry, approvals, close };
+  return { server, db, invites, verdicts, bus, config, registry, approvals, close };
 }
 
 export async function main(): Promise<void> {

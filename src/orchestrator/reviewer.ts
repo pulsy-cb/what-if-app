@@ -13,6 +13,14 @@ import {
 import { detectEpisodeLanguage, directorSizeMismatches, timedChanges } from '../tools/whatif.js';
 import { shotWordFrames } from './context.js';
 import { formatStageCards, shotCoded } from '../tools/staging.js';
+import {
+  type AuthoritativeVerdictRecord,
+  type FullReviewEvidence,
+  type ReviewVerdictStore,
+  computeFullReviewEvidence,
+  verdictRecordToReport,
+  writeReviewMirror,
+} from './review-verdicts.js';
 
 export { extractShotIds as extractReviewShotIds };
 
@@ -58,12 +66,16 @@ export type ReviewReport = {
   openingFrames?: { exact: number[]; unverified?: number[]; missing: number[]; verified: boolean; stale?: boolean; reason?: string };
   /** SHA-256 digest binding the verdict to the exact inspected board/sheet/still files and episode sources */
   evidenceHash?: string;
+  renderContentHash?: string;
+  boardEvidenceHash?: string;
   evidenceFiles?: { path: string; sha256: string; bytes: number }[];
   packTokenHash?: string;
-  /** Caller authentication role ('reviewer', 'coding-mcp', or legacy opt-in 'shared-mcp') */
-  callerRole?: 'reviewer' | 'coding-mcp' | 'shared-mcp';
-  /** True when the server enforced cryptographic reviewer token separation (default) */
+  /** Caller authentication role ('reviewer', 'server-reviewer', 'coding-mcp', or legacy opt-in 'shared-mcp') */
+  callerRole?: 'reviewer' | 'server-reviewer' | 'coding-mcp' | 'shared-mcp';
+  /** True when the server enforced cryptographic reviewer token/process separation (default) */
   roleSeparationEnforced?: boolean;
+  /** True when persisted in the server's HMAC-signed authoritative verdict store outside projectRoot */
+  authoritative?: boolean;
 };
 
 const MAX_REVIEW_IMAGES = 6;
@@ -1002,6 +1014,13 @@ export type ReviewOptions = {
   final?: boolean;
   round?: number;
   mode?: 'auto' | 'global' | 'delta';
+  /** Authoritative server-owned verdict store outside projectRoot. */
+  verdictStore?: ReviewVerdictStore;
+  projectId?: string;
+  /** Optional pre-captured evidence snapshot to detect mid-review mutations/races. */
+  expectedEvidence?: FullReviewEvidence;
+  /** Whether role separation is enforced by server policy (default true). */
+  roleSeparationEnforced?: boolean;
 };
 
 export async function reviewEpisodeBoard(
@@ -1011,6 +1030,7 @@ export async function reviewEpisodeBoard(
   signal?: AbortSignal,
   opts: ReviewOptions = {},
 ): Promise<ReviewReport> {
+  const preEvidence = opts.expectedEvidence ?? computeFullReviewEvidence(projectRoot, slug);
   const epDir = path.join(projectRoot, 'src', 'episodes', slug);
   const outDir = path.join(projectRoot, 'out', slug);
   const epRaw = readText(epDir, 'episode.json', 3_000_000) ?? '{}';
@@ -1087,7 +1107,13 @@ export async function reviewEpisodeBoard(
     : [];
 
   // Determine whether this review is Round 1 (Global 100% Audit) or Round 2+ (Targeted High-Res Delta Re-check)
-  const prevReview = loadPreviousReview(outDir);
+  const prevReview = (() => {
+    if (opts.verdictStore && opts.projectId) {
+      const loaded = opts.verdictStore.getVerifiedVerdict(opts.projectId, slug);
+      return loaded.status === 'valid' ? verdictRecordToReport(loaded.record) : null;
+    }
+    return loadPreviousReview(outDir);
+  })();
   const prevErrors = prevReview?.ok && !prevReview.pass ? prevReview.issues.filter((i) => i.severity === 'error') : [];
   const prevRound = typeof prevReview?.round === 'number' ? prevReview.round : 0;
   const round = opts.round ?? (prevReview?.ok ? prevRound + 1 : 1);
@@ -1295,6 +1321,27 @@ export async function reviewEpisodeBoard(
     finalReport.summary = guardUnverifiedOpeningClaims(finalReport.summary, openingStatus.missing, openingStatus);
   }
 
+  // Anti-TOCTOU mid-review race check: if episode code, public assets, or board/opening images changed while the
+  // reviewer model was running, invalidate the verdict immediately and fail closed!
+  const postEvidence = computeFullReviewEvidence(projectRoot, slug);
+  if (postEvidence.evidenceHash !== preEvidence.evidenceHash) {
+    finalReport = {
+      ok: false,
+      pass: false,
+      blocking: true,
+      model: provider.model,
+      episode: slug,
+      summary:
+        'Contenu modifié pendant la revue indépendante (code, assets ou planches ont changé en cours d’audit) : verdict rejeté, relancez la revue.',
+      issues: [],
+      createdAt: new Date().toISOString(),
+      mode: finalReport.mode,
+      round,
+      batches: batchCount,
+      sawImages: sawImagesOverall,
+    };
+  }
+
   finalReport.openingFrames = {
     exact: openingStatus.exact,
     ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
@@ -1306,6 +1353,11 @@ export async function reviewEpisodeBoard(
   finalReport.round = round;
   finalReport.batches = batchCount;
   finalReport.sawImages = sawImagesOverall;
+  finalReport.evidenceHash = postEvidence.evidenceHash;
+  finalReport.renderContentHash = postEvidence.renderContentHash;
+  finalReport.boardEvidenceHash = postEvidence.boardEvidenceHash;
+  finalReport.callerRole = 'server-reviewer';
+  finalReport.roleSeparationEnforced = opts.roleSeparationEnforced ?? true;
   // The same shot refused three reviews in a row will not be fixed by a fourth: on 2026-11-13 three projects went to
   // round 8 ("5e signalement, correctif toujours non appliqué") and ended refused anyway. Stop, ship, list the defects.
   const strikes = nextStrikes(prevReview?.ok && !prevReview.pass ? prevReview.strikes : undefined, finalReport);
@@ -1327,11 +1379,47 @@ export async function reviewEpisodeBoard(
     if (file) finalReport.defectsFile = file;
   }
 
-  try {
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'review.json'), JSON.stringify(finalReport, null, 2) + '\n');
-  } catch {
-    /* ignore write error */
+  if (opts.verdictStore && opts.projectId) {
+    const record: AuthoritativeVerdictRecord = {
+      version: 2,
+      projectId: opts.projectId,
+      episode: slug,
+      ok: finalReport.ok,
+      pass: finalReport.pass,
+      blocking: Boolean(finalReport.blocking),
+      timedOut: Boolean(finalReport.timedOut),
+      model: finalReport.model,
+      summary: finalReport.summary,
+      issues: finalReport.issues,
+      createdAt: finalReport.createdAt,
+      mode: finalReport.mode === 'delta' ? 'delta' : 'global',
+      round,
+      sawImages: sawImagesOverall,
+      sourceRole: 'server-reviewer',
+      roleSeparationEnforced: opts.roleSeparationEnforced ?? true,
+      evidenceHash: postEvidence.evidenceHash,
+      renderContentHash: postEvidence.renderContentHash,
+      boardEvidenceHash: postEvidence.boardEvidenceHash,
+      packTokenHash: null,
+      strikes,
+      gaveUpOn,
+      reopened: false,
+      defectsFile: finalReport.defectsFile ?? null,
+      ...(finalReport.openingFrames ? { openingFrames: finalReport.openingFrames } : {}),
+      ...(finalReport.targetShots ? { targetShots: finalReport.targetShots } : {}),
+      batches: batchCount,
+      ...(finalReport.salvaged ? { salvaged: true } : {}),
+    };
+    opts.verdictStore.saveAuthoritativeVerdict(record);
+    finalReport.authoritative = true;
+    writeReviewMirror(projectRoot, slug, finalReport);
+  } else {
+    try {
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'review.json'), JSON.stringify(finalReport, null, 2) + '\n');
+    } catch {
+      /* ignore write error */
+    }
   }
 
   return finalReport;
@@ -1455,9 +1543,27 @@ export function nextStrikes(prev: Record<string, number> | undefined, report: { 
  * Asking the reviewer again would cost a paid call and give the same verdict (z8nvytvrw5c, 2026-11-11: 16 minutes for nothing).
  * Changes that count: a refused shot's own file, any shared file of the episode, DIRECTOR.md, episode.json.
  */
-export function refusedUnchanged(projectRoot: string, slug: string): string[] | null {
-  const prev = loadPreviousReview(path.join(projectRoot, 'out', slug));
+export function refusedUnchanged(
+  projectRoot: string,
+  slug: string,
+  opts?: { verdictStore?: ReviewVerdictStore; projectId?: string },
+): string[] | null {
+  const prev = (() => {
+    if (opts?.verdictStore && opts?.projectId) {
+      const loaded = opts.verdictStore.getVerifiedVerdict(opts.projectId, slug);
+      return loaded.status === 'valid' ? verdictRecordToReport(loaded.record) : null;
+    }
+    return loadPreviousReview(path.join(projectRoot, 'out', slug));
+  })();
   if (!prev?.ok || prev.pass || !(prev.blocking || prev.reopened) || !prev.createdAt) return null;
+  if (prev.boardEvidenceHash) {
+    try {
+      const curBoard = computeFullReviewEvidence(projectRoot, slug).boardEvidenceHash;
+      if (curBoard !== prev.boardEvidenceHash) return null;
+    } catch {
+      /* fall through to mtime check */
+    }
+  }
   const since = (Date.parse(prev.createdAt) || 0) + 500;
   const refused = sortShotIds(prev.issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
   const epDir = path.join(projectRoot, 'src', 'episodes', slug);
@@ -1528,7 +1634,28 @@ export function writeUnresolvedDefects(projectRoot: string, slug: string, report
  * start again and the next board is reviewed, on the changed shots only. The render is not held back meanwhile.
  * Returns the shots that were left refused, or null when there is nothing to reopen.
  */
-export function reopenReview(projectRoot: string, slug: string): string[] | null {
+export function reopenReview(
+  projectRoot: string,
+  slug: string,
+  opts?: { verdictStore?: ReviewVerdictStore; projectId?: string },
+): string[] | null {
+  if (opts?.verdictStore && opts?.projectId) {
+    const loaded = opts.verdictStore.getVerifiedVerdict(opts.projectId, slug);
+    if (loaded.status !== 'valid') return null;
+    const rec = loaded.record;
+    if (!rec.ok || rec.pass || rec.blocking || rec.reopened) return null;
+    const refused = sortShotIds(rec.issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
+    if (!refused.length) return null;
+    const updated: AuthoritativeVerdictRecord = {
+      ...rec,
+      strikes: {},
+      gaveUpOn: [],
+      reopened: true,
+    };
+    opts.verdictStore.saveAuthoritativeVerdict(updated);
+    writeReviewMirror(projectRoot, slug, verdictRecordToReport(updated));
+    return refused;
+  }
   const file = path.join(projectRoot, 'out', slug, 'review.json');
   try {
     const report = JSON.parse(fs.readFileSync(file, 'utf8')) as ReviewReport;
@@ -1547,7 +1674,29 @@ export function reopenReview(projectRoot: string, slug: string): string[] | null
  * The agent asked for the render again and again without touching a refused shot: it will not fix them. The review is
  * closed as after three refusals of a shot: the video ships with the list of its defects. Returns the defects file.
  */
-export function giveUpReview(projectRoot: string, slug: string): string | null {
+export function giveUpReview(
+  projectRoot: string,
+  slug: string,
+  opts?: { verdictStore?: ReviewVerdictStore; projectId?: string },
+): string | null {
+  if (opts?.verdictStore && opts?.projectId) {
+    const loaded = opts.verdictStore.getVerifiedVerdict(opts.projectId, slug);
+    if (loaded.status !== 'valid') return null;
+    const rec = loaded.record;
+    if (!rec.ok || rec.timedOut || rec.pass || !rec.blocking) return null;
+    const refused = sortShotIds(rec.issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
+    const report = verdictRecordToReport(rec);
+    const defectsFile = writeUnresolvedDefects(projectRoot, slug, report);
+    const updated: AuthoritativeVerdictRecord = {
+      ...rec,
+      blocking: false,
+      gaveUpOn: refused,
+      defectsFile: defectsFile ?? null,
+    };
+    opts.verdictStore.saveAuthoritativeVerdict(updated);
+    writeReviewMirror(projectRoot, slug, verdictRecordToReport(updated));
+    return defectsFile ?? `out/${slug}/review.json`;
+  }
   const file = path.join(projectRoot, 'out', slug, 'review.json');
   try {
     const report = JSON.parse(fs.readFileSync(file, 'utf8')) as ReviewReport;
@@ -1562,7 +1711,20 @@ export function giveUpReview(projectRoot: string, slug: string): string | null {
 }
 
 /** A board that was not reviewed cannot stay refused: the reviewer failed, is off, or has no round left. */
-export function clearReviewBlock(projectRoot: string, slug: string): void {
+export function clearReviewBlock(
+  projectRoot: string,
+  slug: string,
+  opts?: { verdictStore?: ReviewVerdictStore; projectId?: string },
+): void {
+  if (opts?.verdictStore && opts?.projectId) {
+    const loaded = opts.verdictStore.getVerifiedVerdict(opts.projectId, slug);
+    if (loaded.status === 'valid' && loaded.record.ok && !loaded.record.timedOut && loaded.record.blocking) {
+      const updated: AuthoritativeVerdictRecord = { ...loaded.record, blocking: false };
+      opts.verdictStore.saveAuthoritativeVerdict(updated);
+      writeReviewMirror(projectRoot, slug, verdictRecordToReport(updated));
+    }
+    return;
+  }
   const file = path.join(projectRoot, 'out', slug, 'review.json');
   try {
     const report = JSON.parse(fs.readFileSync(file, 'utf8'));

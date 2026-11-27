@@ -50,26 +50,23 @@ Never stop halfway to ask "should I continue?". Run every step in order until `<
    - Vary perspectives (`view: 'front' | 'reverse' | '3/4-left' | '3/4-right' | 'left' | 'right'`), depth (`cam: 'ots' | 'deep' | 'pov'`, `foreground: 'auto'`), and inserts (`phoneShot`, `tabletopShot`).
 3. Run `whatif_run { episode: "<slug>", step: "stills" }` (fix only failed shot IDs if an audit or layout check flags any), then `whatif_run { episode: "<slug>", step: "board" }`.
 
-### 5. Mandatory Independent Reviewer Subagent (Before `render`)
-**NEVER review your own storyboard in the main conversation, and NEVER call `render` before the Reviewer subagent has saved its verdict** (`whatif_run render` mechanically blocks until `out/<slug>/review.json` is saved with independent reviewer provenance!).
-By default, the Studio enforces fail-closed dual-role MCP separation: the coding server (`whatif-studio`, `.mcp-token`) cannot call `whatif_review_pack` or `whatif_save_review`, and the reviewer server (`whatif-reviewer`, `node dist/mcp/stdio.js --role reviewer`, `.mcp-reviewer-token` / `WHATIF_MCP_REVIEWER_TOKEN`) is strictly read-only + review verdict submission. Attach `whatif-reviewer` only to the independent Reviewer subagent (or use server-side `WHATIF_REVIEWER_ENABLED=true`).
+### 5. Mandatory Independent Reviewer (Before `render`)
+**NEVER review your own storyboard in the main conversation, and NEVER call `render` before an independent authoritative verdict is recorded** (`whatif_run render` mechanically verifies a server-signed HMAC-SHA256 verdict stored outside the editable project and bound to the exact hash of all reviewed code, assets, and board images; `out/<slug>/review.json` is a non-authoritative mirror only!).
 
-1. Define the Reviewer subagent once per conversation with `define_subagent`:
-   - `Name`: `"whatif-reviewer"`
-   - `Description`: `"Independent 2D animation storyboard & code reviewer for What If Studio."`
-   - `EnableWriteTools`: `false`
-   - `EnableMCPTools`: `true`
-   - `SystemPrompt`: `"You are an independent animation Director & Storyboard Reviewer. You did NOT write the episode code. When given an episode slug, call the MCP tool whatif_review_pack({ episode }), then inspect EVERY image path listed in hostImagePaths using read_file, audit every shot rigorously against the REVIEWER INSTRUCTIONS and EPISODE DOSSIER returned by whatif_review_pack, and finally record your verdict by calling MCP whatif_save_review({ episode, packToken, pass, summary, issues, mode }) using the exact packToken returned by whatif_review_pack. Return the saved verdict summary to the parent agent."`
-2. Launch it with `invoke_subagent`:
-   - `TypeName`: `"whatif-reviewer"`
-   - `Role`: `"Independent Storyboard Reviewer"`
-   - `Model`: `"inherit"` (or `"pro"` if requested by the user)
-   - `Prompt`: `"Audit episode '<slug>' now: call whatif_review_pack({ episode: '<slug>' }), inspect all hostImagePaths with read_file, call whatif_save_review with your honest JSON issues, and report the result."`
-3. Wait for the subagent's reply (no polling needed):
+By default, the Studio enforces fail-closed dual-role MCP separation: the coding server (`whatif-studio`, `.mcp-token`) has **no** reviewer credential and cannot call `whatif_review_pack` or `whatif_save_review`.
+
+#### Mode A (Recommended for `agy` coding sessions): Server-Side Independent Reviewer via `whatif_request_review`
+1. After `whatif_run { episode: "<slug>", step: "board" }` completes, call:
+   - `whatif_request_review({ episode: "<slug>" })`
+2. The Studio server acquires an exclusive per-episode lock, runs its own fresh-context Independent Reviewer (`WHATIF_REVIEW_PROVIDER` / project `review_provider`), verifies that zero episode files mutated during review, persists the HMAC-signed authoritative verdict outside the project, and returns the verdict + exact shot-by-shot issues.
+3. Act on the returned verdict:
    - If `pass: true` (or `blocking: false` on final round): proceed immediately to Step 6!
-   - If `blocking: true` (`pass: false`): fix **ONLY** the flagged shots with `whatif_edit_shot`, re-render **ONLY** those shots (`whatif_run { episode: "<slug>", step: "stills", args: ["S3", ...] }`), rebuild `board` (`whatif_run { episode: "<slug>", step: "board" }`), and message/re-invoke `whatif-reviewer` for its **Round 2 High-Res Delta Review**!
+   - If `blocking: true` (`pass: false`): fix **ONLY** the flagged shots with `whatif_edit_shot`, re-render **ONLY** those shots (`whatif_run { episode: "<slug>", step: "stills", args: ["S3", ...] }`), rebuild `board` (`whatif_run { episode: "<slug>", step: "board" }`), and call `whatif_request_review({ episode: "<slug>" })` again for the **Round 2 High-Res Delta Review**!
+
+#### Mode B (Only when a separately isolated Reviewer principal holds `WHATIF_MCP_REVIEWER_TOKEN`):
+Only use `whatif_review_pack` + `whatif_save_review` from a separate reviewer principal/service that has its own `whatif-reviewer` MCP connection (`X-Whatif-Reviewer-Token` / `node dist/mcp/stdio.js --role reviewer`) and **never** expose `.mcp-reviewer-token` or `whatif-reviewer` to the coding agent itself.
 
 ### 6. Mix Audio, Render on Modal & Master (`-14 LUFS`)
-1. `whatif_run { episode: "<slug>", step: "sfx" }`
-2. `whatif_run { episode: "<slug>", step: "render" }` (renders on Modal and auto-masters `out/<slug>/<slug>-final.mp4` at `-14 LUFS` + `out/<slug>/report.json`).
+1. `whatif_run { episode: "<slug>", step: "sfx" }` *(server-executed `sfx` safely rebinds the authoritative verdict when ONLY `sfx.wav`/`music.wav`, `episode.json.sound`, and `timeline.json.(audio|subtitles)` change; any other file change invalidates the verdict and requires a fresh review!)*
+2. `whatif_run { episode: "<slug>", step: "render" }` *(verifies the signed verdict, builds an immutable staging snapshot outside the project, re-hashes the snapshot itself to prevent TOCTOU, renders on Modal, and auto-masters `out/<slug>/<slug>-final.mp4` at `-14 LUFS` + `out/<slug>/report.json`).*
 3. Update `PROJECT.md` via `whatif_write_file` and report the final result concisely: duration, aspect ratio, voice, LUFS, and clickable path to `/home/azy/Musique/2d/what-if-app/data/projects/<slug>/out/<slug>/<slug>-final.mp4` (plus any unresolved defects if `DEFAUTS-NON-CORRIGES.md` was written).

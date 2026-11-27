@@ -16,6 +16,10 @@ services:
       WHATIF_AUTH_TOKEN: ${WHATIF_AUTH_TOKEN:-}
       WHATIF_MCP_TOKEN: ${WHATIF_MCP_TOKEN:-}
       WHATIF_MCP_REVIEWER_TOKEN: ${WHATIF_MCP_REVIEWER_TOKEN:-}
+      # Authoritative HMAC-signed review verdicts (set to a container-only volume path such as /var/lib/whatif-review-state
+      # and pass WHATIF_REVIEW_VERDICT_SECRET as a server-only env/secret to keep secrets off the host ./data bind mount)
+      WHATIF_REVIEW_STATE_DIR: ${WHATIF_REVIEW_STATE_DIR:-}
+      WHATIF_REVIEW_VERDICT_SECRET: ${WHATIF_REVIEW_VERDICT_SECRET:-}
       WHATIF_ALLOW_UNAUTH_LOCAL: ${WHATIF_ALLOW_UNAUTH_LOCAL:-}
       WHATIF_ALLOW_SHARED_MCP_REVIEW: ${WHATIF_ALLOW_SHARED_MCP_REVIEW:-}
       WHATIF_SFX_LIB_DIR: ${WHATIF_SFX_LIB_DIR:-}

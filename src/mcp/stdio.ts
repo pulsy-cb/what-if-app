@@ -173,6 +173,13 @@ async function fetchToolsList() {
 function dockerExecFallback(name: string, args: Record<string, unknown>, timeoutMs = 3_660_000): Promise<McpToolResponse & { dataRoot?: string }> {
   const container = process.env.WHATIF_CONTAINER_NAME || 'what-if-app-studio-1';
   const roleArgs = BRIDGE_ROLE === 'reviewer' ? ['--role', 'reviewer'] : [];
+  const reviewerAuthToken = BRIDGE_ROLE === 'reviewer' ? resolveReviewerMcpToken() : '';
+  if (BRIDGE_ROLE === 'reviewer' && !reviewerAuthToken) {
+    return Promise.resolve({
+      ok: false,
+      summary: 'REFUSED: reviewer bridge has no reviewer token configured (WHATIF_MCP_REVIEWER_TOKEN or .mcp-reviewer-token).',
+    });
+  }
   return new Promise((resolve, reject) => {
     const child = spawn('docker', ['exec', '-i', container, 'node', '/app/dist/mcp/docker-exec.js', ...roleArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -204,7 +211,7 @@ function dockerExecFallback(name: string, args: Record<string, unknown>, timeout
       }
       reject(new Error(`docker exec fallback exited ${code}: ${Buffer.concat(errChunks).toString('utf8').slice(0, 400)}`));
     });
-    child.stdin.write(JSON.stringify({ name, arguments: args }));
+    child.stdin.write(JSON.stringify({ name, arguments: args, ...(reviewerAuthToken ? { authToken: reviewerAuthToken } : {}) }));
     child.stdin.end();
   });
 }

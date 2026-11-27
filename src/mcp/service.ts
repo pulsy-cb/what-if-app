@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { Config } from '../orchestrator/config.js';
 import type { Db } from '../orchestrator/db.js';
 import type { Bus } from '../orchestrator/bus.js';
+import type { Provider } from '../orchestrator/providers/types.js';
+import { resolveReviewProvider } from '../orchestrator/providers/index.js';
 import type { JsonSchema, ToolContext, ToolRegistry } from '../tools/index.js';
 import { readText, safeJoin } from '../tools/paths.js';
 import { extractShotIds, readEpisodeShots, sortShotIds } from '../tools/episode-source.js';
@@ -23,12 +25,23 @@ import {
   openingReviewBlock,
   readOpeningStatus,
   refusedUnchanged,
+  reviewEpisodeBoard,
   reviewerSystemPrompt,
   staticMetrics,
   summarizeShotsCode,
   timingMetrics,
   writeUnresolvedDefects,
 } from '../orchestrator/reviewer.js';
+import {
+  type AuthoritativeVerdictRecord,
+  ReviewVerdictStore,
+  type VerdictSourceRole,
+  computeFullReviewEvidence,
+  isEpisodeLocked,
+  verdictRecordToReport,
+  withEpisodeLock,
+  writeReviewMirror,
+} from '../orchestrator/review-verdicts.js';
 
 export type McpToolSpec = {
   name: string;
@@ -64,126 +77,22 @@ function parseCleanEpisodeSlug(raw: unknown, fallback: string): string | null {
   return s;
 }
 
-function tokensEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a, 'utf8');
-  const bb = Buffer.from(b, 'utf8');
-  if (ba.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ba, bb);
-}
-
-type ReviewEvidenceFile = { path: string; sha256: string; bytes: number };
-type ReviewPackState = {
-  token: string;
-  episode: string;
-  round: number;
-  mode: 'global' | 'delta';
-  evidenceHash: string;
-  imagePaths: string[];
-  imageDigests: ReviewEvidenceFile[];
-  createdAt: string;
-  usedAt?: string;
-};
-
-function computeReviewEvidence(
-  projectRoot: string,
-  slug: string,
-  relativeImagePaths: string[],
-): { hash: string; files: ReviewEvidenceFile[]; imageFiles: ReviewEvidenceFile[] } {
-  const imagePaths = [...new Set(relativeImagePaths)];
-  const boardRel = `out/${slug}/storyboard.jpg`;
-  try {
-    if (fs.existsSync(safeJoin(projectRoot, boardRel)) && !imagePaths.includes(boardRel)) {
-      imagePaths.push(boardRel);
-    }
-  } catch {
-    /* ignore */
-  }
-  const sourcePaths: string[] = [];
-  for (const rel of [
-    `src/episodes/${slug}/episode.json`,
-    `src/episodes/${slug}/timeline.json`,
-    `src/episodes/${slug}/DIRECTOR.md`,
-    `src/episodes/${slug}/shared.tsx`,
-    `src/episodes/${slug}/shots.tsx`,
-  ]) {
-    try {
-      if (fs.existsSync(safeJoin(projectRoot, rel))) sourcePaths.push(rel);
-    } catch {
-      /* ignore */
-    }
-  }
-  try {
-    const shotsDir = safeJoin(projectRoot, `src/episodes/${slug}/shots`);
-    if (fs.existsSync(shotsDir) && fs.statSync(shotsDir).isDirectory()) {
-      for (const n of fs.readdirSync(shotsDir).filter((f) => /^S\d+\.tsx$/i.test(f)).sort()) {
-        sourcePaths.push(`src/episodes/${slug}/shots/${n}`);
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const imageSet = new Set(imagePaths);
-  const allToHash = [...new Set([...imagePaths, ...sourcePaths])].sort();
-  const files: ReviewEvidenceFile[] = [];
-  const imageFiles: ReviewEvidenceFile[] = [];
-  const overall = crypto.createHash('sha256');
-  for (const rel of allToHash) {
-    try {
-      const abs = safeJoin(projectRoot, rel);
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
-      const bytes = fs.readFileSync(abs);
-      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-      const entry = { path: rel, sha256, bytes: bytes.length };
-      files.push(entry);
-      if (imageSet.has(rel) && bytes.length > 0) imageFiles.push(entry);
-      overall.update(`${rel}:${bytes.length}:${sha256}\n`);
-    } catch {
-      /* ignore missing/escaped file */
-    }
-  }
-  return { hash: overall.digest('hex'), files, imageFiles };
-}
-
-function verifyReviewEvidence(projectRoot: string, slug: string, rev: ReviewReport): boolean {
-  if (!rev.evidenceHash || !Array.isArray(rev.evidenceFiles)) return true;
-  const rels = rev.evidenceFiles.map((f) => f.path).filter((p) => p.startsWith('out/'));
-  const cur = computeReviewEvidence(projectRoot, slug, rels);
-  return cur.hash === rev.evidenceHash;
-}
-
-/** Store review pack tokens OUTSIDE projectRoot (under dataRoot/.review-packs/) so project read/shell tools cannot read them. */
-function reviewPackStatePath(dataRoot: string, projectId: string, slug: string): string {
-  const safeProj = slugify(projectId || 'default');
-  return path.join(dataRoot, '.review-packs', safeProj, `${slug}.json`);
-}
-
-function readReviewPackState(dataRoot: string, projectId: string, slug: string): ReviewPackState | null {
-  try {
-    const raw = fs.readFileSync(reviewPackStatePath(dataRoot, projectId, slug), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && typeof parsed.token === 'string') return parsed as ReviewPackState;
-  } catch {
-    /* none */
-  }
+function readAuthoritativeReview(verdictStore: ReviewVerdictStore, projectId: string, slug: string): ReviewReport | null {
+  const loaded = verdictStore.getVerifiedVerdict(projectId, slug);
+  if (loaded.status === 'valid') return verdictRecordToReport(loaded.record);
   return null;
 }
 
-function writeReviewPackState(dataRoot: string, projectId: string, slug: string, state: ReviewPackState): void {
-  const file = reviewPackStatePath(dataRoot, projectId, slug);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify(state, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-}
-
-function readPreviousReview(outDir: string): ReviewReport | null {
-  try {
-    const raw = fs.readFileSync(path.join(outDir, 'review.json'), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') return parsed as ReviewReport;
-  } catch {
-    /* none */
+function inferEpisodeFromWritePath(rawArgs: Record<string, unknown>, fallback: string): string {
+  if (typeof rawArgs.episode === 'string' && CLEAN_SLUG_RE.test(rawArgs.episode.trim())) {
+    return rawArgs.episode.trim();
   }
-  return null;
+  if (typeof rawArgs.path === 'string') {
+    const clean = rawArgs.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const m = /^(?:src\/episodes|out|public)\/([^/]+)\//.exec(clean);
+    if (m && CLEAN_SLUG_RE.test(m[1]!)) return m[1]!;
+  }
+  return fallback;
 }
 
 function episodeAspect(projectRoot: string, epRaw: string): string {
@@ -352,6 +261,21 @@ export function listMcpTools(registry: ToolRegistry, role?: McpCallerRole): McpT
       },
     },
     {
+      name: 'whatif_request_review',
+      description:
+        'Trigger the Studio server-side Independent Reviewer (clean context, zero write tools) to audit the current storyboard, contact sheets, opening captures, public assets, and episode code, and persist an HMAC-signed authoritative verdict outside the editable project workspace. Coding agents call this after step="board" without holding any reviewer secret.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          episode: { type: 'string' },
+          project: { type: 'string' },
+          mode: { type: 'string', enum: ['auto', 'global', 'delta'] },
+        },
+        required: ['episode'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'whatif_review_pack',
       description:
         'Prepare the complete Independent Reviewer audit dossier after `board`: detects Round 1 (Global 100% contact sheets) vs Round 2+ (Targeted High-Res Delta stills on flagged/modified shots), returns hostImagePaths to inspect visually, Reviewer criteria matched to episode language (FR/EN), script, DIRECTOR.md, staging cards, AST per-shot code summary, and automatic metrics.',
@@ -487,31 +411,60 @@ function journalMcpCall(db: Db, name: string, rawArgs: Record<string, unknown>, 
   }
 }
 
+export type McpCallDeps = {
+  db: Db;
+  bus: Bus;
+  config: Config;
+  registry: ToolRegistry;
+  callerRole?: McpCallerRole;
+  verdictStore?: ReviewVerdictStore;
+  reviewProvider?: (projectId: string) => Provider | null;
+};
+
 export async function callMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: McpCallerRole },
+  deps: McpCallDeps,
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<McpToolResponse> {
   const t0 = Date.now();
+  const ownedStore = deps.verdictStore
+    ? null
+    : new ReviewVerdictStore({
+        dataRoot: deps.config.dataRoot,
+        reviewStateDir: deps.config.reviewStateDir,
+        verdictSecret: deps.config.reviewVerdictSecret,
+      });
+  const effectiveDeps: McpCallDeps & { verdictStore: ReviewVerdictStore } = {
+    ...deps,
+    verdictStore: deps.verdictStore ?? ownedStore!,
+  };
   let res: McpToolResponse;
   try {
-    res = await runMcpTool(deps, name, rawArgs, signal);
+    res = await runMcpTool(effectiveDeps, name, rawArgs, signal);
   } catch (e) {
     journalMcpCall(deps.db, name, rawArgs, { ok: false, summary: `ERROR ${e instanceof Error ? e.message : String(e)}` }, Date.now() - t0);
     throw e;
+  } finally {
+    if (ownedStore) {
+      try {
+        ownedStore.close();
+      } catch {
+        /* ignore */
+      }
+    }
   }
   journalMcpCall(deps.db, name, rawArgs, res, Date.now() - t0);
   return res;
 }
 
 async function runMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: McpCallerRole },
+  deps: McpCallDeps & { verdictStore: ReviewVerdictStore },
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<McpToolResponse> {
-  const { db, bus, config, registry } = deps;
+  const { db, bus, config, registry, verdictStore } = deps;
   const logs: string[] = [];
   const roleSeparationEnforced = !config.allowSharedMcpReview;
   const effectiveRole: McpCallerRole = deps.callerRole ?? (roleSeparationEnforced ? 'coding-mcp' : 'shared-mcp');
@@ -593,6 +546,9 @@ async function runMcpTool(
     skillDir: config.skillDir,
     log: (line) => logs.push(line),
     signal,
+    reviewStateDir: verdictStore.stateDir,
+    verdictStore,
+    roleSeparationEnforced,
   };
 
   if (name === 'whatif_run') {
@@ -608,49 +564,43 @@ async function runMcpTool(
         ok: false,
         projectRoot,
         summary:
-          `REFUSED: --skip-review is disabled by security policy. Complete the Independent Reviewer subagent flow ` +
-          `(whatif_review_pack -> inspect hostImagePaths -> whatif_save_review) before calling render.`,
+          `REFUSED: --skip-review is disabled by security policy. Complete the Independent Reviewer flow ` +
+          `(whatif_request_review on the server, or dedicated reviewer principal whatif_review_pack -> whatif_save_review) before calling render.`,
       };
     }
     const skipReview = requestedSkipReview && process.env.WHATIF_MCP_ALLOW_SKIP_REVIEW === '1';
     const cleanArgs = rawStepArgs.filter((a) => a !== '--skip-review');
 
-    // Enforce independent Reviewer subagent check before cloud video render
+    // Enforce HMAC-signed authoritative reviewer verdict (outside editable projectRoot) before cloud/local video render
     if (step === 'render' && !skipReview) {
       const outDir = safeJoin(projectRoot, `out/${episode}`);
       const boardPath = path.join(outDir, 'storyboard.jpg');
-      const revPath = path.join(outDir, 'review.json');
       if (fs.existsSync(boardPath)) {
-        const boardMtime = fs.statSync(boardPath).mtimeMs;
-        const prevRev = readPreviousReview(outDir);
-        const revMtime = fs.existsSync(revPath) ? fs.statSync(revPath).mtimeMs : 0;
-        const evidenceValid = prevRev ? verifyReviewEvidence(projectRoot, episode, prevRev) : false;
-        const missingRoleSeparation =
-          roleSeparationEnforced &&
-          Boolean(prevRev && (prevRev.roleSeparationEnforced === false || (prevRev.callerRole && prevRev.callerRole !== 'reviewer')));
-        const needsSubagentReview =
-          !prevRev ||
-          !prevRev.ok ||
-          Boolean(prevRev.timedOut) ||
-          Boolean(prevRev.blocking) ||
-          boardMtime > revMtime + 500 ||
-          !evidenceValid ||
-          missingRoleSeparation;
-        if (needsSubagentReview) {
+        const check = verdictStore.verifyForRender({
+          projectId,
+          projectRoot,
+          episode,
+          roleSeparationEnforced,
+        });
+        if (!check.ok) {
           return {
             ok: false,
             projectRoot,
             summary:
-              `STOP BEFORE RENDER: the current storyboard for "${episode}" has not been audited by the Independent Reviewer subagent yet (or changed since the last review).\n` +
-              `1. Launch a read-only Reviewer subagent (define_subagent / invoke_subagent) so it inspects the board with fresh eyes,\n` +
-              `2. Have it call whatif_review_pack({ episode: "${episode}" }), visually inspect hostImagePaths with read_file, and save its verdict via whatif_save_review({ episode: "${episode}", packToken, ... }),\n` +
-              `3. Once review passes (or closes at final round), call whatif_run({ episode: "${episode}", step: "render" }).`,
+              `STOP BEFORE RENDER: the current storyboard/code/assets for "${episode}" do not have a valid authoritative Independent Reviewer subagent/server verdict (${check.code}: ${check.reason}).\n` +
+              `1. Trigger the server-side independent reviewer via whatif_request_review({ episode: "${episode}" }), OR\n` +
+              `2. Have a separately authenticated Reviewer principal (X-Whatif-Reviewer-Token / --role reviewer) call whatif_review_pack({ episode: "${episode}" }), visually inspect hostImagePaths, and save its verdict via whatif_save_review({ episode: "${episode}", packToken, ... }),\n` +
+              `3. Once the authoritative verdict passes (or closes at final round) and matches the unmodified files, call whatif_run({ episode: "${episode}", step: "render" }).`,
           };
         }
       }
     }
 
-    const res = await registry.run('whatif_run', { episode, step, ...(cleanArgs.length ? { args: cleanArgs } : {}) }, ctx);
+    const res = await registry.run(
+      'whatif_run',
+      { episode, step, ...(cleanArgs.length ? { args: cleanArgs } : {}) },
+      { ...ctx, requireAuthoritativeReview: !skipReview },
+    );
     if (typeof res.credits === 'number' && res.credits > 0) {
       try {
         db.addCredits(projectId, 'mcp', step, res.credits);
@@ -680,9 +630,16 @@ async function runMcpTool(
   }
 
   if (name === 'whatif_plan_shots') {
+    const epSlug = parseCleanEpisodeSlug(rawArgs.episode, projectId) ?? projectId;
     const { project: _p, ...rest } = rawArgs;
-    const res = await registry.run('plan_shots', rest, ctx);
-    return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    try {
+      const res = await withEpisodeLock(verdictStore.stateDir, projectId, epSlug, 'plan_shots', () =>
+        registry.run('plan_shots', rest, ctx),
+      );
+      return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   if (name === 'whatif_shot_words') {
@@ -699,28 +656,57 @@ async function runMcpTool(
   }
 
   if (name === 'whatif_stage_shots') {
+    const epSlug = parseCleanEpisodeSlug(rawArgs.episode, projectId) ?? projectId;
     const { project: _p, ...rest } = rawArgs;
-    const res = await registry.run('stage_shots', rest, ctx);
-    return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    try {
+      const res = await withEpisodeLock(verdictStore.stateDir, projectId, epSlug, 'stage_shots', () =>
+        registry.run('stage_shots', rest, ctx),
+      );
+      return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   if (name === 'whatif_edit_shot') {
+    const epSlug = parseCleanEpisodeSlug(rawArgs.episode, projectId) ?? projectId;
     const { project: _p, ...rest } = rawArgs;
-    const res = await registry.run('edit_shot', rest, ctx);
-    return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    try {
+      const res = await withEpisodeLock(verdictStore.stateDir, projectId, epSlug, 'edit_shot', () =>
+        registry.run('edit_shot', rest, ctx),
+      );
+      return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   if (name === 'whatif_write_file') {
-    const res = await registry.run(
-      'write_file',
-      {
-        path: String(rawArgs.path ?? ''),
-        content: String(rawArgs.content ?? ''),
-        ...(typeof rawArgs.append === 'boolean' ? { append: rawArgs.append } : {}),
-      },
-      ctx,
-    );
-    return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    const epSlug = inferEpisodeFromWritePath(rawArgs, projectId);
+    const lockState = isEpisodeLocked(verdictStore.stateDir, projectId, epSlug);
+    if (lockState.locked) {
+      return {
+        ok: false,
+        projectRoot,
+        summary: `CONFLICT: cannot write "${String(rawArgs.path ?? '')}" while "${lockState.operation}" is in progress for "${epSlug}".`,
+      };
+    }
+    try {
+      const res = await withEpisodeLock(verdictStore.stateDir, projectId, epSlug, 'write_file', () =>
+        registry.run(
+          'write_file',
+          {
+            path: String(rawArgs.path ?? ''),
+            content: String(rawArgs.content ?? ''),
+            ...(typeof rawArgs.append === 'boolean' ? { append: rawArgs.append } : {}),
+          },
+          ctx,
+        ),
+      );
+      return { ok: res.ok, projectRoot, summary: res.summary, data: res.data };
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   if (name === 'whatif_read_file') {
@@ -743,8 +729,18 @@ async function runMcpTool(
       return { ok: false, projectRoot, summary: `invalid episode slug: ${JSON.stringify(rawArgs.episode)}` };
     }
     const res = await registry.run('whatif_status', { episode }, ctx);
-    const rev = readPreviousReview(safeJoin(projectRoot, `out/${episode}`));
-    const reviewInfo = rev ? { pass: rev.pass, blocking: rev.blocking, round: rev.round, mode: rev.mode, issues: rev.issues?.length ?? 0 } : null;
+    const rev = readAuthoritativeReview(verdictStore, projectId, episode);
+    const reviewInfo = rev
+      ? {
+          pass: rev.pass,
+          blocking: rev.blocking,
+          round: rev.round,
+          mode: rev.mode,
+          issues: rev.issues?.length ?? 0,
+          authoritative: true,
+          callerRole: rev.callerRole ?? null,
+        }
+      : null;
     return {
       ok: res.ok,
       projectRoot,
@@ -753,234 +749,319 @@ async function runMcpTool(
     };
   }
 
+  if (name === 'whatif_request_review') {
+    const slug = parseCleanEpisodeSlug(rawArgs.episode, projectId);
+    if (!slug) {
+      return { ok: false, projectRoot, summary: `invalid episode slug: ${JSON.stringify(rawArgs.episode)}` };
+    }
+    const reviewer = deps.reviewProvider?.(projectId) ?? resolveReviewProvider(db, db.getProject(projectId));
+    if (!reviewer) {
+      return {
+        ok: false,
+        projectRoot,
+        summary:
+          `REFUSED: no server-side independent reviewer provider is configured for project "${projectId}". ` +
+          `Configure WHATIF_REVIEWER_ENABLED=true and WHATIF_REVIEW_PROVIDER / WHATIF_REVIEW_MODEL in Studio settings (or authenticate an external reviewer principal with X-Whatif-Reviewer-Token).`,
+      };
+    }
+    const requestedMode = rawArgs.mode === 'global' || rawArgs.mode === 'delta' ? rawArgs.mode : 'auto';
+    try {
+      return await withEpisodeLock(verdictStore.stateDir, projectId, slug, 'server-review', async () => {
+        const stuck = refusedUnchanged(projectRoot, slug, { verdictStore, projectId });
+        if (stuck && stuck.length) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `No code changed on the refused shots (${stuck.join(', ')}) since the last review! Edit them with whatif_edit_shot, then re-run stills (${JSON.stringify(stuck)}) and board before re-running the Reviewer.`,
+          };
+        }
+        const preEvidence = computeFullReviewEvidence(projectRoot, slug);
+        if (!preEvidence.imageFiles.length) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `REFUSED: no storyboard/sheet images exist yet for "${slug}". Run whatif_run({ episode: "${slug}", step: "stills" }) and step: "board" before requesting review.`,
+          };
+        }
+        const prevRev = readAuthoritativeReview(verdictStore, projectId, slug);
+        const prevRound = typeof prevRev?.round === 'number' ? prevRev.round : 0;
+        const round = prevRev?.ok ? prevRound + 1 : 1;
+        const maxRounds = config.reviewMaxRounds;
+        const report = await reviewEpisodeBoard(reviewer, projectRoot, slug, signal, {
+          round,
+          final: maxRounds > 0 && round >= maxRounds,
+          mode: requestedMode,
+          verdictStore,
+          projectId,
+          expectedEvidence: preEvidence,
+          roleSeparationEnforced,
+        });
+        const affectedShots = sortShotIds(
+          report.issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)),
+        );
+        const wordMarks = affectedShots.length ? shotWordFrames(projectRoot, slug, affectedShots) : [];
+        const feedback = formatReviewFeedback(report, slug, wordMarks);
+        return {
+          ok: report.ok,
+          projectRoot,
+          summary: feedback,
+          data: {
+            ok: report.ok,
+            pass: report.pass,
+            blocking: Boolean(report.blocking),
+            timedOut: Boolean(report.timedOut),
+            round: report.round,
+            mode: report.mode,
+            model: report.model,
+            callerRole: report.callerRole ?? 'server-reviewer',
+            roleSeparationEnforced: report.roleSeparationEnforced ?? true,
+            authoritative: true,
+            evidenceHash: report.evidenceHash ?? null,
+            renderContentHash: report.renderContentHash ?? null,
+            boardEvidenceHash: report.boardEvidenceHash ?? null,
+            strikes: report.strikes ?? {},
+            gaveUpOn: report.gaveUpOn ?? [],
+            defectsFile: report.defectsFile ?? null,
+          },
+        };
+      });
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   if (name === 'whatif_review_pack') {
     const slug = parseCleanEpisodeSlug(rawArgs.episode, projectId);
     if (!slug) {
       return { ok: false, projectRoot, summary: `invalid episode slug: ${JSON.stringify(rawArgs.episode)}` };
     }
-    const epDir = safeJoin(projectRoot, `src/episodes/${slug}`);
-    const outDir = safeJoin(projectRoot, `out/${slug}`);
-    const stuck = refusedUnchanged(projectRoot, slug);
-    if (stuck && stuck.length) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `No code changed on the refused shots (${stuck.join(', ')}) since the last review! Edit them with whatif_edit_shot, then re-run stills (${JSON.stringify(stuck)}) and board before re-running the Reviewer.`,
-      };
-    }
-
-    const epRaw = readText(epDir, 'episode.json', 3_000_000) ?? '{}';
-    const directorRaw = readText(epDir, 'DIRECTOR.md', 200_000) ?? '(aucun DIRECTOR.md)';
-    const bibleRaw = readText(epDir, 'bible.json', 8_000) ?? '';
-    let ep: any = {};
     try {
-      ep = JSON.parse(epRaw);
-    } catch {
-      ep = {};
-    }
-    let timeline: any = null;
-    try {
-      timeline = JSON.parse(readText(epDir, 'timeline.json', 600_000) ?? 'null');
-    } catch {
-      timeline = null;
-    }
-
-    const epLang = detectEpisodeLanguage(ep);
-    const langUpper = epLang.toUpperCase();
-    const aspect = episodeAspect(projectRoot, epRaw);
-    const epSrc = readEpisodeShots(epDir);
-    const stagedShots = (Array.isArray(ep?.shots) ? ep.shots : []).filter((s: any) => s?.stage);
-
-    const shotTimings = new Map<string, { len: number; key: number }>();
-    for (const s of Array.isArray(timeline?.shots) ? timeline.shots : []) {
-      if (s?.id) {
-        const len = Number(s.len ?? 60);
-        const key = Math.min(Math.max(0, Number(s.key ?? 18)), Math.max(0, len - 1));
-        shotTimings.set(String(s.id).toUpperCase(), { len, key });
-      }
-    }
-
-    const boardDir = path.join(outDir, 'board');
-    const boardStillIds = fs.existsSync(boardDir)
-      ? sortShotIds(
-          fs
-            .readdirSync(boardDir)
-            .filter((n) => /^S\d+\.png$/i.test(n))
-            .map((n) => n.replace(/\.png$/i, '').toUpperCase()),
-        )
-      : [];
-    const sheetsDir = path.join(outDir, 'sheets');
-    const sheetFiles = fs.existsSync(sheetsDir)
-      ? fs
-          .readdirSync(sheetsDir)
-          .filter((n) => /^sheet-\d+\.jpe?g$/i.test(n))
-          .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-      : [];
-
-    const prevReview = readPreviousReview(outDir);
-    const prevErrors = prevReview?.ok && !prevReview.pass ? prevReview.issues.filter((i) => i.severity === 'error') : [];
-    const prevRound = typeof prevReview?.round === 'number' ? prevReview.round : 0;
-    const round = prevReview?.ok ? prevRound + 1 : 1;
-    const prevCreatedMs = prevReview?.createdAt ? Date.parse(prevReview.createdAt) || 0 : 0;
-    const flaggedShots = sortShotIds(prevErrors.flatMap((i) => extractShotIds(i.shot)));
-    const modifiedShots: string[] = [];
-    if (prevCreatedMs > 0) {
-      for (const [id, mt] of epSrc.shotMtimesMs) {
-        if (epSrc.isModular && mt > prevCreatedMs + 500) modifiedShots.push(id);
-      }
-      for (const id of boardStillIds) {
-        try {
-          if (fs.statSync(path.join(boardDir, `${id}.png`)).mtimeMs > prevCreatedMs + 500) modifiedShots.push(id);
-        } catch {
-          /* ignore */
+      return await withEpisodeLock(verdictStore.stateDir, projectId, slug, 'review-pack', async () => {
+        const epDir = safeJoin(projectRoot, `src/episodes/${slug}`);
+        const outDir = safeJoin(projectRoot, `out/${slug}`);
+        const stuck = refusedUnchanged(projectRoot, slug, { verdictStore, projectId });
+        if (stuck && stuck.length) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `No code changed on the refused shots (${stuck.join(', ')}) since the last review! Edit them with whatif_edit_shot, then re-run stills (${JSON.stringify(stuck)}) and board before re-running the Reviewer.`,
+          };
         }
-      }
+
+        const epRaw = readText(epDir, 'episode.json', 3_000_000) ?? '{}';
+        const directorRaw = readText(epDir, 'DIRECTOR.md', 200_000) ?? '(aucun DIRECTOR.md)';
+        const bibleRaw = readText(epDir, 'bible.json', 8_000) ?? '';
+        let ep: any = {};
+        try {
+          ep = JSON.parse(epRaw);
+        } catch {
+          ep = {};
+        }
+        let timeline: any = null;
+        try {
+          timeline = JSON.parse(readText(epDir, 'timeline.json', 600_000) ?? 'null');
+        } catch {
+          timeline = null;
+        }
+
+        const epLang = detectEpisodeLanguage(ep);
+        const langUpper = epLang.toUpperCase();
+        const aspect = episodeAspect(projectRoot, epRaw);
+        const epSrc = readEpisodeShots(epDir);
+        const stagedShots = (Array.isArray(ep?.shots) ? ep.shots : []).filter((s: any) => s?.stage);
+
+        const shotTimings = new Map<string, { len: number; key: number }>();
+        for (const s of Array.isArray(timeline?.shots) ? timeline.shots : []) {
+          if (s?.id) {
+            const len = Number(s.len ?? 60);
+            const key = Math.min(Math.max(0, Number(s.key ?? 18)), Math.max(0, len - 1));
+            shotTimings.set(String(s.id).toUpperCase(), { len, key });
+          }
+        }
+
+        const boardDir = path.join(outDir, 'board');
+        const boardStillIds = fs.existsSync(boardDir)
+          ? sortShotIds(
+              fs
+                .readdirSync(boardDir)
+                .filter((n) => /^S\d+\.png$/i.test(n))
+                .map((n) => n.replace(/\.png$/i, '').toUpperCase()),
+            )
+          : [];
+        const sheetsDir = path.join(outDir, 'sheets');
+        const sheetFiles = fs.existsSync(sheetsDir)
+          ? fs
+              .readdirSync(sheetsDir)
+              .filter((n) => /^sheet-\d+\.jpe?g$/i.test(n))
+              .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+          : [];
+
+        const prevReview = readAuthoritativeReview(verdictStore, projectId, slug);
+        const prevErrors = prevReview?.ok && !prevReview.pass ? prevReview.issues.filter((i) => i.severity === 'error') : [];
+        const prevRound = typeof prevReview?.round === 'number' ? prevReview.round : 0;
+        const round = prevReview?.ok ? prevRound + 1 : 1;
+        const prevCreatedMs = prevReview?.createdAt ? Date.parse(prevReview.createdAt) || 0 : 0;
+        const flaggedShots = sortShotIds(prevErrors.flatMap((i) => extractShotIds(i.shot)));
+        const modifiedShots: string[] = [];
+        if (prevCreatedMs > 0) {
+          for (const [id, mt] of epSrc.shotMtimesMs) {
+            if (epSrc.isModular && mt > prevCreatedMs + 500) modifiedShots.push(id);
+          }
+          for (const id of boardStillIds) {
+            try {
+              if (fs.statSync(path.join(boardDir, `${id}.png`)).mtimeMs > prevCreatedMs + 500) modifiedShots.push(id);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        const deltaTargetShots = sortShotIds([...flaggedShots, ...modifiedShots]);
+        const requestedMode = String(rawArgs.mode ?? 'auto');
+        const useDelta =
+          requestedMode === 'delta' ||
+          (requestedMode === 'auto' &&
+            Boolean(
+              prevReview?.ok &&
+                deltaTargetShots.length > 0 &&
+                ((!prevReview.pass && (prevReview.blocking || prevReview.reopened) && prevErrors.length > 0) || prevReview.pass),
+            ));
+
+        const scriptLines = (Array.isArray(ep?.script) ? ep.script : [])
+          .map((b: any, i: number) => `${i + 1}. ${String(b?.text ?? '').trim()}`)
+          .join('\n');
+        const formatShotBreakdown = (filterIds?: Set<string>) =>
+          (Array.isArray(ep?.shots) ? ep.shots : [])
+            .filter((s: any) => !filterIds || filterIds.has(String(s?.id ?? '').toUpperCase()))
+            .map((s: any) => {
+              const id = String(s?.id ?? '').toUpperCase();
+              const tm = shotTimings.get(id);
+              const tmTag = tm ? `, len=${tm.len}f, vignette@t=${tm.key}f` : '';
+              return `- ${s.id} [${s.size ?? 'medium'}, set=${s.set ?? 'custom'}${tmTag}]: "${s.note ?? ''}"`;
+            })
+            .join('\n');
+
+        const cardsText = formatStageCards(stagedShots, useDelta && deltaTargetShots.length ? deltaTargetShots : undefined);
+        const cardsBlock = cardsText ? `\n\n## Fiches de mise en scène\n${cardsText.slice(0, 16_000)}` : '';
+        const sizeDrift = directorSizeMismatches(directorRaw, ep);
+        const autoMetrics = [
+          staticMetrics(epSrc),
+          accentMetrics(epSrc),
+          timingMetrics(timeline),
+          sizeDrift.length ? `écarts de taille DIRECTOR.md ↔ episode.json (${sizeDrift.length}) : ${sizeDrift.join(', ')}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        let relativeImagePaths: string[] = [];
+        let systemPrompt = '';
+        let dossier = '';
+
+        const openingStatus = readOpeningStatus(projectRoot, slug, timeline);
+
+        if (useDelta && deltaTargetShots.length > 0) {
+          for (const id of deltaTargetShots) {
+            const rel = `out/${slug}/board/${id}.png`;
+            if (fs.existsSync(path.join(projectRoot, rel))) relativeImagePaths.push(rel);
+          }
+          if (!relativeImagePaths.length) {
+            relativeImagePaths = sheetFiles.map((n) => `out/${slug}/sheets/${n}`);
+          }
+          const targetSet = new Set(deltaTargetShots);
+          const prevIssuesList = prevErrors
+            .map((iss) => `- [${iss.shot}] Problème signalé : ${iss.problem}\n  Correctif demandé : ${iss.fix}`)
+            .join('\n');
+          const wordMarks = shotWordFrames(projectRoot, slug, deltaTargetShots);
+          systemPrompt = deltaReviewerSystemPrompt(epLang);
+          dossier = [
+            `# Contre-visite ciblée (Tour ${round}, mode=delta) de "${slug}" (orientation: ${aspect}, langue: ${langUpper})`,
+            `Plans ciblés : ${deltaTargetShots.join(', ')}`,
+            `## 1. Problèmes bloquants signalés au tour précédent\n${prevIssuesList}`,
+            `## 2. Script complet (narration ${langUpper})\n${scriptLines.slice(0, 22_000)}`,
+            `## 3. Découpage des plans ciblés\n${formatShotBreakdown(targetSet)}`,
+            wordMarks.length ? `## 4. Repères mot@frame\n${wordMarks.join('\n')}` : '',
+            bibleRaw ? `## 5. Bible\n${bibleRaw.slice(0, 3_000)}` : '',
+            `## 6. Note de réalisation (DIRECTOR.md)\n${directorRaw.slice(0, 14_000)}${cardsBlock}`,
+            `## 7. Code COMPLET non tronqué des plans ciblés\n${summarizeShotsCode(epSrc, { onlyShots: deltaTargetShots, shotTimings, perShotChars: 8_000 })}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        } else {
+          const hasOpening = openingStatus.hasSheet;
+          relativeImagePaths = sheetFiles.length
+            ? [...sheetFiles.map((n) => `out/${slug}/sheets/${n}`), ...(hasOpening ? [`out/${slug}/sheets/opening.jpg`] : [])]
+            : fs.existsSync(path.join(outDir, 'storyboard.jpg'))
+              ? [`out/${slug}/storyboard.jpg`, ...(hasOpening ? [`out/${slug}/sheets/opening.jpg`] : [])]
+              : hasOpening
+                ? [`out/${slug}/sheets/opening.jpg`]
+                : [];
+          systemPrompt = reviewerSystemPrompt(epLang);
+          const openBlock = hasOpening
+            ? openingReviewBlock(ep, scriptLines, openingStatus)
+            : ep?.opening || openingStatus.stale || fs.existsSync(path.join(sheetsDir, 'opening.json'))
+              ? openingReviewBlock(ep, scriptLines, { ...openingStatus, exact: [], hasSheet: false, verified: false })
+              : '';
+          dossier = [
+            `# Audit indépendant (Tour ${round}, mode=global) de "${slug}" (orientation: ${aspect}, langue: ${langUpper}, defaultSet: ${JSON.stringify(ep?.defaultSet ?? '')})`,
+            `## 1. Script complet (narration ${langUpper})\n${scriptLines.slice(0, 22_000)}`,
+            `## 2. Découpage des plans (episode.json.shots)\n${formatShotBreakdown().slice(0, 22_000)}`,
+            bibleRaw ? `## 3. Bible\n${bibleRaw.slice(0, 3_000)}` : '',
+            `## 4. Note de réalisation (DIRECTOR.md)\n${directorRaw.slice(0, 14_000)}${cardsBlock}`,
+            `## 5. Code des plans\n${summarizeShotsCode(epSrc, { shotTimings, perShotChars: 2_600 })}`,
+            `## 6. Mesures automatiques\n${autoMetrics}`,
+            openBlock,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+
+        const modeUsed: 'global' | 'delta' = useDelta && deltaTargetShots.length > 0 ? 'delta' : 'global';
+        const evidence = computeFullReviewEvidence(projectRoot, slug, relativeImagePaths);
+        const issued = verdictStore.issuePack({
+          projectId,
+          episode: slug,
+          round,
+          mode: modeUsed,
+          evidence,
+          imagePaths: relativeImagePaths,
+        });
+
+        return {
+          ok: true,
+          projectRoot,
+          summary: [
+            `Reviewer pack ready for "${slug}" (round=${round}, mode=${modeUsed}, lang=${epLang}, aspect=${aspect}, images=${relativeImagePaths.length}).`,
+            `packToken: ${issued.packToken}`,
+            `evidenceHash: ${evidence.evidenceHash}`,
+            `Inspect ALL images in hostImagePaths using read_file, apply the Reviewer rules below, then save the JSON verdict with whatif_save_review passing this exact packToken.`,
+            `\n=== REVIEWER INSTRUCTIONS ===\n${systemPrompt}`,
+            `\n=== EPISODE DOSSIER ===\n${dossier}`,
+          ].join('\n'),
+          data: {
+            episode: slug,
+            round,
+            mode: modeUsed,
+            lang: epLang,
+            aspect,
+            packToken: issued.packToken,
+            evidenceHash: evidence.evidenceHash,
+            renderContentHash: evidence.renderContentHash,
+            boardEvidenceHash: evidence.boardEvidenceHash,
+            targetShots: useDelta ? deltaTargetShots : epSrc.exportedShotIds,
+            relativeImagePaths,
+            openingFrames: {
+              exact: openingStatus.exact,
+              ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
+              missing: openingStatus.missing,
+              verified: openingStatus.verified,
+              ...(openingStatus.stale ? { stale: true } : {}),
+              ...(openingStatus.reason ? { reason: openingStatus.reason } : {}),
+            },
+          },
+        };
+      });
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
     }
-    const deltaTargetShots = sortShotIds([...flaggedShots, ...modifiedShots]);
-    const requestedMode = String(rawArgs.mode ?? 'auto');
-    const useDelta =
-      requestedMode === 'delta' ||
-      (requestedMode === 'auto' &&
-        Boolean(
-          prevReview?.ok &&
-            deltaTargetShots.length > 0 &&
-            ((!prevReview.pass && (prevReview.blocking || prevReview.reopened) && prevErrors.length > 0) || prevReview.pass),
-        ));
-
-    const scriptLines = (Array.isArray(ep?.script) ? ep.script : [])
-      .map((b: any, i: number) => `${i + 1}. ${String(b?.text ?? '').trim()}`)
-      .join('\n');
-    const formatShotBreakdown = (filterIds?: Set<string>) =>
-      (Array.isArray(ep?.shots) ? ep.shots : [])
-        .filter((s: any) => !filterIds || filterIds.has(String(s?.id ?? '').toUpperCase()))
-        .map((s: any) => {
-          const id = String(s?.id ?? '').toUpperCase();
-          const tm = shotTimings.get(id);
-          const tmTag = tm ? `, len=${tm.len}f, vignette@t=${tm.key}f` : '';
-          return `- ${s.id} [${s.size ?? 'medium'}, set=${s.set ?? 'custom'}${tmTag}]: "${s.note ?? ''}"`;
-        })
-        .join('\n');
-
-    const cardsText = formatStageCards(stagedShots, useDelta && deltaTargetShots.length ? deltaTargetShots : undefined);
-    const cardsBlock = cardsText ? `\n\n## Fiches de mise en scène\n${cardsText.slice(0, 16_000)}` : '';
-    const sizeDrift = directorSizeMismatches(directorRaw, ep);
-    const autoMetrics = [
-      staticMetrics(epSrc),
-      accentMetrics(epSrc),
-      timingMetrics(timeline),
-      sizeDrift.length ? `écarts de taille DIRECTOR.md ↔ episode.json (${sizeDrift.length}) : ${sizeDrift.join(', ')}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    let relativeImagePaths: string[] = [];
-    let systemPrompt = '';
-    let dossier = '';
-
-    const openingStatus = readOpeningStatus(projectRoot, slug, timeline);
-
-    if (useDelta && deltaTargetShots.length > 0) {
-      for (const id of deltaTargetShots) {
-        const rel = `out/${slug}/board/${id}.png`;
-        if (fs.existsSync(path.join(projectRoot, rel))) relativeImagePaths.push(rel);
-      }
-      if (!relativeImagePaths.length) {
-        relativeImagePaths = sheetFiles.map((n) => `out/${slug}/sheets/${n}`);
-      }
-      const targetSet = new Set(deltaTargetShots);
-      const prevIssuesList = prevErrors
-        .map((iss) => `- [${iss.shot}] Problème signalé : ${iss.problem}\n  Correctif demandé : ${iss.fix}`)
-        .join('\n');
-      const wordMarks = shotWordFrames(projectRoot, slug, deltaTargetShots);
-      systemPrompt = deltaReviewerSystemPrompt(epLang);
-      dossier = [
-        `# Contre-visite ciblée (Tour ${round}, mode=delta) de "${slug}" (orientation: ${aspect}, langue: ${langUpper})`,
-        `Plans ciblés : ${deltaTargetShots.join(', ')}`,
-        `## 1. Problèmes bloquants signalés au tour précédent\n${prevIssuesList}`,
-        `## 2. Script complet (narration ${langUpper})\n${scriptLines.slice(0, 22_000)}`,
-        `## 3. Découpage des plans ciblés\n${formatShotBreakdown(targetSet)}`,
-        wordMarks.length ? `## 4. Repères mot@frame\n${wordMarks.join('\n')}` : '',
-        bibleRaw ? `## 5. Bible\n${bibleRaw.slice(0, 3_000)}` : '',
-        `## 6. Note de réalisation (DIRECTOR.md)\n${directorRaw.slice(0, 14_000)}${cardsBlock}`,
-        `## 7. Code COMPLET non tronqué des plans ciblés\n${summarizeShotsCode(epSrc, { onlyShots: deltaTargetShots, shotTimings, perShotChars: 8_000 })}`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    } else {
-      const hasOpening = openingStatus.hasSheet;
-      relativeImagePaths = sheetFiles.length
-        ? [...sheetFiles.map((n) => `out/${slug}/sheets/${n}`), ...(hasOpening ? [`out/${slug}/sheets/opening.jpg`] : [])]
-        : fs.existsSync(path.join(outDir, 'storyboard.jpg'))
-          ? [`out/${slug}/storyboard.jpg`, ...(hasOpening ? [`out/${slug}/sheets/opening.jpg`] : [])]
-          : hasOpening
-            ? [`out/${slug}/sheets/opening.jpg`]
-            : [];
-      systemPrompt = reviewerSystemPrompt(epLang);
-      const openBlock = hasOpening
-        ? openingReviewBlock(ep, scriptLines, openingStatus)
-        : ep?.opening || openingStatus.stale || fs.existsSync(path.join(sheetsDir, 'opening.json'))
-          ? openingReviewBlock(ep, scriptLines, { ...openingStatus, exact: [], hasSheet: false, verified: false })
-          : '';
-      dossier = [
-        `# Audit indépendant (Tour ${round}, mode=global) de "${slug}" (orientation: ${aspect}, langue: ${langUpper}, defaultSet: ${JSON.stringify(ep?.defaultSet ?? '')})`,
-        `## 1. Script complet (narration ${langUpper})\n${scriptLines.slice(0, 22_000)}`,
-        `## 2. Découpage des plans (episode.json.shots)\n${formatShotBreakdown().slice(0, 22_000)}`,
-        bibleRaw ? `## 3. Bible\n${bibleRaw.slice(0, 3_000)}` : '',
-        `## 4. Note de réalisation (DIRECTOR.md)\n${directorRaw.slice(0, 14_000)}${cardsBlock}`,
-        `## 5. Code des plans\n${summarizeShotsCode(epSrc, { shotTimings, perShotChars: 2_600 })}`,
-        `## 6. Mesures automatiques\n${autoMetrics}`,
-        openBlock,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    }
-
-    const modeUsed: 'global' | 'delta' = useDelta && deltaTargetShots.length > 0 ? 'delta' : 'global';
-    const evidence = computeReviewEvidence(projectRoot, slug, relativeImagePaths);
-    const packToken = crypto.randomBytes(16).toString('hex');
-    const packState: ReviewPackState = {
-      token: packToken,
-      episode: slug,
-      round,
-      mode: modeUsed,
-      evidenceHash: evidence.hash,
-      imagePaths: relativeImagePaths,
-      imageDigests: evidence.files,
-      createdAt: new Date().toISOString(),
-    };
-    writeReviewPackState(config.dataRoot, projectId, slug, packState);
-
-    return {
-      ok: true,
-      projectRoot,
-      summary: [
-        `Reviewer pack ready for "${slug}" (round=${round}, mode=${modeUsed}, lang=${epLang}, aspect=${aspect}, images=${relativeImagePaths.length}).`,
-        `packToken: ${packToken}`,
-        `evidenceHash: ${evidence.hash}`,
-        `Inspect ALL images in hostImagePaths using read_file, apply the Reviewer rules below, then save the JSON verdict with whatif_save_review passing this exact packToken.`,
-        `\n=== REVIEWER INSTRUCTIONS ===\n${systemPrompt}`,
-        `\n=== EPISODE DOSSIER ===\n${dossier}`,
-      ].join('\n'),
-      data: {
-        episode: slug,
-        round,
-        mode: modeUsed,
-        lang: epLang,
-        aspect,
-        packToken,
-        evidenceHash: evidence.hash,
-        targetShots: useDelta ? deltaTargetShots : epSrc.exportedShotIds,
-        relativeImagePaths,
-        openingFrames: {
-          exact: openingStatus.exact,
-          ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
-          missing: openingStatus.missing,
-          verified: openingStatus.verified,
-          ...(openingStatus.stale ? { stale: true } : {}),
-          ...(openingStatus.reason ? { reason: openingStatus.reason } : {}),
-        },
-      },
-    };
   }
 
   if (name === 'whatif_save_review') {
@@ -996,159 +1077,199 @@ async function runMcpTool(
         summary: `whatif_save_review refused: server enforces independent reviewer role separation; only a reviewer authenticated with X-Whatif-Reviewer-Token (--role reviewer) may submit verdicts.`,
       };
     }
-    const outDir = safeJoin(projectRoot, `out/${slug}`);
-    const epDir = safeJoin(projectRoot, `src/episodes/${slug}`);
 
-    // Require an active, unconsumed server-issued pack from whatif_review_pack (stored outside projectRoot)
-    const pack = readReviewPackState(config.dataRoot, projectId, slug);
-    if (!pack || pack.episode !== slug || pack.usedAt) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: no fresh review pack exists for "${slug}". Call whatif_review_pack({ episode: "${slug}" }), inspect hostImagePaths, then call whatif_save_review with its packToken.`,
-      };
-    }
-    const providedToken = typeof rawArgs.packToken === 'string' ? rawArgs.packToken.trim() : '';
-    if (!providedToken || !tokensEqual(providedToken, pack.token)) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: missing or invalid packToken. Pass the exact packToken returned by whatif_review_pack.`,
-      };
-    }
-    const curEvidence = computeReviewEvidence(projectRoot, slug, pack.imagePaths);
-    if (curEvidence.hash !== pack.evidenceHash) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: storyboard/sheet images or episode sources changed after whatif_review_pack was issued. Call whatif_review_pack again to inspect the updated artifacts.`,
-      };
-    }
-    const sawImages = pack.imagePaths.length > 0 && curEvidence.imageFiles.length > 0;
-    if (Boolean(rawArgs.pass) && !sawImages) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: cannot record pass: true with zero verified board/sheet images (sawImages=false). Render stills + board and run whatif_review_pack first.`,
-      };
-    }
-
-    let timeline: any = null;
     try {
-      timeline = JSON.parse(readText(epDir, 'timeline.json', 600_000) ?? 'null');
-    } catch {
-      timeline = null;
-    }
-    const openingStatus = readOpeningStatus(projectRoot, slug, timeline);
-    const prevReview = readPreviousReview(outDir);
-    const prevRound = typeof prevReview?.round === 'number' ? prevReview.round : 0;
-    const serverRound = prevReview?.ok ? prevRound + 1 : 1;
-    const serverMaxRounds = config.reviewMaxRounds;
+      return await withEpisodeLock(verdictStore.stateDir, projectId, slug, 'save-review', async () => {
+        const epDir = safeJoin(projectRoot, `src/episodes/${slug}`);
+        const pack = verdictStore.getPack(projectId, slug);
+        if (!pack || pack.episode !== slug || pack.usedAt) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: no fresh review pack exists for "${slug}". Call whatif_review_pack({ episode: "${slug}" }), inspect hostImagePaths, then call whatif_save_review with its packToken.`,
+          };
+        }
+        const providedToken = typeof rawArgs.packToken === 'string' ? rawArgs.packToken.trim() : '';
+        if (!providedToken) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: missing or invalid packToken. Pass the exact packToken returned by whatif_review_pack.`,
+          };
+        }
 
-    // Anti-forgery: refuse client attempts to override server-controlled round or maxRounds
-    if (rawArgs.maxRounds !== undefined && Number(rawArgs.maxRounds) !== serverMaxRounds) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: maxRounds is server-controlled (${serverMaxRounds}) and cannot be overridden by the caller.`,
-      };
-    }
-    if (rawArgs.round !== undefined && Number(rawArgs.round) !== serverRound) {
-      return {
-        ok: false,
-        projectRoot,
-        summary: `whatif_save_review refused: round is server-controlled (expected ${serverRound}, got ${JSON.stringify(rawArgs.round)}).`,
-      };
-    }
-    const round = serverRound;
-    const maxRounds = serverMaxRounds;
+        const curEvidence = computeFullReviewEvidence(projectRoot, slug, pack.imagePaths);
+        if (curEvidence.evidenceHash !== pack.evidenceHash) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: storyboard/sheet images, public assets, or episode sources changed after whatif_review_pack was issued. Call whatif_review_pack again to inspect the updated artifacts.`,
+          };
+        }
+        const sawImages = pack.imagePaths.length > 0 && curEvidence.imageFiles.length > 0;
+        if (Boolean(rawArgs.pass) && !sawImages) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: cannot record pass: true with zero verified board/sheet images (sawImages=false). Render stills + board and run whatif_review_pack first.`,
+          };
+        }
 
-    const rawIssues = Array.isArray(rawArgs.issues) ? rawArgs.issues : [];
-    const issues: ReviewIssue[] = rawIssues
-      .filter((it: any) => it && (it.problem || it.fix))
-      .map((it: any) => ({
-        shot: String(it.shot ?? 'GLOBAL').trim(),
-        severity: (String(it.severity ?? 'warn').toLowerCase() === 'error' ? 'error' : 'warn') as 'error' | 'warn',
-        problem: String(it.problem ?? '').trim(),
-        fix: String(it.fix ?? '').trim(),
-      }));
-    const mode = pack.mode;
-    if (mode === 'global' && openingStatus.stale) {
-      issues.unshift({
-        shot: 'S1',
-        severity: 'error',
-        problem: `Captures ou métadonnées d'ouverture obsolètes/invalides (${openingStatus.reason ?? 'stale'}) : les sources, timeline.json ou images out/${slug}/opening/ ne correspondent plus au dernier rendu.`,
-        fix: `Relancer whatif_run({ episode: "${slug}", step: "stills" }) puis whatif_run({ episode: "${slug}", step: "board" }) avant de valider.`,
+        let timeline: any = null;
+        try {
+          timeline = JSON.parse(readText(epDir, 'timeline.json', 600_000) ?? 'null');
+        } catch {
+          timeline = null;
+        }
+        const openingStatus = readOpeningStatus(projectRoot, slug, timeline);
+        const prevReview = readAuthoritativeReview(verdictStore, projectId, slug);
+        const prevRound = typeof prevReview?.round === 'number' ? prevReview.round : 0;
+        const serverRound = prevReview?.ok ? prevRound + 1 : 1;
+        const serverMaxRounds = config.reviewMaxRounds;
+
+        // Anti-forgery: refuse client attempts to override server-controlled round or maxRounds
+        if (rawArgs.maxRounds !== undefined && Number(rawArgs.maxRounds) !== serverMaxRounds) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: maxRounds is server-controlled (${serverMaxRounds}) and cannot be overridden by the caller.`,
+          };
+        }
+        if (rawArgs.round !== undefined && Number(rawArgs.round) !== serverRound) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: round is server-controlled (expected ${serverRound}, got ${JSON.stringify(rawArgs.round)}).`,
+          };
+        }
+        const round = serverRound;
+        const maxRounds = serverMaxRounds;
+
+        const rawIssues = Array.isArray(rawArgs.issues) ? rawArgs.issues : [];
+        const issues: ReviewIssue[] = rawIssues
+          .filter((it: any) => it && (it.problem || it.fix))
+          .map((it: any) => ({
+            shot: String(it.shot ?? 'GLOBAL').trim(),
+            severity: (String(it.severity ?? 'warn').toLowerCase() === 'error' ? 'error' : 'warn') as 'error' | 'warn',
+            problem: String(it.problem ?? '').trim(),
+            fix: String(it.fix ?? '').trim(),
+          }));
+        const mode = pack.mode;
+        if (mode === 'global' && openingStatus.stale) {
+          issues.unshift({
+            shot: 'S1',
+            severity: 'error',
+            problem: `Captures ou métadonnées d'ouverture obsolètes/invalides (${openingStatus.reason ?? 'stale'}) : les sources, timeline.json ou images out/${slug}/opening/ ne correspondent plus au dernier rendu.`,
+            fix: `Relancer whatif_run({ episode: "${slug}", step: "stills" }) puis whatif_run({ episode: "${slug}", step: "board" }) avant de valider.`,
+          });
+        }
+        const hasError = issues.some((i) => i.severity === 'error');
+        const pass = Boolean(rawArgs.pass) && !hasError;
+        const model = String(rawArgs.reviewerModel ?? 'agy-subagent-reviewer');
+        const rawSummary = String(rawArgs.summary ?? '').trim() || (pass ? 'Réalisation cohérente.' : `${issues.length} problème(s) détecté(s).`);
+        const summaryText = mode === 'global' ? guardUnverifiedOpeningClaims(rawSummary, openingStatus.missing, openingStatus) : rawSummary;
+        const strikes = nextStrikes(prevReview?.ok && !prevReview.pass ? prevReview.strikes : undefined, { ok: true, pass, issues });
+        const gaveUpOn = !pass ? Object.keys(strikes).filter((id) => strikes[id]! >= MAX_STRIKES) : [];
+        const isFinal = (round >= maxRounds || gaveUpOn.length > 0) && !(mode === 'global' && openingStatus.stale);
+        const blocking = !pass && !isFinal;
+        const sourceRole: VerdictSourceRole = effectiveRole === 'reviewer' ? 'mcp-reviewer' : 'shared-mcp';
+        const openingFrames = {
+          exact: openingStatus.exact,
+          ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
+          missing: openingStatus.missing,
+          verified: openingStatus.verified,
+          ...(openingStatus.stale ? { stale: true } : {}),
+          ...(openingStatus.reason ? { reason: openingStatus.reason } : {}),
+        };
+
+        let defectsFile: string | null = null;
+        if (isFinal && !pass) {
+          defectsFile = writeUnresolvedDefects(projectRoot, slug, {
+            ok: true,
+            pass,
+            model,
+            episode: slug,
+            summary: summaryText,
+            issues,
+            createdAt: new Date(Date.now() + 1_000).toISOString(),
+            mode,
+            round,
+          });
+        }
+
+        // Atomic one-time pack consumption + HMAC-signed authoritative verdict persistence outside projectRoot
+        const committed = verdictStore.consumePackAndSaveVerdict({
+          projectId,
+          episode: slug,
+          packToken: providedToken,
+          expectedEvidenceHash: curEvidence.evidenceHash,
+          buildRecord: (_consumedPack, packTokenHash): AuthoritativeVerdictRecord => ({
+            version: 2,
+            projectId,
+            episode: slug,
+            ok: true,
+            pass,
+            blocking,
+            timedOut: false,
+            model,
+            summary: summaryText,
+            issues,
+            createdAt: new Date(Date.now() + 1_000).toISOString(),
+            mode,
+            round,
+            sawImages,
+            sourceRole,
+            roleSeparationEnforced,
+            evidenceHash: curEvidence.evidenceHash,
+            renderContentHash: curEvidence.renderContentHash,
+            boardEvidenceHash: curEvidence.boardEvidenceHash,
+            packTokenHash,
+            strikes,
+            gaveUpOn,
+            reopened: false,
+            defectsFile,
+            openingFrames,
+          }),
+        });
+        if (!committed.ok) {
+          return {
+            ok: false,
+            projectRoot,
+            summary: `whatif_save_review refused: ${committed.reason}.`,
+          };
+        }
+
+        const report = verdictRecordToReport(committed.record);
+        writeReviewMirror(projectRoot, slug, report);
+
+        const affectedShots = sortShotIds(issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
+        const wordMarks = affectedShots.length ? shotWordFrames(projectRoot, slug, affectedShots) : [];
+        const feedback = formatReviewFeedback(report, slug, wordMarks);
+
+        return {
+          ok: true,
+          projectRoot,
+          summary: feedback,
+          data: {
+            pass: report.pass,
+            blocking: report.blocking,
+            round: report.round,
+            mode: report.mode,
+            callerRole: report.callerRole,
+            roleSeparationEnforced: report.roleSeparationEnforced,
+            authoritative: true,
+            evidenceHash: report.evidenceHash,
+            renderContentHash: report.renderContentHash,
+            boardEvidenceHash: report.boardEvidenceHash,
+            strikes: report.strikes,
+            gaveUpOn: report.gaveUpOn ?? [],
+            defectsFile: report.defectsFile ?? null,
+          },
+        };
       });
+    } catch (err) {
+      return { ok: false, projectRoot, summary: err instanceof Error ? err.message : String(err) };
     }
-    const hasError = issues.some((i) => i.severity === 'error');
-    const pass = Boolean(rawArgs.pass) && !hasError;
-    const model = String(rawArgs.reviewerModel ?? 'agy-subagent-reviewer');
-    const rawSummary = String(rawArgs.summary ?? '').trim() || (pass ? 'Réalisation cohérente.' : `${issues.length} problème(s) détecté(s).`);
-
-    const report: ReviewReport = {
-      ok: true,
-      pass,
-      model,
-      episode: slug,
-      summary: mode === 'global' ? guardUnverifiedOpeningClaims(rawSummary, openingStatus.missing, openingStatus) : rawSummary,
-      issues,
-      createdAt: new Date(Date.now() + 1_000).toISOString(),
-      mode,
-      round,
-      sawImages,
-      evidenceHash: curEvidence.hash,
-      evidenceFiles: curEvidence.files,
-      packTokenHash: crypto.createHash('sha256').update(pack.token).digest('hex'),
-      callerRole: effectiveRole,
-      roleSeparationEnforced,
-      openingFrames: {
-        exact: openingStatus.exact,
-        ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
-        missing: openingStatus.missing,
-        verified: openingStatus.verified,
-        ...(openingStatus.stale ? { stale: true } : {}),
-        ...(openingStatus.reason ? { reason: openingStatus.reason } : {}),
-      },
-    };
-
-    const strikes = nextStrikes(prevReview?.ok && !prevReview.pass ? prevReview.strikes : undefined, report);
-    report.strikes = strikes;
-    const gaveUpOn = !report.pass ? Object.keys(strikes).filter((id) => strikes[id]! >= MAX_STRIKES) : [];
-    if (gaveUpOn.length) report.gaveUpOn = gaveUpOn;
-    const isFinal = (round >= maxRounds || gaveUpOn.length > 0) && !(mode === 'global' && openingStatus.stale);
-    report.blocking = !report.pass && !isFinal;
-    if (isFinal && !report.pass) {
-      const defectsFile = writeUnresolvedDefects(projectRoot, slug, report);
-      if (defectsFile) report.defectsFile = defectsFile;
-    }
-
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'review.json'), JSON.stringify(report, null, 2) + '\n');
-    // Consume the pack token so it cannot be replayed
-    pack.usedAt = new Date().toISOString();
-    writeReviewPackState(config.dataRoot, projectId, slug, pack);
-
-    const affectedShots = sortShotIds(issues.filter((i) => i.severity === 'error').flatMap((i) => extractShotIds(i.shot)));
-    const wordMarks = affectedShots.length ? shotWordFrames(projectRoot, slug, affectedShots) : [];
-    const feedback = formatReviewFeedback(report, slug, wordMarks);
-
-    return {
-      ok: true,
-      projectRoot,
-      summary: feedback,
-      data: {
-        pass: report.pass,
-        blocking: report.blocking,
-        round: report.round,
-        mode: report.mode,
-        callerRole: report.callerRole,
-        roleSeparationEnforced: report.roleSeparationEnforced,
-        strikes: report.strikes,
-        gaveUpOn: report.gaveUpOn ?? [],
-        defectsFile: report.defectsFile ?? null,
-      },
-    };
   }
 
   return {

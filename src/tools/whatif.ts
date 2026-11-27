@@ -1,9 +1,17 @@
 import ts from 'typescript';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { layoutReport } from '../orchestrator/layout.js';
 import { countScriptWords, detectEpisodeLanguage } from '../orchestrator/context.js';
+import {
+  ReviewVerdictStore,
+  capturePreSfxSnapshot,
+  prepareVerifiedRenderSnapshot,
+  withEpisodeLock,
+  type VerifiedRenderSnapshot,
+} from '../orchestrator/review-verdicts.js';
 export { detectEpisodeLanguage };
 import { fileURLToPath } from 'node:url';
 import { buildSubprocessEnv, exec } from './exec.js';
@@ -1188,7 +1196,41 @@ for (const sh of payload.tlShots) {
 }
 process.stdout.write(JSON.stringify({ errors, framing }));
 `;
-      const childRes = spawnSync(process.execPath, ['-e', childHarness], {
+      const readAllowSet = new Set<string>();
+      const addReadAllow = (p: string) => {
+        if (!p) return;
+        let cur = path.resolve(p);
+        for (let hop = 0; hop < 8; hop++) {
+          readAllowSet.add(cur);
+          try {
+            const st = fs.lstatSync(cur);
+            if (!st.isSymbolicLink()) break;
+            const linkTarget = fs.readlinkSync(cur);
+            cur = path.resolve(path.dirname(cur), linkTarget);
+          } catch {
+            break;
+          }
+        }
+        try {
+          readAllowSet.add(fs.realpathSync(path.resolve(p)));
+        } catch {
+          /* ignore broken/missing path */
+        }
+      };
+      addReadAllow(projectRoot);
+      addReadAllow(nm);
+      addReadAllow(path.resolve(PIPELINE, '..', 'node_modules', 'typescript'));
+      if (process.env.TS_PATH) addReadAllow(path.dirname(path.resolve(process.env.TS_PATH)));
+
+      const [nodeMajor, nodeMinor] = process.versions.node.split('.').map((n) => Number(n) || 0);
+      const permArgs: string[] = [];
+      if ((nodeMajor ?? 0) > 22 || ((nodeMajor ?? 0) === 22 && (nodeMinor ?? 0) >= 13)) {
+        permArgs.push('--permission', ...[...readAllowSet].map((p) => `--allow-fs-read=${p}`));
+      } else if ((nodeMajor ?? 0) === 22 && (nodeMinor ?? 0) >= 5) {
+        permArgs.push('--experimental-permission', ...[...readAllowSet].map((p) => `--allow-fs-read=${p}`));
+      }
+
+      const childRes = spawnSync(process.execPath, [...permArgs, '-e', childHarness], {
         cwd: projectRoot,
         input: JSON.stringify({ projectRoot, slug, tlShots }),
         timeout: 20_000,
@@ -1206,6 +1248,11 @@ process.stdout.write(JSON.stringify({ errors, framing }));
         const parsed = JSON.parse(childRes.stdout.trim());
         if (Array.isArray(parsed?.errors)) errors.push(...parsed.errors);
         errors.push(...framingErrors(parsed?.framing));
+      } else if (childRes.status !== 0) {
+        const stderr = String(childRes.stderr ?? '');
+        if (/ERR_ACCESS_DENIED|Access to this API has been restricted/i.test(stderr)) {
+          errors.push(`shots.tsx attempted a forbidden filesystem/process operation blocked by the audit sandbox`);
+        }
       }
     }
   } catch {
@@ -1668,7 +1715,17 @@ const runStep: Tool = {
     if (!ctx.skillDir) throw new Error('WHATIF_SKILL_DIR is not set');
     const slug = String(input.episode ?? '').trim();
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(slug)) throw new Error(`invalid episode slug "${slug}"`);
-    const scripts = path.join(ctx.skillDir, 'scripts');
+
+    const ownedStore = !ctx.verdictStore;
+    const verdictStore =
+      ctx.verdictStore ??
+      new ReviewVerdictStore({
+        dataRoot: ctx.dataRoot,
+        reviewStateDir: ctx.reviewStateDir,
+      });
+
+    const executeLocked = async (): Promise<ToolResult> => {
+    const scripts = path.join(ctx.skillDir!, 'scripts');
     const extra = input.args ?? [];
     syncStudioAspect(ctx.projectRoot, slug);
     // Never silently overwrite an existing project's engine on stills/render;
@@ -1751,18 +1808,67 @@ const runStep: Tool = {
       }
     }
 
-    // Before rendering the video, verify the storyboard passed layout checks and mix SFX + music if missing
+    const enforceAuthVerdict = ctx.requireAuthoritativeReview !== false;
+    const roleSep = ctx.roleSeparationEnforced !== false;
+    let renderSnapshot: VerifiedRenderSnapshot | null = null;
+
+    try {
+    // Before rendering the video, verify layout checks, authoritative HMAC verdict, auto-SFX rebinding, and prepare an immutable zero-TOCTOU staging snapshot
     if (input.step === 'render') {
       const preLayout = await layoutReport(path.join(ctx.projectRoot, 'out', slug, 'board')).catch(() => '');
       if (preLayout.includes('\nEMPTY:')) {
         throw new Error(`cannot run render while storyboard stills fail layout checks:\n${preLayout}\nFix shots.tsx and re-run stills + board first.`);
       }
+      if (enforceAuthVerdict) {
+        const preAuth = verdictStore.verifyForRender({
+          projectId: ctx.projectId,
+          projectRoot: ctx.projectRoot,
+          episode: slug,
+          roleSeparationEnforced: roleSep,
+        });
+        if (!preAuth.ok) {
+          throw new Error(
+            `cannot run render yet — authoritative Independent Reviewer verdict required (${preAuth.code}): ${preAuth.reason}`,
+          );
+        }
+      }
       if (!fs.existsSync(path.join(ctx.projectRoot, 'public', slug, 'sfx.wav'))) {
+        const preSfx = capturePreSfxSnapshot(ctx.projectRoot, slug);
         const sfxRes = await stepOnce('sfx');
         extraNotes.push(`auto-mixed SFX & music bed before render:\n${sfxRes.text}`);
+        if (sfxRes.code === 0 && enforceAuthVerdict) {
+          const rebind = verdictStore.rebindAfterServerSfx({
+            projectId: ctx.projectId,
+            projectRoot: ctx.projectRoot,
+            episode: slug,
+            before: preSfx,
+          });
+          if (!rebind.rebound) {
+            throw new Error(
+              `cannot run render yet — auto-sfx modified unexpected files outside audio/sound/subtitles (${rebind.reason ?? 'verdict invalidated'}); re-run review before render`,
+            );
+          }
+        }
+      }
+      if (enforceAuthVerdict) {
+        const snapRes = prepareVerifiedRenderSnapshot({
+          verdictStore,
+          projectId: ctx.projectId,
+          projectRoot: ctx.projectRoot,
+          episode: slug,
+          roleSeparationEnforced: roleSep,
+          linkNodeModules: renderMode === 'local',
+        });
+        if (!snapRes.ok) {
+          throw new Error(
+            `cannot run render yet — verified snapshot check failed (${snapRes.code}): ${snapRes.reason}`,
+          );
+        }
+        renderSnapshot = snapRes.snapshot;
       }
     }
 
+    const execCwd = renderSnapshot ? renderSnapshot.stagingDir : ctx.projectRoot;
     let argv: string[];
     let timeoutMs = 600_000;
     if (input.step === 'install') {
@@ -1771,7 +1877,7 @@ const runStep: Tool = {
       argv = ['npm', 'install', '--include=dev'];
       timeoutMs = 900_000;
     } else if (input.step === 'render') {
-      const epJson = safeJoin(ctx.projectRoot, `src/episodes/${slug}/episode.json`);
+      const epJson = safeJoin(execCwd, `src/episodes/${slug}/episode.json`);
       if (!fs.existsSync(epJson)) throw new Error(`no episode.json for ${slug}`);
       if (renderMode === 'local') {
         // escape hatch when Modal is unavailable: the exact command the skill's master.py runs
@@ -1822,10 +1928,14 @@ const runStep: Tool = {
       input.step === 'plan'
         ? readJsonFile(path.join(ctx.projectRoot, 'src', 'episodes', slug, 'timeline.json'))
         : null;
+    const preExplicitSfx =
+      input.step === 'sfx' && !extra.includes('--dry')
+        ? capturePreSfxSnapshot(ctx.projectRoot, slug)
+        : null;
 
     ctx.log(`whatif_run ${input.step} ${slug}: ${argv.join(' ')}`);
     const res = await exec(argv, {
-      cwd: ctx.projectRoot,
+      cwd: execCwd,
       timeoutMs,
       signal: ctx.signal,
       env: stepSubprocessEnv(input.step, renderMode, process.env, { skillDir: ctx.skillDir }),
@@ -1860,20 +1970,28 @@ const runStep: Tool = {
           ? payload.character_count
           : undefined;
     let failed = payload ? payload.ok === false : res.code !== 0;
+    if (input.step === 'sfx' && !failed && preExplicitSfx) {
+      verdictStore.rebindAfterServerSfx({
+        projectId: ctx.projectId,
+        projectRoot: ctx.projectRoot,
+        episode: slug,
+        before: preExplicitSfx,
+      });
+    }
     if (input.step === 'voice' && typeof payload?.asrWarning === 'string' && payload.asrWarning.trim()) {
       extraNotes.push(`WARNING (ASR): ${payload.asrWarning}`);
     }
 
-    // Auto-master right after Modal writes `<slug>-raw.mp4` so `<slug>-final.mp4` + `report.json` are ready immediately
+    // Auto-master right after Modal/local writes `<slug>-raw.mp4` so `<slug>-final.mp4` + `report.json` are ready immediately
     // without an extra LLM round-trip (and if the agent still calls `master` afterward, `master_run.py` returns the cached report in <0.1s).
     if (
       input.step === 'render' &&
       !failed &&
       !extra.includes('--no-master') &&
-      fs.existsSync(safeJoin(ctx.projectRoot, rawMp4))
+      fs.existsSync(safeJoin(execCwd, rawMp4))
     ) {
       const autoMaster = await exec([PY, path.join(PIPELINE, 'master_run.py'), slug, '--skip-render'], {
-        cwd: ctx.projectRoot,
+        cwd: execCwd,
         timeoutMs: 900_000,
         signal: ctx.signal,
         env: stepSubprocessEnv('master', renderMode, process.env, { skillDir: ctx.skillDir }),
@@ -1884,6 +2002,19 @@ const runStep: Tool = {
           .split('\n')
           .filter((l) => l && !l.startsWith('RESULT_JSON:') && !l.startsWith('PROGRESS_JSON:'));
         extraNotes.push(`auto-mastered out/${slug}/${slug}-final.mp4 (-14 LUFS) & out/${slug}/report.json:\n${mVisible.slice(-14).join('\n')}`);
+      }
+    }
+
+    // Copy rendered outputs back from the immutable staging snapshot into projectRoot/out/<slug>/ (never overwriting review.json)
+    if (renderSnapshot) {
+      const srcOut = path.join(renderSnapshot.stagingDir, 'out', slug);
+      const dstOut = safeJoin(ctx.projectRoot, `out/${slug}`);
+      if (fs.existsSync(srcOut)) {
+        fs.mkdirSync(dstOut, { recursive: true });
+        for (const ent of fs.readdirSync(srcOut, { withFileTypes: true })) {
+          if (!ent.isFile() || ent.name === 'review.json' || ent.name === '.review-pack.json') continue;
+          fs.copyFileSync(path.join(srcOut, ent.name), path.join(dstOut, ent.name));
+        }
       }
     }
 
@@ -1997,6 +2128,16 @@ const runStep: Tool = {
       credits,
       data: { step: input.step, code: res.code, result: payload },
     };
+    } finally {
+      renderSnapshot?.cleanup();
+    }
+    };
+
+    try {
+      return await withEpisodeLock(verdictStore.stateDir, ctx.projectId, slug, `whatif_run:${input.step}`, executeLocked);
+    } finally {
+      if (ownedStore) verdictStore.close();
+    }
   },
 };
 

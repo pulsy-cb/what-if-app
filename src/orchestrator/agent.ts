@@ -9,6 +9,7 @@ import type { ToolRegistry, ToolResult, ToolContext } from '../tools/index.js';
 import type { Provider } from './providers/types.js';
 import { activeEpisodeSlug, buildMessages, pipelineTodo, shotWordFrames, toolMessageContent } from './context.js';
 import { clearReviewBlock, extractReviewShotIds, formatReviewFeedback, giveUpReview, refusedUnchanged, reopenReview, reviewEpisodeBoard, reviewStageCards } from './reviewer.js';
+import { ReviewVerdictStore, withEpisodeLock } from './review-verdicts.js';
 import { pickImages } from './image-pick.js';
 
 export type AgentDeps = {
@@ -19,6 +20,7 @@ export type AgentDeps = {
   approvals: Approvals;
   provider: () => Provider;
   reviewProvider?: () => Provider | null;
+  verdictStore?: ReviewVerdictStore;
 };
 
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
@@ -35,6 +37,17 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
   const project = db.getProject(thread.project_id);
   if (!project) throw new Error(`thread ${threadId} has no project`);
 
+  const ownedVerdictStore = !deps.verdictStore;
+  const effectiveDataRoot = db.dataRoot || config.dataRoot;
+  const sameDataRoot = !db.dataRoot || path.resolve(db.dataRoot) === path.resolve(config.dataRoot);
+  const verdictStore =
+    deps.verdictStore ??
+    new ReviewVerdictStore({
+      dataRoot: effectiveDataRoot,
+      reviewStateDir: sameDataRoot ? config.reviewStateDir : undefined,
+      verdictSecret: config.reviewVerdictSecret,
+    });
+  const hasReviewer = Boolean(deps.reviewProvider?.()) && config.reviewMaxRounds > 0;
   const ctx: ToolContext = {
     projectId: project.id,
     projectRoot: project.root,
@@ -42,12 +55,17 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
     skillDir: config.skillDir,
     log: (line) => bus.emit(threadId, 'log', { line }),
     signal,
+    reviewStateDir: verdictStore.stateDir,
+    verdictStore,
+    roleSeparationEnforced: !config.allowSharedMcpReview,
+    requireAuthoritativeReview: hasReviewer,
   };
 
   let provider: Provider;
   try {
     provider = deps.provider();
   } catch (e) {
+    if (ownedVerdictStore) verdictStore.close();
     const message = `Configuration du modèle: ${errText(e)}`;
     const id = db.addMessage(threadId, 'assistant', message);
     bus.emit(threadId, 'assistant_message', { id, text: message });
@@ -97,7 +115,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
       const lastMsg = opening[opening.length - 1];
       if (lastMsg?.role === 'user' && !lastMsg.content.startsWith('[orchestrateur]')) {
         const openSlug = activeEpisodeSlug(project.root, opening);
-        const left = openSlug ? reopenReview(project.root, openSlug) : null;
+        const left = openSlug ? reopenReview(project.root, openSlug, { verdictStore, projectId: project.id }) : null;
         if (left) bus.emit(threadId, 'notice', { text: `Revue rouverte : ${left.join(', ')} seront revus après correction (stills puis board).` });
       }
     } catch {
@@ -458,9 +476,11 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
               bus.emit(threadId, 'notice', { text: note });
             } else if (renderAsksRefused >= 3 && renderSlug) {
               const defects = giveUpReview(project.root, renderSlug);
-              if (defects) {
+              const authDefects = giveUpReview(project.root, renderSlug, { verdictStore, projectId: project.id });
+              const resolvedDefects = authDefects ?? defects;
+              if (resolvedDefects) {
                 reviewRounds = config.reviewMaxRounds;
-                const note = `[orchestrateur] Render demandé ${renderAsksRefused} fois sans corriger un seul plan refusé : la revue est close, la vidéo sort avec ses défauts (${defects}). Relance whatif_run { step: "render" } maintenant, et cite ce fichier dans ton résumé.`;
+                const note = `[orchestrateur] Render demandé ${renderAsksRefused} fois sans corriger un seul plan refusé : la revue est close, la vidéo sort avec ses défauts (${resolvedDefects}). Relance whatif_run { step: "render" } maintenant, et cite ce fichier dans ton résumé.`;
                 heldNotes.push(note);
                 bus.emit(threadId, 'notice', { text: note });
               }
@@ -491,7 +511,11 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
             let reopenedReview = false;
             if (epSlug) {
               try {
-                const prevRev = JSON.parse(fs.readFileSync(path.join(project.root, 'out', epSlug, 'review.json'), 'utf8'));
+                const loadedAuth = verdictStore.getVerifiedVerdict(project.id, epSlug);
+                const prevRev =
+                  loadedAuth.status === 'valid'
+                    ? loadedAuth.record
+                    : JSON.parse(fs.readFileSync(path.join(project.root, 'out', epSlug, 'review.json'), 'utf8'));
                 // a shot refused three times in a row ended the review: no further round
                 if (prevRev?.ok && Array.isArray(prevRev.gaveUpOn) && prevRev.gaveUpOn.length) reviewRounds = config.reviewMaxRounds;
                 // reopened by the user: the rounds are counted from this turn, not from the run that closed the review
@@ -505,7 +529,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
                 /* no prior review */
               }
             }
-            const stuck = epSlug ? refusedUnchanged(project.root, epSlug) : null;
+            const stuck = epSlug ? refusedUnchanged(project.root, epSlug, { verdictStore, projectId: project.id }) : null;
             if (stuck && reopenedReview) {
               /* a reopened review with no shot changed: nothing new to look at, and the render is not held back */
             } else if (stuck) {
@@ -515,7 +539,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
               );
             }
             const reviewer = !stuck && reviewRounds < config.reviewMaxRounds && deps.reviewProvider ? deps.reviewProvider() : null;
-            if (epSlug && !reviewer && !stuck) clearReviewBlock(project.root, epSlug);
+            if (epSlug && !reviewer && !stuck) clearReviewBlock(project.root, epSlug, { verdictStore, projectId: project.id });
             if (reviewer && epSlug) {
               reviewRounds++;
               const revId = `review-${step}-${reviewRounds}`;
@@ -533,10 +557,15 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
                 mustAsk: false,
               });
               try {
-                const report = await reviewEpisodeBoard(reviewer, project.root, epSlug, signal, {
-                  round: reviewRounds,
-                  final: reviewRounds >= config.reviewMaxRounds,
-                });
+                const report = await withEpisodeLock(verdictStore.stateDir, project.id, epSlug, 'server_review', () =>
+                  reviewEpisodeBoard(reviewer, project.root, epSlug, signal, {
+                    round: reviewRounds,
+                    final: reviewRounds >= config.reviewMaxRounds,
+                    verdictStore,
+                    projectId: project.id,
+                    roleSeparationEnforced: !config.allowSharedMcpReview,
+                  }),
+                );
                 const affected = [
                   ...new Set(
                     report.issues
@@ -622,5 +651,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
       bus.emit(threadId, 'error', { message });
       bus.emit(threadId, 'turn_end', { steps: 0, aborted: signal.aborted, limitReached: false, elapsedMs: 0, totalProjectMs: 0 });
     }
+  } finally {
+    if (ownedVerdictStore) verdictStore.close();
   }
 }

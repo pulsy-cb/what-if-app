@@ -22,6 +22,10 @@ export type Config = {
   mcpToken: string | null;
   /** Separate token for independent Reviewer subagents; auto-generated in <dataRoot>/.mcp-reviewer-token by default. */
   mcpReviewerToken?: string | null;
+  /** Optional server-private directory for authoritative review verdicts, pack tokens, and signing key (outside editable projectRoot; defaults to <dataRoot>/.review-state). */
+  reviewStateDir?: string | null;
+  /** Optional server-only HMAC-SHA256 secret signing authoritative review verdicts (never written to disk or passed to child processes when set via env). */
+  reviewVerdictSecret?: string | null;
   /** Explicit opt-in (WHATIF_ALLOW_UNAUTH_LOCAL=1) to allow unauthenticated HTTP UI access on clean loopback only. Default false (fail-closed). */
   allowUnauthenticatedLocal?: boolean;
   /** Explicit opt-in (WHATIF_ALLOW_SHARED_MCP_REVIEW=1) to allow legacy single-token MCP reviews without coding/reviewer separation. Default false (fail-closed). */
@@ -127,6 +131,8 @@ export function loadConfig(): Config {
     authToken: process.env.WHATIF_AUTH_TOKEN?.trim() || null,
     mcpToken: process.env.WHATIF_MCP_TOKEN?.trim() || null,
     mcpReviewerToken: process.env.WHATIF_MCP_REVIEWER_TOKEN?.trim() || null,
+    reviewStateDir: process.env.WHATIF_REVIEW_STATE_DIR?.trim() ? path.resolve(process.env.WHATIF_REVIEW_STATE_DIR.trim()) : null,
+    reviewVerdictSecret: process.env.WHATIF_REVIEW_VERDICT_SECRET?.trim() || null,
     allowUnauthenticatedLocal: process.env.WHATIF_ALLOW_UNAUTH_LOCAL === '1',
     allowSharedMcpReview: process.env.WHATIF_ALLOW_SHARED_MCP_REVIEW === '1',
     maxSteps: intEnv(process.env.WHATIF_MAX_STEPS, 1_000, 1),
