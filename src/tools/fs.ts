@@ -40,6 +40,7 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
     norm.startsWith('scripts/') ||
     norm.startsWith('.git/') ||
     /(^|\/)\.env(\.|$)/i.test(norm) ||
+    /(^|\/)\.mcp-token$/i.test(norm) ||
     /(^|\/)providers\.json$/i.test(norm)
   ) {
     throw new Error(`writing to "${norm || raw}" is refused by security policy`);

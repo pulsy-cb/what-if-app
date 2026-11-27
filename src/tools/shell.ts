@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Tool } from './types.js';
-import { exec, splitCommand } from './exec.js';
+import { buildSubprocessEnv, exec, splitCommand } from './exec.js';
 import { checkCommand } from './shell-policy.js';
 import { relOf, safeJoin } from './paths.js';
 
@@ -24,8 +24,19 @@ const shell: Tool = {
     return check.ok ? null : check.reason;
   },
   async run(input: { command: string; timeoutMs?: number }, ctx) {
+    const check = checkCommand(input.command, { skillDir: ctx.skillDir });
+    if (!check.ok) return { ok: false, summary: `shell refused: ${check.reason}` };
     const argv = splitCommand(input.command);
-    const res = await exec(argv, { cwd: ctx.projectRoot, timeoutMs: input.timeoutMs, signal: ctx.signal });
+    // Verify relative studio script is not a symlink escaping projectRoot/scripts
+    if ((argv[0] === 'python' || argv[0] === 'python3' || argv[0] === 'node') && argv[1] && argv[1].startsWith('scripts/')) {
+      safeJoin(ctx.projectRoot, argv[1]);
+    }
+    const res = await exec(argv, {
+      cwd: ctx.projectRoot,
+      timeoutMs: input.timeoutMs,
+      signal: ctx.signal,
+      env: buildSubprocessEnv(),
+    });
     const tail = (s: string) => s.split('\n').slice(-40).join('\n');
     return {
       ok: res.code === 0,
@@ -51,7 +62,12 @@ const git: Tool = {
     additionalProperties: false,
   },
   async run(input: { action: string; message?: string; path?: string }, ctx) {
-    const run = (args: string[]) => exec(['git', ...args], { cwd: ctx.projectRoot, timeoutMs: 60_000 });
+    const run = (args: string[]) =>
+      exec(['git', ...args], {
+        cwd: ctx.projectRoot,
+        timeoutMs: 60_000,
+        env: buildSubprocessEnv(['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']),
+      });
     if (!fs.existsSync(path.join(ctx.projectRoot, '.git'))) {
       await run(['init', '-q']);
       await run(['config', 'user.email', 'agent@local']);

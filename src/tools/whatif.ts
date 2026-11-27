@@ -6,7 +6,7 @@ import { layoutReport } from '../orchestrator/layout.js';
 import { countScriptWords, detectEpisodeLanguage } from '../orchestrator/context.js';
 export { detectEpisodeLanguage };
 import { fileURLToPath } from 'node:url';
-import { exec } from './exec.js';
+import { buildSubprocessEnv, exec } from './exec.js';
 import { applyEngineOverlay, overlaySummary } from './engine-overlay.js';
 import type { Artifact, Tool, ToolResult } from './types.js';
 import { kindOf, mimeOf, relOf, safeJoin } from './paths.js';
@@ -1410,6 +1410,56 @@ function anchorHints(projectRoot: string, slug: string): string {
   return out.join(', ');
 }
 
+/**
+ * Per-step subprocess environment allowlist: each pipeline tool receives ONLY the non-secret runtime
+ * variables plus the exact credentials/URLs required for that step (never LLM API keys or server auth tokens).
+ */
+export function stepSubprocessEnv(
+  step: string,
+  renderMode: 'modal' | 'local' = (process.env.WHATIF_RENDER ?? 'modal').toLowerCase() === 'local' ? 'local' : 'modal',
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  switch (step) {
+    case 'source':
+      return buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_NARRATION_MODEL', 'WHATIF_SKILL_DIR'], sourceEnv);
+    case 'voice':
+      return buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_VOICE_TEMPO', 'WHATIF_SKILL_DIR'], sourceEnv);
+    case 'sfx':
+      return buildSubprocessEnv(['ELEVENLABS_API_KEY', 'WHATIF_SKILL_DIR'], sourceEnv);
+    case 'stills':
+    case 'render':
+      if (renderMode === 'local') {
+        return buildSubprocessEnv(
+          ['WHATIF_RENDER', 'REMOTION_CHROME_EXECUTABLE', 'PUPPETEER_EXECUTABLE_PATH', 'WHATIF_SKILL_DIR'],
+          sourceEnv,
+        );
+      }
+      return buildSubprocessEnv(
+        [
+          'MODAL_TOKEN_ID',
+          'MODAL_TOKEN_SECRET',
+          'MODAL_CONFIG_PATH',
+          'MODAL_PROFILE',
+          'WHATIF_MODAL_APP',
+          'WHATIF_MODAL_VCPU',
+          'WHATIF_MODAL_MEMORY_MIB',
+          'WHATIF_MODAL_MAX_CONTAINERS',
+          'WHATIF_MODAL_SCALEDOWN_SEC',
+          'WHATIF_MODAL_CONCURRENCY',
+          'WHATIF_MODAL_CHUNK_FRAMES',
+          'WHATIF_MODAL_MAX_CHUNKS',
+          'WHATIF_RENDER',
+          'WHATIF_SKILL_DIR',
+        ],
+        sourceEnv,
+      );
+    case 'install':
+      return buildSubprocessEnv(['NPM_CONFIG_CACHE', 'WHATIF_SKILL_DIR'], sourceEnv);
+    default:
+      return buildSubprocessEnv(['WHATIF_SKILL_DIR', 'PYTHON'], sourceEnv);
+  }
+}
+
 const STEPS: Record<string, { py?: string; node?: string; own?: boolean; timeoutMs?: number; desc: string }> = {
   install: { desc: 'npm install in the project studio (with its devDependencies, needed by tsc)', timeoutMs: 900_000 },
   source: {
@@ -1612,12 +1662,18 @@ const runStep: Tool = {
     // the audit's crash test needs react-dom in the project: the first episode of a machine has no node_modules yet
     if (input.step === 'stills' && !fs.existsSync(path.join(ctx.projectRoot, 'node_modules', 'react-dom'))) {
       ctx.log('node_modules missing: running npm install once');
-      await exec(['npm', 'install', '--include=dev'], { cwd: ctx.projectRoot, timeoutMs: 900_000, signal: ctx.signal, onLine: forwardLineEarly(ctx) }).catch(() => null);
+      await exec(['npm', 'install', '--include=dev'], {
+        cwd: ctx.projectRoot,
+        timeoutMs: 900_000,
+        signal: ctx.signal,
+        env: stepSubprocessEnv('install'),
+        onLine: forwardLineEarly(ctx),
+      }).catch(() => null);
     }
     const blocked = prerequisite(ctx.projectRoot, slug, input.step);
     if (blocked) throw new Error(`cannot run ${input.step} yet — ${blocked}`);
     const before = snapshot(ctx.projectRoot);
-    const renderMode = (process.env.WHATIF_RENDER ?? 'modal').toLowerCase();
+    const renderMode = (process.env.WHATIF_RENDER ?? 'modal').toLowerCase() === 'local' ? 'local' : 'modal';
     const rawMp4 = `out/${slug}/${slug}-raw.mp4`;
     const extraNotes: string[] = [];
 
@@ -1642,7 +1698,13 @@ const runStep: Tool = {
       const dir = def.own ? PIPELINE : scripts;
       const argv2 = def.py ? [PY, path.join(dir, def.py!), slug] : ['node', path.join(dir, def.node!), slug];
       ctx.log(`→ sub-step ${name} (${slug})…`);
-      const r = await exec(argv2, { cwd: ctx.projectRoot, timeoutMs: def.timeoutMs ?? 600_000, signal: ctx.signal, onLine: forwardLine });
+      const r = await exec(argv2, {
+        cwd: ctx.projectRoot,
+        timeoutMs: def.timeoutMs ?? 600_000,
+        signal: ctx.signal,
+        env: stepSubprocessEnv(name, renderMode),
+        onLine: forwardLine,
+      });
       const raw = r.stdout.split('\n').filter(Boolean);
       const line = raw.filter((l) => l.startsWith('RESULT_JSON:')).pop();
       let result: Record<string, unknown> | undefined;
@@ -1742,7 +1804,13 @@ const runStep: Tool = {
     }
 
     ctx.log(`whatif_run ${input.step} ${slug}: ${argv.join(' ')}`);
-    const res = await exec(argv, { cwd: ctx.projectRoot, timeoutMs, signal: ctx.signal, onLine: forwardLine });
+    const res = await exec(argv, {
+      cwd: ctx.projectRoot,
+      timeoutMs,
+      signal: ctx.signal,
+      env: stepSubprocessEnv(input.step, renderMode),
+      onLine: forwardLine,
+    });
     const lines = res.stdout.split('\n').filter(Boolean);
     // our pipeline scripts report one machine-readable line; the rest is the human log
     let payload: Record<string, unknown> | undefined;
@@ -1776,6 +1844,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: 900_000,
         signal: ctx.signal,
+        env: stepSubprocessEnv('master', renderMode),
         onLine: forwardLine,
       }).catch(() => null);
       if (autoMaster && autoMaster.code === 0) {
@@ -1808,6 +1877,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: 120_000,
         signal: ctx.signal,
+        env: stepSubprocessEnv('board', renderMode),
       }).catch(() => null);
       if (sheets && sheets.code === 0) {
         const made = sheets.stdout.split('\n').filter(Boolean);

@@ -12,6 +12,7 @@ export type Config = {
   skillDir: string | null;
   webDir: string;
   authToken: string | null;
+  mcpToken: string | null;
   maxSteps: number;
   contextChars: number;
   approvalTimeoutMs: number;
@@ -66,6 +67,11 @@ function parseAllowedOrigins(raw: string | undefined): string[] {
   return [...origins];
 }
 
+export function isLoopbackHost(rawHost: string | undefined): boolean {
+  const h = String(rawHost ?? '').trim().toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+}
+
 export function loadConfig(): Config {
   const here = path.dirname(new URL(import.meta.url).pathname);
   const packageRoot = path.resolve(here, '..', '..');
@@ -82,6 +88,7 @@ export function loadConfig(): Config {
     skillDir: detectSkillDir(),
     webDir: path.join(packageRoot, 'web', 'public'),
     authToken: process.env.WHATIF_AUTH_TOKEN?.trim() || null,
+    mcpToken: process.env.WHATIF_MCP_TOKEN?.trim() || null,
     maxSteps: intEnv(process.env.WHATIF_MAX_STEPS, 1_000, 1),
     contextChars: intEnv(process.env.WHATIF_CONTEXT_CHARS, 180_000, 2_000),
     approvalTimeoutMs: intEnv(process.env.WHATIF_APPROVAL_TIMEOUT_MS, 30 * 60_000, 100),

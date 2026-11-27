@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, type Config } from './config.js';
+import { isLoopbackHost, loadConfig, type Config } from './config.js';
 import { Db } from './db.js';
 import { Bus } from './bus.js';
 import { Approvals } from './approvals.js';
@@ -31,6 +31,63 @@ function safeTokenEqual(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const PROXY_FORWARD_HEADERS = [
+  'cf-connecting-ip',
+  'cf-ray',
+  'cf-visitor',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'forwarded',
+  'x-real-ip',
+  'true-client-ip',
+] as const;
+
+function hasProxyForwardHeaders(req: http.IncomingMessage): boolean {
+  return PROXY_FORWARD_HEADERS.some((h) => {
+    const val = req.headers[h];
+    return typeof val === 'string' ? val.trim().length > 0 : Array.isArray(val) && val.some((v) => v.trim().length > 0);
+  });
+}
+
+function isLoopbackRemoteAddress(req: http.IncomingMessage): boolean {
+  const addr = req.socket?.remoteAddress;
+  if (!addr) return true;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function hasNonLoopbackOrigin(req: http.IncomingMessage): boolean {
+  const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
+  if (!originHeader) return false;
+  try {
+    const h = new URL(originHeader).hostname.toLowerCase();
+    return !isLoopbackHost(h);
+  } catch {
+    return true;
+  }
+}
+
+function ensureLocalMcpToken(dataRoot: string): string {
+  const tokenPath = path.join(dataRoot, '.mcp-token');
+  try {
+    if (fs.existsSync(tokenPath)) {
+      const existing = fs.readFileSync(tokenPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+  } catch {
+    /* regenerate below */
+  }
+  const fresh = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(dataRoot, { recursive: true });
+    fs.writeFileSync(tokenPath, `${fresh}\n`, { encoding: 'utf8', mode: 0o600 });
+    fs.chmodSync(tokenPath, 0o600);
+  } catch {
+    /* keep in-memory token if filesystem is read-only */
+  }
+  return fresh;
 }
 
 const MAX_BODY = 12 * 1024 * 1024;
@@ -136,8 +193,16 @@ export function createApp(config: Config = loadConfig()): App {
     };
   };
 
+  const effectiveMcpToken = config.mcpToken || config.authToken || ensureLocalMcpToken(config.dataRoot);
+  const requiresAuthByConfig = !isLoopbackHost(config.host) || (config.allowedOrigins?.length ?? 0) > 0;
+
   const authorised = (url: URL, req: http.IncomingMessage): boolean => {
-    if (!config.authToken) return true;
+    if (!config.authToken) {
+      if (requiresAuthByConfig || hasProxyForwardHeaders(req) || !isLoopbackRemoteAddress(req) || hasNonLoopbackOrigin(req)) {
+        return false;
+      }
+      return true;
+    }
     const header = String(req.headers['x-whatif-token'] ?? '');
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const qToken = url.searchParams.get('token') ?? '';
@@ -145,6 +210,20 @@ export function createApp(config: Config = loadConfig()): App {
       (header.length > 0 && safeTokenEqual(header, config.authToken)) ||
       (bearer.length > 0 && safeTokenEqual(bearer, config.authToken)) ||
       (qToken.length > 0 && safeTokenEqual(qToken, config.authToken))
+    );
+  };
+
+  const mcpAuthorised = (req: http.IncomingMessage): boolean => {
+    // Proxied/tunnelled requests to MCP endpoints require an explicit configured token (never local file fallback).
+    const proxied = hasProxyForwardHeaders(req) || !isLoopbackRemoteAddress(req) || hasNonLoopbackOrigin(req);
+    if (proxied && !config.mcpToken && !config.authToken) return false;
+    const mcpHeader = String(req.headers['x-whatif-mcp-token'] ?? '');
+    const tokHeader = String(req.headers['x-whatif-token'] ?? '');
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    return (
+      (mcpHeader.length > 0 && safeTokenEqual(mcpHeader, effectiveMcpToken)) ||
+      (tokHeader.length > 0 && safeTokenEqual(tokHeader, effectiveMcpToken)) ||
+      (bearer.length > 0 && safeTokenEqual(bearer, effectiveMcpToken))
     );
   };
 
@@ -165,6 +244,10 @@ export function createApp(config: Config = loadConfig()): App {
         if (!isAllowedHost(hostHeader)) return json(res, 403, { error: 'forbidden host' });
         const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
         if (!isAllowedOrigin(originHeader, hostHeader)) return json(res, 403, { error: 'cross-origin request blocked' });
+        if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
+          if (!mcpAuthorised(req)) return json(res, 401, { error: 'unauthorized mcp request' });
+          return await api(method, pathname, url, req, res);
+        }
         if (!authorised(url, req)) return json(res, 401, { error: 'unauthorized' });
         return await api(method, pathname, url, req, res);
       }
@@ -595,6 +678,7 @@ export function createApp(config: Config = loadConfig()): App {
       if (
         baseName === '.env' ||
         baseName.startsWith('.env.') ||
+        baseName === '.mcp-token' ||
         baseName.toLowerCase() === 'providers.json' ||
         abs.split(path.sep).includes('.git')
       ) {

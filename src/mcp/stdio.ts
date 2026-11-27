@@ -46,6 +46,19 @@ const dotEnv = readDotEnv(path.join(APP_ROOT, '.env'));
 const STUDIO_PORT = Number(process.env.WHATIF_PORT || dotEnv.WHATIF_PORT || 3000);
 const STUDIO_HOST = process.env.WHATIF_STUDIO_HOST || '127.0.0.1';
 const AUTH_TOKEN = process.env.WHATIF_AUTH_TOKEN || dotEnv.WHATIF_AUTH_TOKEN || '';
+const EXPLICIT_MCP_TOKEN = process.env.WHATIF_MCP_TOKEN || dotEnv.WHATIF_MCP_TOKEN || '';
+
+function resolveMcpToken(): string {
+  if (EXPLICIT_MCP_TOKEN) return EXPLICIT_MCP_TOKEN;
+  if (AUTH_TOKEN) return AUTH_TOKEN;
+  try {
+    const raw = fs.readFileSync(path.join(HOST_DATA_DIR, '.mcp-token'), 'utf8').trim();
+    if (raw) return raw;
+  } catch {
+    /* optional local token file */
+  }
+  return '';
+}
 
 function toHostPath(containerPath: string, containerDataRoot = '/data'): string {
   const cleanRoot = containerDataRoot.replace(/\/+$/, '') || '/data';
@@ -76,6 +89,10 @@ function httpJson<T>(method: 'GET' | 'POST', urlPath: string, body?: unknown, ti
     }
     if (AUTH_TOKEN) {
       headers['X-Whatif-Token'] = AUTH_TOKEN;
+    }
+    const mcpToken = resolveMcpToken();
+    if (mcpToken) {
+      headers['X-Whatif-Mcp-Token'] = mcpToken;
     }
 
     const req = http.request(

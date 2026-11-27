@@ -4,6 +4,50 @@ export type ExecResult = { code: number; stdout: string; stderr: string; timedOu
 
 const MAX_OUT = 240_000;
 
+/**
+ * Minimal non-secret baseline environment variables safe to pass to child processes by default.
+ * Never includes API keys, OAuth/Modal tokens, or server auth tokens.
+ */
+export const BASE_SAFE_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'TZ',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'XDG_CACHE_HOME',
+  'NODE_ENV',
+  'NO_COLOR',
+  'FORCE_COLOR',
+  'CI',
+  'PYTHONIOENCODING',
+  'PYTHONUTF8',
+  'VIRTUAL_ENV',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+] as const;
+
+export function buildSubprocessEnv(
+  extraKeys: readonly string[] = [],
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of BASE_SAFE_ENV_KEYS) {
+    if (sourceEnv[key] !== undefined) out[key] = sourceEnv[key];
+  }
+  for (const key of extraKeys) {
+    if (sourceEnv[key] !== undefined) out[key] = sourceEnv[key];
+  }
+  return out;
+}
+
 /** Split a command line into argv. Supports single and double quotes; no globbing, no expansion. */
 export function splitCommand(line: string): string[] {
   const out: string[] = [];
@@ -73,7 +117,7 @@ export function exec(
     const isPosix = process.platform !== 'win32';
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd: opts.cwd,
-      env: opts.env ?? process.env,
+      env: opts.env ?? buildSubprocessEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: isPosix,
     });

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from './exec.js';
+import { buildSubprocessEnv, exec } from './exec.js';
 import type { Tool, ToolResult } from './types.js';
 
 const PY = process.env.PYTHON || 'python3';
@@ -508,7 +508,12 @@ export async function syncEpisodeTimeline(
   const planPy = skillDir ? path.join(skillDir, 'scripts', 'plan.py') : '';
   const tlPath = path.join(projectRoot, 'src', 'episodes', slug, 'timeline.json');
   if (planPy && fs.existsSync(planPy)) {
-    const r = await exec([PY, planPy, slug], { cwd: projectRoot, timeoutMs: 120_000, signal });
+    const r = await exec([PY, planPy, slug], {
+      cwd: projectRoot,
+      timeoutMs: 120_000,
+      signal,
+      env: buildSubprocessEnv(['WHATIF_SKILL_DIR', 'PYTHON']),
+    });
     if (r.code !== 0) {
       throw new Error(`plan.py failed (exit ${r.code}): ${r.stderr || r.stdout}`.slice(0, 600));
     }

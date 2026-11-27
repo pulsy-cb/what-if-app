@@ -9,7 +9,7 @@ const BINARY_EXT = new Set([
 
 function isSensitiveConfigPath(rel: string): boolean {
   const norm = rel.replace(/\\/g, '/').replace(/^\/+/, '');
-  return /(^|\/)\.env(\.|$)/i.test(norm) || /(^|\/)providers\.json$/i.test(norm);
+  return /(^|\/)\.env(\.|$)/i.test(norm) || /(^|\/)\.mcp-token$/i.test(norm) || /(^|\/)providers\.json$/i.test(norm);
 }
 
 /** Resolve a project-relative path, refusing anything that escapes the project root (including via symlinks). */
