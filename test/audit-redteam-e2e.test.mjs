@@ -139,11 +139,15 @@ test('Red-Team Auth & Tunnel: blocks proxy headers, non-loopback Referer, unauth
       return { status: r.status, body: await r.json() };
     };
 
-    const packRes = await postMcp('x-whatif-mcp-token', cfg.mcpToken, 'whatif_review_pack', { episode: slug });
+    const packRes = await postMcp('x-whatif-reviewer-token', cfg.mcpReviewerToken, 'whatif_review_pack', { episode: slug });
     assert.equal(packRes.status, 200);
     assert.equal(packRes.body.ok, true, packRes.body.summary);
     const packToken = packRes.body.data.packToken;
     assert.ok(packToken);
+
+    // Coding agent cannot even call whatif_review_pack when role separation is active
+    const codingPackAttempt = await postMcp('x-whatif-mcp-token', cfg.mcpToken, 'whatif_review_pack', { episode: slug });
+    assert.equal(codingPackAttempt.body.ok, false, 'coding agent must not call whatif_review_pack under role separation');
 
     // Pack file must NOT exist inside projectRoot/out/<slug> (unreachable by read_file/shell)
     assert.equal(fs.existsSync(path.join(outDir, '.review-pack.json')), false, 'pack token state must live outside projectRoot');
@@ -157,7 +161,7 @@ test('Red-Team Auth & Tunnel: blocks proxy headers, non-loopback Referer, unauth
       issues: [],
     });
     assert.equal(selfSave.body.ok, false, 'coding agent must NOT be able to self-validate when WHATIF_MCP_REVIEWER_TOKEN is set');
-    assert.match(selfSave.body.summary, /role separation|WHATIF_MCP_REVIEWER_TOKEN/i);
+    assert.match(selfSave.body.summary, /independent reviewer|X-Whatif-Reviewer-Token|role separation/i);
 
     // Independent Reviewer using dedicated WHATIF_MCP_REVIEWER_TOKEN -> SUCCEEDS!
     const revSave = await postMcp('x-whatif-reviewer-token', cfg.mcpReviewerToken, 'whatif_save_review', {
@@ -836,19 +840,20 @@ export const PAUL = cast({ seed: 'paul', body: 'adult', kind: 'masc', hair: 'sho
     const boardRes = await registry.run('whatif_run', { episode: slug, step: 'board' }, ctx);
     assert.equal(boardRes.ok, true, boardRes.summary);
 
-    // 9. MCP review gate -> pack -> independent reviewer verdict -> render
-    const mcpDeps = {
+    // 9. MCP review gate -> pack -> independent reviewer verdict -> render (strict dual-role separation)
+    const mcpBase = {
       db,
       bus: new Bus(),
       config: { ...loadConfig(), dataRoot: tmpDir, projectsDir: path.join(tmpDir, 'projects'), skillDir, renderMode: 'local' },
       registry,
-      callerRole: 'reviewer',
     };
-    const renderBlocked = await callMcpTool(mcpDeps, 'whatif_run', { episode: slug, step: 'render' });
+    const codingDeps = { ...mcpBase, callerRole: 'coding-mcp' };
+    const reviewerDeps = { ...mcpBase, callerRole: 'reviewer' };
+    const renderBlocked = await callMcpTool(codingDeps, 'whatif_run', { episode: slug, step: 'render' });
     assert.equal(renderBlocked.ok, false, 'render must block before review');
-    const pack = await callMcpTool(mcpDeps, 'whatif_review_pack', { episode: slug });
+    const pack = await callMcpTool(reviewerDeps, 'whatif_review_pack', { episode: slug });
     assert.equal(pack.ok, true, pack.summary);
-    const saveRev = await callMcpTool(mcpDeps, 'whatif_save_review', {
+    const saveRev = await callMcpTool(reviewerDeps, 'whatif_save_review', {
       episode: slug,
       packToken: pack.data.packToken,
       pass: true,
@@ -857,9 +862,10 @@ export const PAUL = cast({ seed: 'paul', body: 'adult', kind: 'masc', hair: 'sho
     });
     assert.equal(saveRev.ok, true, saveRev.summary);
     assert.equal(saveRev.data.pass, true);
+    assert.equal(saveRev.data.roleSeparationEnforced, true);
 
     // 10. Real local Remotion video render + auto-master (preserves raw voice!)
-    const renderRes = await callMcpTool(mcpDeps, 'whatif_run', { episode: slug, step: 'render' });
+    const renderRes = await callMcpTool(codingDeps, 'whatif_run', { episode: slug, step: 'render' });
     assert.equal(renderRes.ok, true, renderRes.summary);
     const finalMp4 = path.join(projRoot, 'out', slug, `${slug}-final.mp4`);
     assert.equal(fs.existsSync(finalMp4), true, 'final.mp4 must be produced by local render + master');

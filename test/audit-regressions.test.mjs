@@ -337,7 +337,8 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
     assert.equal(blockedBoardRev.openingFrames?.stale, true);
 
     // Forged round/maxRounds without packToken is rejected outright by Lot 6 anti-forgery
-    const forgedMcpSave = await callMcpTool(mcpDeps, 'whatif_save_review', {
+    const reviewerMcpDeps = { ...mcpDeps, callerRole: 'reviewer' };
+    const forgedMcpSave = await callMcpTool(reviewerMcpDeps, 'whatif_save_review', {
       episode: slug,
       pass: true,
       summary: 'Ouverture validée.',
@@ -350,9 +351,9 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
 
     // Even WITH a fresh server-issued packToken, stale opening metadata MUST still block pass:true!
     fs.rmSync(path.join(outDir, 'review.json'), { force: true });
-    const stalePack = await callMcpTool(mcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
+    const stalePack = await callMcpTool(reviewerMcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
     assert.equal(stalePack.ok, true, stalePack.summary);
-    const blockedMcpSave = await callMcpTool(mcpDeps, 'whatif_save_review', {
+    const blockedMcpSave = await callMcpTool(reviewerMcpDeps, 'whatif_save_review', {
       episode: slug,
       packToken: stalePack.data.packToken,
       pass: true,
@@ -399,9 +400,9 @@ export const GUARD = cast({ seed: 'guard', body: 'adult', kind: 'masc', hair: 'b
     assert.equal(missingImgStatus.reason, 'missing_or_corrupted_opening_image');
 
     fs.rmSync(path.join(outDir, 'review.json'), { force: true });
-    const missingPack = await callMcpTool(mcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
+    const missingPack = await callMcpTool(reviewerMcpDeps, 'whatif_review_pack', { episode: slug, mode: 'global' });
     assert.equal(missingPack.ok, true, missingPack.summary);
-    const blockedMissingImg = await callMcpTool(mcpDeps, 'whatif_save_review', {
+    const blockedMissingImg = await callMcpTool(reviewerMcpDeps, 'whatif_save_review', {
       episode: slug,
       packToken: missingPack.data.packToken,
       pass: true,

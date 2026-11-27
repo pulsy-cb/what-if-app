@@ -343,11 +343,14 @@ test('Real HTTP /api/settings credential routing, Sec-Fetch-Site: cross-site blo
     authToken: null,
     mcpToken: 'dummy-mcp-shared-token-12345678901234',
     mcpReviewerToken: null,
+    allowUnauthenticatedLocal: false,
+    allowSharedMcpReview: true,
     allowedOrigins: [],
   };
   const app = createApp(cfg);
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
+  const localAuthTok = fs.readFileSync(path.join(tmpDir, '.auth-token'), 'utf8').trim();
 
   try {
     // 1. Sec-Fetch-Site: cross-site MUST be rejected even with rewritten Host: 127.0.0.1 and no proxy headers/Origin/Referer
@@ -356,12 +359,12 @@ test('Real HTTP /api/settings credential routing, Sec-Fetch-Site: cross-site blo
     });
     assert.equal(crossSiteRes.status, 401, 'Sec-Fetch-Site: cross-site must fail closed with 401');
 
-    // 2. Configure provider & reviewer credentials via real HTTP POST /api/settings
+    // 2. Configure provider & reviewer credentials via real authenticated HTTP POST /api/settings
     const dummyPrimaryKey = 'dummy-ui-openai-key-1111';
     const dummyReviewKey = 'dummy-ui-anthropic-key-2222';
     const postRes = await fetch(`${base}/api/settings`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-whatif-token': localAuthTok },
       body: JSON.stringify({
         provider: 'openai',
         baseURL: `${llmBase}/v1`,
@@ -377,7 +380,9 @@ test('Real HTTP /api/settings credential routing, Sec-Fetch-Site: cross-site blo
     assert.equal(postRes.status, 200);
 
     // 3. GET /api/settings MUST NOT disclose raw API keys
-    const getRes = await fetch(`${base}/api/settings`);
+    const getRes = await fetch(`${base}/api/settings`, {
+      headers: { 'x-whatif-token': localAuthTok },
+    });
     assert.equal(getRes.status, 200);
     const getText = await getRes.text();
     assert.doesNotMatch(getText, /dummy-ui-openai-key-1111|dummy-ui-anthropic-key-2222/, 'GET /api/settings must never leak raw keys');

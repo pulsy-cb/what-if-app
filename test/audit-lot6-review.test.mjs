@@ -55,18 +55,19 @@ async function makeTempMcpProject() {
     reviewerProvider: null,
     hostDataDir: dataRoot,
   };
-  const env = { db, bus: new Bus(), config, registry: defaultRegistry() };
-  return { dir, projRoot, epDir, outDir, db, env, callMcpTool };
+  const codingEnv = { db, bus: new Bus(), config, registry: defaultRegistry(), callerRole: 'coding-mcp' };
+  const reviewerEnv = { db, bus: new Bus(), config, registry: defaultRegistry(), callerRole: 'reviewer' };
+  return { dir, projRoot, epDir, outDir, db, codingEnv, reviewerEnv, callMcpTool };
 }
 
 test('Lot 6 (REV-07): slug traversal is refused across MCP review & run tools', async () => {
-  const { dir, db, env, callMcpTool } = await makeTempMcpProject();
+  const { dir, db, codingEnv, reviewerEnv, callMcpTool } = await makeTempMcpProject();
   try {
     for (const badSlug of ['../outside', '../../etc', 'a/b', 'rev-ep/../other', '..']) {
-      const rPack = await callMcpTool(env, 'whatif_review_pack', { project: 'rev-ep', episode: badSlug });
+      const rPack = await callMcpTool(reviewerEnv, 'whatif_review_pack', { project: 'rev-ep', episode: badSlug });
       assert.equal(rPack.ok, false, `whatif_review_pack must refuse traversal slug "${badSlug}"`);
 
-      const rSave = await callMcpTool(env, 'whatif_save_review', {
+      const rSave = await callMcpTool(reviewerEnv, 'whatif_save_review', {
         project: 'rev-ep',
         episode: badSlug,
         pass: true,
@@ -75,7 +76,7 @@ test('Lot 6 (REV-07): slug traversal is refused across MCP review & run tools', 
       });
       assert.equal(rSave.ok, false, `whatif_save_review must refuse traversal slug "${badSlug}"`);
 
-      const rRun = await callMcpTool(env, 'whatif_run', { project: 'rev-ep', episode: badSlug, step: 'render' });
+      const rRun = await callMcpTool(codingEnv, 'whatif_run', { project: 'rev-ep', episode: badSlug, step: 'render' });
       assert.equal(rRun.ok, false, `whatif_run must refuse traversal slug "${badSlug}"`);
     }
   } finally {
@@ -85,12 +86,12 @@ test('Lot 6 (REV-07): slug traversal is refused across MCP review & run tools', 
 });
 
 test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence binding, anti-forgery, --skip-review guard, and stale pass invalidation', async () => {
-  const { dir, outDir, db, env, callMcpTool } = await makeTempMcpProject();
+  const { dir, outDir, db, codingEnv, reviewerEnv, callMcpTool } = await makeTempMcpProject();
   const prevSkipEnv = process.env.WHATIF_MCP_ALLOW_SKIP_REVIEW;
   delete process.env.WHATIF_MCP_ALLOW_SKIP_REVIEW;
   try {
     // 1. REV-04: --skip-review is REFUSED by default
-    const skipAttempt = await callMcpTool(env, 'whatif_run', {
+    const skipAttempt = await callMcpTool(codingEnv, 'whatif_run', {
       project: 'rev-ep',
       episode: 'rev-ep',
       step: 'render',
@@ -100,7 +101,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.match(skipAttempt.summary, /skip-review|refused|disabled|review/i);
 
     // 2. REV-02: whatif_save_review WITHOUT prior whatif_review_pack is REFUSED
-    const noPack = await callMcpTool(env, 'whatif_save_review', {
+    const noPack = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       pass: true,
@@ -110,7 +111,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.equal(noPack.ok, false, 'whatif_save_review without prior whatif_review_pack must be refused');
 
     // 3. Call whatif_review_pack -> returns packToken + evidenceHash
-    const pack1 = await callMcpTool(env, 'whatif_review_pack', { project: 'rev-ep', episode: 'rev-ep' });
+    const pack1 = await callMcpTool(reviewerEnv, 'whatif_review_pack', { project: 'rev-ep', episode: 'rev-ep' });
     assert.equal(pack1.ok, true, pack1.summary);
     const packToken1 = pack1.data?.packToken;
     const evidenceHash1 = pack1.data?.evidenceHash;
@@ -118,7 +119,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.ok(typeof evidenceHash1 === 'string' && evidenceHash1.length >= 32, `expected SHA-256 evidenceHash, got ${JSON.stringify(pack1.data)}`);
 
     // 4. REV-02: wrong packToken is REFUSED
-    const wrongTok = await callMcpTool(env, 'whatif_save_review', {
+    const wrongTok = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       packToken: 'deadbeef00000000',
@@ -129,7 +130,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.equal(wrongTok.ok, false, 'mismatched packToken must be refused');
 
     // 5. REV-03: forged round / maxRounds cannot bypass blocking!
-    const forgedRound = await callMcpTool(env, 'whatif_save_review', {
+    const forgedRound = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       packToken: packToken1,
@@ -143,7 +144,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
 
     // 6. REV-08: mutating storyboard image AFTER whatif_review_pack invalidates packToken evidence binding
     fs.writeFileSync(path.join(outDir, 'sheets', 'sheet-01.jpg'), Buffer.from('MUTATED_SHEET_V2'));
-    const stalePackSave = await callMcpTool(env, 'whatif_save_review', {
+    const stalePackSave = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       packToken: packToken1,
@@ -154,9 +155,9 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.equal(stalePackSave.ok, false, 'whatif_save_review must refuse when images changed since whatif_review_pack');
 
     // 7. Fresh pack -> valid save (pass: true) binds evidenceHash & consumes token (no replay)
-    const pack2 = await callMcpTool(env, 'whatif_review_pack', { project: 'rev-ep', episode: 'rev-ep' });
+    const pack2 = await callMcpTool(reviewerEnv, 'whatif_review_pack', { project: 'rev-ep', episode: 'rev-ep' });
     assert.equal(pack2.ok, true, pack2.summary);
-    const saveOk = await callMcpTool(env, 'whatif_save_review', {
+    const saveOk = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       packToken: pack2.data.packToken,
@@ -171,7 +172,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     assert.equal(saved.evidenceHash, pack2.data.evidenceHash, 'review.json binds exact evidenceHash');
 
     // Token replay refused
-    const replay = await callMcpTool(env, 'whatif_save_review', {
+    const replay = await callMcpTool(reviewerEnv, 'whatif_save_review', {
       project: 'rev-ep',
       episode: 'rev-ep',
       packToken: pack2.data.packToken,
@@ -185,7 +186,7 @@ test('Lot 6 (REV-02, REV-03, REV-04, REV-06, REV-08): review pack evidence bindi
     const futureSec = (Date.now() + 5_000) / 1000;
     fs.writeFileSync(path.join(outDir, 'storyboard.jpg'), Buffer.from('NEW_BOARD_AFTER_PASS'));
     fs.utimesSync(path.join(outDir, 'storyboard.jpg'), futureSec, futureSec);
-    const blockedAfterRegen = await callMcpTool(env, 'whatif_run', {
+    const blockedAfterRegen = await callMcpTool(codingEnv, 'whatif_run', {
       project: 'rev-ep',
       episode: 'rev-ep',
       step: 'render',

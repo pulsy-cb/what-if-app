@@ -38,8 +38,9 @@ test('Lot 2a: HTTP & MCP auth boundary blocks tunnelled/proxied, non-loopback, a
   const { createApp } = await import('../dist/orchestrator/main.js');
   const { loadConfig } = await import('../dist/orchestrator/config.js');
 
-  // 1. Default loopback server with NO WHATIF_AUTH_TOKEN:
-  //    - direct local UI routes still work
+  // 1. Default loopback server with NO WHATIF_AUTH_TOKEN (fail-closed by default):
+  //    - unauthenticated /api/projects is REFUSED (401) even on loopback
+  //    - auto-provisioned <dataRoot>/.auth-token (0600) authorizes direct local UI routes
   //    - tunnelled/proxied requests (Cloudflare / X-Forwarded-*) are REJECTED (401)
   //    - /api/mcp-tool and /api/mcp-tools ALWAYS require MCP token (401 without it, 200 with dataRoot/.mcp-token)
   const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-lot2-auth-local-'));
@@ -49,6 +50,7 @@ test('Lot 2a: HTTP & MCP auth boundary blocks tunnelled/proxied, non-loopback, a
     allowedOrigins: [],
     authToken: null,
     mcpToken: null,
+    allowUnauthenticatedLocal: false,
     dataRoot: dir1,
     dbPath: path.join(dir1, 'app.db'),
     projectsDir: path.join(dir1, 'projects'),
@@ -57,11 +59,20 @@ test('Lot 2a: HTTP & MCP auth boundary blocks tunnelled/proxied, non-loopback, a
   await new Promise((r) => app1.server.listen(0, '127.0.0.1', r));
   const port1 = app1.server.address().port;
   try {
-    // Direct local UI access still works without invented handoff
+    // Public /api/health returns minimal {ok:true}; /api/projects fails closed (401) without .auth-token
     const localHealth = await httpReq(port1, 'GET', '/api/health');
     assert.equal(localHealth.status, 200);
-    const localProjects = await httpReq(port1, 'GET', '/api/projects');
-    assert.equal(localProjects.status, 200);
+    assert.deepEqual(localHealth.json, { ok: true });
+    const unauthLocalProjects = await httpReq(port1, 'GET', '/api/projects');
+    assert.equal(unauthLocalProjects.status, 401, 'default fail-closed server rejects unauthenticated GET /api/projects even on loopback');
+
+    const authTokPath = path.join(dir1, '.auth-token');
+    assert.equal(fs.existsSync(authTokPath), true, 'createApp provisions dataRoot/.auth-token by default');
+    const localAuthToken = fs.readFileSync(authTokPath, 'utf8').trim();
+    const localProjects = await httpReq(port1, 'GET', '/api/projects', {
+      headers: { 'x-whatif-token': localAuthToken },
+    });
+    assert.equal(localProjects.status, 200, 'authorized local UI request with .auth-token succeeds');
 
     // Public tunnel forwarding to localhost (e.g. cloudflared --http-host-header 127.0.0.1:3000) MUST be blocked without WHATIF_AUTH_TOKEN
     for (const proxyHeaders of [

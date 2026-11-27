@@ -16,7 +16,7 @@ const NEEDS_NUMPY = HAS_NUMPY ? {} : { skip: 'python3 has no numpy: pip install 
 
 function tmpApp() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-'));
-  const config = { ...loadConfig(), dataRoot: dir, dbPath: path.join(dir, 'app.db'), projectsDir: path.join(dir, 'projects') };
+  const config = { ...loadConfig(), dataRoot: dir, dbPath: path.join(dir, 'app.db'), projectsDir: path.join(dir, 'projects'), allowUnauthenticatedLocal: true };
   return { dir, app: createApp(config) };
 }
 
@@ -1910,6 +1910,7 @@ if (process.env.FAKE_AGY_UNAUTH === '1') {
     projectsDir: path.join(dir, 'projects'),
     dbPath: path.join(dir, 'app.db'),
     skillDir: null,
+    allowUnauthenticatedLocal: true,
   });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
@@ -2408,6 +2409,7 @@ process.exit(1);
     projectsDir: path.join(dir, 'projects'),
     dbPath: path.join(dir, 'app.db'),
     skillDir: null,
+    allowUnauthenticatedLocal: true,
   });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const appBase = `http://127.0.0.1:${app.server.address().port}`;
@@ -5377,6 +5379,7 @@ test('providers.json multi-provider & multi-model catalog: JSONC parsing, $ENV k
     dbPath: path.join(dir, 'app.db'),
     projectsDir: path.join(dir, 'projects'),
     skillDir: null,
+    allowUnauthenticatedLocal: true,
   });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -6281,45 +6284,54 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
 
-  const child = spawn('node', [path.resolve('dist/mcp/stdio.js')], {
-    env: {
-      ...process.env,
-      WHATIF_PORT: String(port),
-      WHATIF_STUDIO_HOST: '127.0.0.1',
-      WHATIF_HOST_DATA: dir,
-    },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-
-  const pending = new Map();
-  let stdoutBuf = '';
-  child.stdout.on('data', (chunk) => {
-    stdoutBuf += chunk.toString('utf8');
-    let nl;
-    while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
-      const line = stdoutBuf.slice(0, nl).trim();
-      stdoutBuf = stdoutBuf.slice(nl + 1);
-      if (!line) continue;
-      const msg = JSON.parse(line);
-      if (msg.id !== undefined && pending.has(msg.id)) {
-        const resolve = pending.get(msg.id);
-        pending.delete(msg.id);
-        resolve(msg);
-      }
-    }
-  });
-
-  let nextRpcId = 1;
-  const rpc = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = nextRpcId++;
-      pending.set(id, resolve);
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  const spawnBridge = (extraArgs = []) => {
+    const proc = spawn('node', [path.resolve('dist/mcp/stdio.js'), ...extraArgs], {
+      env: {
+        ...process.env,
+        WHATIF_PORT: String(port),
+        WHATIF_STUDIO_HOST: '127.0.0.1',
+        WHATIF_HOST_DATA: dir,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
+    const pending = new Map();
+    let stdoutBuf = '';
+    proc.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      let nl;
+      while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
+        const line = stdoutBuf.slice(0, nl).trim();
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          const resolve = pending.get(msg.id);
+          pending.delete(msg.id);
+          resolve(msg);
+        }
+      }
+    });
+    let nextId = 1;
+    const callRpc = (method, params = {}) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        pending.set(id, resolve);
+        proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    return { proc, rpc: callRpc };
+  };
+
+  const codingBridge = spawnBridge([]);
+  const reviewerBridge = spawnBridge(['--role', 'reviewer']);
+  const child = codingBridge.proc;
+  const rpc = codingBridge.rpc;
+  const revRpc = reviewerBridge.rpc;
 
   try {
     const initRes = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'agy-test', version: '1.0' } });
     assert.equal(initRes.result.serverInfo.name, 'whatif-studio');
+    const initRev = await revRpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'agy-reviewer', version: '1.0' } });
+    assert.equal(initRev.result.serverInfo.name, 'whatif-reviewer');
 
     const listRes = await rpc('tools/list');
     const toolNames = listRes.result.tools.map((t) => t.name);
@@ -6332,11 +6344,13 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
       'whatif_edit_shot',
       'whatif_write_file',
       'whatif_read_file',
-      'whatif_review_pack',
-      'whatif_save_review',
       'whatif_status',
     ]) {
-      assert.ok(toolNames.includes(expected), `missing MCP tool ${expected}`);
+      assert.ok(toolNames.includes(expected), `missing coding MCP tool ${expected}`);
+    }
+    const revToolNames = (await revRpc('tools/list')).result.tools.map((t) => t.name);
+    for (const expected of ['whatif_review_pack', 'whatif_save_review', 'whatif_read_file', 'whatif_status']) {
+      assert.ok(revToolNames.includes(expected), `missing reviewer MCP tool ${expected}`);
     }
 
     // 1. Create project over MCP & check SQLite + hostProjectRoot path translation
@@ -6382,8 +6396,8 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     assert.equal(blockedRender.result.isError, true);
     assert.match(blockedRender.result.content[0].text, /STOP BEFORE RENDER.*Independent Reviewer subagent/);
 
-    // 3. Round 1 Global Review Pack -> Save failing review (blocking: true)
-    const pack1 = await rpc('tools/call', {
+    // 3. Round 1 Global Review Pack -> Save failing review (blocking: true) via separated Independent Reviewer bridge
+    const pack1 = await revRpc('tools/call', {
       name: 'whatif_review_pack',
       arguments: { episode: 'mcp-ep' },
     });
@@ -6393,7 +6407,7 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     const packToken1 = /packToken:\s*([0-9a-f]+)/i.exec(pack1.result.content[0].text)?.[1];
     assert.ok(packToken1, 'whatif_review_pack must return server-issued packToken');
 
-    const save1 = await rpc('tools/call', {
+    const save1 = await revRpc('tools/call', {
       name: 'whatif_save_review',
       arguments: {
         episode: 'mcp-ep',
@@ -6412,7 +6426,7 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     fs.utimesSync(path.join(epDir, 'shots', 'S1.tsx'), futureMs / 1000, futureMs / 1000);
     fs.utimesSync(path.join(outDir, 'board', 'S1.png'), futureMs / 1000, futureMs / 1000);
 
-    const pack2 = await rpc('tools/call', {
+    const pack2 = await revRpc('tools/call', {
       name: 'whatif_review_pack',
       arguments: { episode: 'mcp-ep' },
     });
@@ -6422,7 +6436,7 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     const packToken2 = /packToken:\s*([0-9a-f]+)/i.exec(pack2.result.content[0].text)?.[1];
     assert.ok(packToken2, 'Round 2 whatif_review_pack must return a fresh packToken');
 
-    const save2 = await rpc('tools/call', {
+    const save2 = await revRpc('tools/call', {
       name: 'whatif_save_review',
       arguments: { episode: 'mcp-ep', packToken: packToken2, pass: true, summary: 'S1 fixed cleanly.', issues: [], mode: 'delta' },
     });
@@ -6455,6 +6469,7 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     assert.ok(lastCall.args.content.length < 4100 && /\[9000 chars\]$/.test(lastCall.args.content), 'a whole file is not copied into the journal');
   } finally {
     child.kill();
+    reviewerBridge.proc.kill();
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -6970,7 +6985,7 @@ Image.new("RGB", (540, 960), (200, 180, 140)).save(out / "opening" / "f0000.png"
     const db = new Db(path.join(dir, 'app.db'));
     db.createProject(slug, slug, proj);
     const config = { ...loadConfig(dir), dataRoot: dir, projectsRoot: path.join(dir, 'projects') };
-    const pack = await callMcpTool({ db, bus: new Bus(), config, registry: defaultRegistry() }, 'whatif_review_pack', { episode: slug });
+    const pack = await callMcpTool({ db, bus: new Bus(), config, registry: defaultRegistry(), callerRole: 'reviewer' }, 'whatif_review_pack', { episode: slug });
     assert.equal(pack.ok, true);
     assert.ok(pack.data.relativeImagePaths.includes(`out/${slug}/sheets/opening.jpg`), 'MCP review pack includes opening.jpg');
     assert.match(pack.summary, /## 7\. Ouverture sans le son/);
