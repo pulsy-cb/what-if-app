@@ -97,6 +97,36 @@ export function parseAgyModelsOutput(stdout: string): Array<{ id: string; label:
   return out;
 }
 
+const AGY_STRIPPED_SECRET_ENV_KEYS = [
+  'WHATIF_AUTH_TOKEN',
+  'WHATIF_MCP_TOKEN',
+  'WHATIF_MCP_REVIEWER_TOKEN',
+  'WHATIF_API_KEY',
+  'WHATIF_REVIEW_API_KEY',
+  'ELEVENLABS_API_KEY',
+  'MODAL_TOKEN_ID',
+  'MODAL_TOKEN_SECRET',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'OPENROUTER_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'MISTRAL_API_KEY',
+  'GROQ_API_KEY',
+] as const;
+
+function buildAgySubprocessEnv(extra?: NodeJS.ProcessEnv, forceFileStorage = false): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const k of AGY_STRIPPED_SECRET_ENV_KEYS) {
+    delete env[k];
+  }
+  if (extra) Object.assign(env, extra);
+  if (forceFileStorage) {
+    env.GEMINI_FORCE_FILE_STORAGE = env.GEMINI_FORCE_FILE_STORAGE || 'true';
+  }
+  env.PATH = `${process.env.PATH ?? ''}:/usr/local/bin:${path.join(os.homedir(), '.local', 'bin')}`;
+  return env;
+}
+
 export async function listAgyModels(opts?: {
   agyBin?: string;
   env?: NodeJS.ProcessEnv;
@@ -107,12 +137,7 @@ export async function listAgyModels(opts?: {
     return { models: [], error: 'Binaire agy introuvable' };
   }
   const timeoutMs = opts?.timeoutMs ?? 8_000;
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ...opts?.env,
-    GEMINI_FORCE_FILE_STORAGE: process.env.GEMINI_FORCE_FILE_STORAGE || 'true',
-    PATH: `${process.env.PATH ?? ''}:/usr/local/bin:${path.join(os.homedir(), '.local', 'bin')}`,
-  };
+  const env = buildAgySubprocessEnv(opts?.env, true);
 
   return await new Promise((resolve) => {
     let stdout = '';
@@ -318,11 +343,7 @@ export function agyProvider(opts: AgyOptions): Provider {
         }
         args.push(`--print=${cliPrompt}`);
 
-        const env: NodeJS.ProcessEnv = {
-          ...process.env,
-          ...opts.env,
-          PATH: `${process.env.PATH ?? ''}:/usr/local/bin:${path.join(os.homedir(), '.local', 'bin')}`,
-        };
+        const env = buildAgySubprocessEnv(opts.env, false);
 
         return await new Promise<ChatResult>((resolve, reject) => {
           let settled = false;

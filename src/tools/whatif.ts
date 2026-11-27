@@ -1423,46 +1423,61 @@ export function stepSubprocessEnv(
   step: string,
   renderMode: 'modal' | 'local' = (process.env.WHATIF_RENDER ?? 'modal').toLowerCase() === 'local' ? 'local' : 'modal',
   sourceEnv: NodeJS.ProcessEnv = process.env,
+  opts?: { skillDir?: string | null },
 ): NodeJS.ProcessEnv {
+  let env: NodeJS.ProcessEnv;
   switch (step) {
     case 'source':
-      return buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_NARRATION_MODEL', 'WHATIF_SKILL_DIR'], sourceEnv);
+      env = buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_NARRATION_MODEL', 'WHATIF_SKILL_DIR'], sourceEnv);
+      break;
     case 'voice':
-      return buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_VOICE_TEMPO', 'WHATIF_SKILL_DIR'], sourceEnv);
+      env = buildSubprocessEnv(['WHATIF_NOUVEAU_URL', 'WHATIF_VOICE_TEMPO', 'WHATIF_SKILL_DIR'], sourceEnv);
+      break;
     case 'sfx':
-      return buildSubprocessEnv(['ELEVENLABS_API_KEY', 'WHATIF_SKILL_DIR'], sourceEnv);
+      env = buildSubprocessEnv(['ELEVENLABS_API_KEY', 'WHATIF_SFX_LIB_DIR', 'WHATIF_SKILL_DIR'], sourceEnv);
+      break;
     case 'stills':
     case 'render':
       if (renderMode === 'local') {
-        return buildSubprocessEnv(
+        env = buildSubprocessEnv(
           ['WHATIF_RENDER', 'REMOTION_CHROME_EXECUTABLE', 'PUPPETEER_EXECUTABLE_PATH', 'WHATIF_SKILL_DIR'],
           sourceEnv,
         );
+      } else {
+        env = buildSubprocessEnv(
+          [
+            'MODAL_TOKEN_ID',
+            'MODAL_TOKEN_SECRET',
+            'MODAL_CONFIG_PATH',
+            'MODAL_PROFILE',
+            'MODAL_ENVIRONMENT',
+            'XDG_CONFIG_HOME',
+            'WHATIF_MODAL_APP',
+            'WHATIF_MODAL_VCPU',
+            'WHATIF_MODAL_MEMORY_MIB',
+            'WHATIF_MODAL_MAX_CONTAINERS',
+            'WHATIF_MODAL_SCALEDOWN_SEC',
+            'WHATIF_MODAL_CONCURRENCY',
+            'WHATIF_MODAL_CHUNK_FRAMES',
+            'WHATIF_MODAL_MAX_CHUNKS',
+            'WHATIF_RENDER',
+            'WHATIF_SKILL_DIR',
+          ],
+          sourceEnv,
+        );
       }
-      return buildSubprocessEnv(
-        [
-          'MODAL_TOKEN_ID',
-          'MODAL_TOKEN_SECRET',
-          'MODAL_CONFIG_PATH',
-          'MODAL_PROFILE',
-          'WHATIF_MODAL_APP',
-          'WHATIF_MODAL_VCPU',
-          'WHATIF_MODAL_MEMORY_MIB',
-          'WHATIF_MODAL_MAX_CONTAINERS',
-          'WHATIF_MODAL_SCALEDOWN_SEC',
-          'WHATIF_MODAL_CONCURRENCY',
-          'WHATIF_MODAL_CHUNK_FRAMES',
-          'WHATIF_MODAL_MAX_CHUNKS',
-          'WHATIF_RENDER',
-          'WHATIF_SKILL_DIR',
-        ],
-        sourceEnv,
-      );
+      break;
     case 'install':
-      return buildSubprocessEnv(['NPM_CONFIG_CACHE', 'WHATIF_SKILL_DIR'], sourceEnv);
+      env = buildSubprocessEnv(['NPM_CONFIG_CACHE', 'NPM_CONFIG_REGISTRY', 'WHATIF_SKILL_DIR'], sourceEnv);
+      break;
     default:
-      return buildSubprocessEnv(['WHATIF_SKILL_DIR', 'PYTHON'], sourceEnv);
+      env = buildSubprocessEnv(['WHATIF_SKILL_DIR', 'PYTHON'], sourceEnv);
+      break;
   }
+  if (!env.WHATIF_SKILL_DIR && opts?.skillDir) {
+    env.WHATIF_SKILL_DIR = opts.skillDir;
+  }
+  return env;
 }
 
 const STEPS: Record<string, { py?: string; node?: string; own?: boolean; timeoutMs?: number; desc: string }> = {
@@ -1665,7 +1680,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: 900_000,
         signal: ctx.signal,
-        env: stepSubprocessEnv('install'),
+        env: stepSubprocessEnv('install', 'local', process.env, { skillDir: ctx.skillDir }),
         onLine: forwardLineEarly(ctx),
       }).catch(() => null);
     }
@@ -1701,7 +1716,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: def.timeoutMs ?? 600_000,
         signal: ctx.signal,
-        env: stepSubprocessEnv(name, renderMode),
+        env: stepSubprocessEnv(name, renderMode, process.env, { skillDir: ctx.skillDir }),
         onLine: forwardLine,
       });
       const raw = r.stdout.split('\n').filter(Boolean);
@@ -1813,7 +1828,7 @@ const runStep: Tool = {
       cwd: ctx.projectRoot,
       timeoutMs,
       signal: ctx.signal,
-      env: stepSubprocessEnv(input.step, renderMode),
+      env: stepSubprocessEnv(input.step, renderMode, process.env, { skillDir: ctx.skillDir }),
       onLine: forwardLine,
     });
     if (input.step === 'plan' && res.code === 0 && prevPlanTl) {
@@ -1861,7 +1876,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: 900_000,
         signal: ctx.signal,
-        env: stepSubprocessEnv('master', renderMode),
+        env: stepSubprocessEnv('master', renderMode, process.env, { skillDir: ctx.skillDir }),
         onLine: forwardLine,
       }).catch(() => null);
       if (autoMaster && autoMaster.code === 0) {
@@ -1894,7 +1909,7 @@ const runStep: Tool = {
         cwd: ctx.projectRoot,
         timeoutMs: 120_000,
         signal: ctx.signal,
-        env: stepSubprocessEnv('board', renderMode),
+        env: stepSubprocessEnv('board', renderMode, process.env, { skillDir: ctx.skillDir }),
       }).catch(() => null);
       if (sheets && sheets.code === 0) {
         const made = sheets.stdout.split('\n').filter(Boolean);

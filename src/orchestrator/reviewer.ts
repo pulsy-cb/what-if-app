@@ -62,6 +62,8 @@ export type ReviewReport = {
   packTokenHash?: string;
   /** Caller authentication role ('reviewer' when WHATIF_MCP_REVIEWER_TOKEN is used, else 'shared-mcp') */
   callerRole?: 'reviewer' | 'shared-mcp';
+  /** True only when the server enforced cryptographic reviewer token separation (WHATIF_MCP_REVIEWER_TOKEN set) */
+  roleSeparationEnforced?: boolean;
 };
 
 const MAX_REVIEW_IMAGES = 6;

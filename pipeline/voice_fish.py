@@ -267,6 +267,7 @@ def main(argv: List[str]) -> int:
 
     slug = argv[0]
     force = "--force" in argv
+    dry = "--dry" in argv or "--dry-run" in argv
     ep = proj.load_episode(slug)
     source = ep.get("source") or {}
     video_id = proj.arg(argv, "--video") or source.get("videoId")
@@ -395,7 +396,7 @@ def main(argv: List[str]) -> int:
         # always kept in the episode: a later run of this step must give the same audio and the same word times
         ep["voice"] = {**(ep.get("voice") or {}), "tempo": tempo}
         ep_dirty = True
-    if ep_dirty:
+    if ep_dirty and not dry:
         proj.save_json(proj.ep_dir(slug) / "episode.json", ep)
 
     script = proj.split_words(text)
@@ -409,6 +410,49 @@ def main(argv: List[str]) -> int:
     meta_path = proj.out_dir(slug) / "voice_meta.json"
     meta = proj.load_json(meta_path, {}) or {}
     nv = Nouveau()
+
+    if dry:
+        local_cache_hit = not force and meta.get("sig") == sig and raw_mp3.exists() and raw_words_path.exists()
+        server_reuse = False
+        if not local_cache_hit and not force:
+            try:
+                chk = nv.tts_check(str(video_id))
+            except NouveauError as e:
+                if e.status != 404:
+                    proj.result(
+                        ok=False,
+                        dry=True,
+                        error=f"transient :8005 error during tts_check ({e}); refusing to trigger paid TTS regeneration",
+                        videoId=video_id,
+                        transientError=True,
+                    )
+                    return 6
+                chk = {}
+            if chk.get("exists") and chk.get("file_exists") and chk.get("path"):
+                raw_voice_tag = str(chk.get("voice") or "").strip()
+                _, srv_vid = raw_voice_tag.split(":", 1) if ":" in raw_voice_tag else (raw_voice_tag, "")
+                if (
+                    (raw_voice_tag == "upload" and not explicit_voice)
+                    or (srv_vid and srv_vid == str(V.get("voiceId") or ""))
+                    or (not srv_vid and raw_voice_tag == "" and not explicit_voice)
+                ):
+                    server_reuse = True
+        proj.result(
+            ok=True,
+            dry=True,
+            slug=slug,
+            lang=ep_lang,
+            videoId=video_id,
+            provider=provider,
+            modelId=V["modelId"],
+            voiceId=V["voiceId"],
+            tempo=tempo,
+            chars=len(text),
+            wouldReuseLocalCache=local_cache_hit,
+            wouldReuseServer=server_reuse,
+            wouldCallPaidTts=not local_cache_hit and not server_reuse,
+        )
+        return 0
 
     if force or meta.get("sig") != sig or not raw_mp3.exists() or not raw_words_path.exists():
         t0 = time.time()

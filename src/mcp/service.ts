@@ -1058,6 +1058,7 @@ async function runMcpTool(
       evidenceFiles: curEvidence.files,
       packTokenHash: crypto.createHash('sha256').update(pack.token).digest('hex'),
       callerRole: deps.callerRole ?? 'shared-mcp',
+      roleSeparationEnforced: Boolean(config.mcpReviewerToken),
       openingFrames: {
         exact: openingStatus.exact,
         ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),
@@ -1098,6 +1099,8 @@ async function runMcpTool(
         blocking: report.blocking,
         round: report.round,
         mode: report.mode,
+        callerRole: report.callerRole,
+        roleSeparationEnforced: report.roleSeparationEnforced,
         strikes: report.strikes,
         gaveUpOn: report.gaveUpOn ?? [],
         defectsFile: report.defectsFile ?? null,

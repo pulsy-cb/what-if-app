@@ -85,6 +85,11 @@ function hasNonLoopbackReferer(req: http.IncomingMessage): boolean {
   }
 }
 
+function hasCrossSiteFetch(req: http.IncomingMessage): boolean {
+  const sfs = Array.isArray(req.headers['sec-fetch-site']) ? req.headers['sec-fetch-site'][0] : req.headers['sec-fetch-site'];
+  return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'cross-site';
+}
+
 function ensureLocalMcpToken(dataRoot: string): string {
   const tokenPath = path.join(dataRoot, '.mcp-token');
   try {
@@ -219,7 +224,8 @@ export function createApp(config: Config = loadConfig()): App {
         hasProxyForwardHeaders(req) ||
         !isLoopbackRemoteAddress(req) ||
         hasNonLoopbackOrigin(req) ||
-        hasNonLoopbackReferer(req)
+        hasNonLoopbackReferer(req) ||
+        hasCrossSiteFetch(req)
       ) {
         return false;
       }
@@ -241,7 +247,8 @@ export function createApp(config: Config = loadConfig()): App {
       hasProxyForwardHeaders(req) ||
       !isLoopbackRemoteAddress(req) ||
       hasNonLoopbackOrigin(req) ||
-      hasNonLoopbackReferer(req);
+      hasNonLoopbackReferer(req) ||
+      hasCrossSiteFetch(req);
     const mcpHeader = String(req.headers['x-whatif-mcp-token'] ?? '');
     const revHeader = String(req.headers['x-whatif-reviewer-token'] ?? '');
     const tokHeader = String(req.headers['x-whatif-token'] ?? '');
@@ -808,6 +815,11 @@ export async function main(): Promise<void> {
   console.log(`  data      ${config.dataRoot}`);
   console.log(`  skill     ${skill}`);
   console.log(`  provider  ${providerConfig(app.db).provider} / ${providerConfig(app.db).model}`);
+  if (!config.authToken) {
+    console.warn(
+      '  [security] WHATIF_AUTH_TOKEN is not set: HTTP UI routes accept unauthenticated loopback requests. Set WHATIF_AUTH_TOKEN before exposing via any tunnel or reverse proxy.',
+    );
+  }
   const shutdown = () => {
     void app.close().then(() => process.exit(0));
   };

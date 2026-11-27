@@ -158,6 +158,7 @@ def main(argv: List[str]) -> int:
     # By default, apply the chosen server translation proposal directly to episode.json.script so it is never shortened
     apply_script = "--no-apply" not in argv
     want_generate = "--generate" in argv
+    dry = "--dry" in argv or "--dry-run" in argv
     nv = Nouveau()
 
     try:
@@ -201,6 +202,21 @@ def main(argv: List[str]) -> int:
             return 6
         print(f"[source] transcript check failed ({e}); continuing", file=sys.stderr)
     transcript_state = "exists" if check.get("exists") else "missing"
+    if dry:
+        pool_dry = usable(proposals)
+        chosen_dry = pick(pool_dry, want) or (pick(pool_dry, "hook") if not want else None) or (pool_dry[0] if pool_dry else None)
+        proj.result(
+            ok=True,
+            dry=True,
+            videoId=video_id,
+            title=title,
+            transcript=transcript_state,
+            haveFrench=have_french,
+            wouldTranscribe=(transcript_state == "missing" and not have_french) or ("--transcribe" in argv),
+            wouldTranslate=(not have_french) or want_generate,
+            chosenId=chosen_dry.get("id") if isinstance(chosen_dry, dict) else None,
+        )
+        return 0
     if (transcript_state == "missing" and not have_french) or "--transcribe" in argv:
         try:
             nv.transcribe_video(str(video_id), lang="en", poll_sec=900)
