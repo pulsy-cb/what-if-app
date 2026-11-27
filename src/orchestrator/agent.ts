@@ -556,14 +556,14 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
                 });
                 heldNotes.push(feedback);
               } catch (revErr) {
-                if (!signal.aborted) {
-                  clearReviewBlock(project.root, epSlug);
-                }
+                // Fail closed: never clear an active review block when the reviewer fails/errors.
                 bus.emit(threadId, 'tool_result', {
                   id: revId,
                   name: 'reviewer',
-                  ok: !signal.aborted,
-                  summary: signal.aborted ? 'Reviewer aborted (turn stopped)' : `Reviewer skipped (${errText(revErr)})`,
+                  ok: false,
+                  summary: signal.aborted
+                    ? 'Reviewer aborted (turn stopped)'
+                    : `Reviewer error (${errText(revErr)}) — review block preserved; fix reviewer availability or retry board review`,
                   artifacts: [],
                   credits: 0,
                   durationMs: Date.now() - revStart,

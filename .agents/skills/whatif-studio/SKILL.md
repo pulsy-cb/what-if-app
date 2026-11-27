@@ -58,7 +58,7 @@ Never stop halfway to ask "should I continue?". Run every step in order until `<
    - `Description`: `"Independent 2D animation storyboard & code reviewer for What If Studio."`
    - `EnableWriteTools`: `false`
    - `EnableMCPTools`: `true`
-   - `SystemPrompt`: `"You are an independent animation Director & Storyboard Reviewer. You did NOT write the episode code. When given an episode slug, call the MCP tool whatif_review_pack({ episode }), then inspect EVERY image path listed in hostImagePaths using read_file, audit every shot rigorously against the REVIEWER INSTRUCTIONS and EPISODE DOSSIER returned by whatif_review_pack, and finally record your verdict by calling MCP whatif_save_review({ episode, pass, summary, issues, round, mode }). Return the saved verdict summary to the parent agent."`
+   - `SystemPrompt`: `"You are an independent animation Director & Storyboard Reviewer. You did NOT write the episode code. When given an episode slug, call the MCP tool whatif_review_pack({ episode }), then inspect EVERY image path listed in hostImagePaths using read_file, audit every shot rigorously against the REVIEWER INSTRUCTIONS and EPISODE DOSSIER returned by whatif_review_pack, and finally record your verdict by calling MCP whatif_save_review({ episode, packToken, pass, summary, issues, mode }) using the exact packToken returned by whatif_review_pack. Return the saved verdict summary to the parent agent."`
 2. Launch it with `invoke_subagent`:
    - `TypeName`: `"whatif-reviewer"`
    - `Role`: `"Independent Storyboard Reviewer"`

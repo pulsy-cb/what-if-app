@@ -1284,10 +1284,23 @@ export function boardStale(projectRoot: string, slug: string): string | null {
   return `shots.tsx changed after the last board, so nobody has looked at these shots yet: re-run whatif_run { step: "stills", args: [the shots you changed] } then { step: "board" } before render`;
 }
 
-/** Why the render must wait for the independent reviewer, or null. */
+/** Why the render must wait for the independent reviewer, or null. Fails closed on corrupt/errored/timed-out review.json. */
 export function reviewRefusal(projectRoot: string, slug: string): string | null {
-  const review = readJsonFile(path.join(projectRoot, 'out', slug, 'review.json'));
-  if (!review?.blocking) return null;
+  const revPath = path.join(projectRoot, 'out', slug, 'review.json');
+  if (!fs.existsSync(revPath)) return null;
+  let review: any;
+  try {
+    review = JSON.parse(fs.readFileSync(revPath, 'utf8'));
+  } catch {
+    return `out/${slug}/review.json is corrupted or invalid JSON: re-run the Independent Reviewer before render.`;
+  }
+  if (!review || typeof review !== 'object') {
+    return `out/${slug}/review.json is invalid: re-run the Independent Reviewer before render.`;
+  }
+  if (review.timedOut || review.ok === false) {
+    return `the independent reviewer did not complete successfully (${String(review.summary ?? 'timeout/error')}): re-run board review before render.`;
+  }
+  if (!review.blocking) return null;
   const todo = (review.issues ?? []).filter((i: any) => i.severity === 'error').map((i: any) => `[${i.shot}] ${i.problem}`);
   return `the independent reviewer refused this board. Fix these shots in shots.tsx, then re-run stills for them and board (the reviewer looks again):\n- ${todo.slice(0, 8).join('\n- ')}`;
 }

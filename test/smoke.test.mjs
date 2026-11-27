@@ -6389,11 +6389,14 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     assert.equal(pack1.result.isError, false);
     assert.match(pack1.result.content[0].text, /mode=global/);
     assert.match(pack1.result.content[0].text, /sheet-01\.jpg/);
+    const packToken1 = /packToken:\s*([0-9a-f]+)/i.exec(pack1.result.content[0].text)?.[1];
+    assert.ok(packToken1, 'whatif_review_pack must return server-issued packToken');
 
     const save1 = await rpc('tools/call', {
       name: 'whatif_save_review',
       arguments: {
         episode: 'mcp-ep',
+        packToken: packToken1,
         pass: false,
         summary: 'S1 lacks cardboard prop.',
         issues: [{ shot: 'S1', severity: 'error', problem: 'Missing giant cheat sheet prop', fix: 'Add hold prop on ELIJAH' }],
@@ -6415,10 +6418,12 @@ test('whatif-studio MCP server + stdio bridge: exposes Studio tools, translates 
     assert.equal(pack2.result.isError, false, pack2.result.content[0]?.text);
     assert.match(pack2.result.content[0].text, /mode=delta/);
     assert.match(pack2.result.content[0].text, /board\/S1\.png/);
+    const packToken2 = /packToken:\s*([0-9a-f]+)/i.exec(pack2.result.content[0].text)?.[1];
+    assert.ok(packToken2, 'Round 2 whatif_review_pack must return a fresh packToken');
 
     const save2 = await rpc('tools/call', {
       name: 'whatif_save_review',
-      arguments: { episode: 'mcp-ep', pass: true, summary: 'S1 fixed cleanly.', issues: [], mode: 'delta' },
+      arguments: { episode: 'mcp-ep', packToken: packToken2, pass: true, summary: 'S1 fixed cleanly.', issues: [], mode: 'delta' },
     });
     assert.equal(save2.result.isError, false);
     assert.match(save2.result.content[0].text, /VALIDÉ ✓/);
@@ -6496,7 +6501,8 @@ test('a reviewer that does not answer: the call has a deadline, is asked once mo
     const report = await reviewEpisodeBoard(silent, dir, 'ep');
     assert.equal(report.ok, false);
     assert.equal(report.timedOut, true);
-    assert.equal(report.pass, true, 'an absent review does not block the render');
+    assert.equal(report.pass, false, 'a timed-out review must never falsely pass');
+    assert.equal(report.blocking, true, 'a timed-out review fails closed and keeps render blocked');
     assert.equal(calls, 2, 'asked twice, not three times');
     assert.ok(Date.now() - t1 < 3000, `the chain waited ${Date.now() - t1} ms`);
     assert.match(formatReviewFeedback(report, 'ep'), /NON VÉRIFIÉ\. Reviewer indisponible : aucune réponse/);

@@ -56,6 +56,10 @@ export type ReviewReport = {
   reopened?: boolean;
   /** provenance of opening captures (f:0, f:30, f:60): verified=true only when all expected opening frames have cryptographic source+timeline+file proof */
   openingFrames?: { exact: number[]; unverified?: number[]; missing: number[]; verified: boolean; stale?: boolean; reason?: string };
+  /** SHA-256 digest binding the verdict to the exact inspected board/sheet/still files */
+  evidenceHash?: string;
+  evidenceFiles?: { path: string; sha256: string; bytes: number }[];
+  packTokenHash?: string;
 };
 
 const MAX_REVIEW_IMAGES = 6;
@@ -540,7 +544,8 @@ async function askReviewerWithFallback(
 ): Promise<{ report: ReviewReport; sawImages: boolean }> {
   const late = (): ReviewReport => ({
     ok: false,
-    pass: true,
+    pass: false,
+    blocking: true,
     model: provider.model,
     episode: slug,
     summary: `Reviewer indisponible : aucune réponse en ${Math.round(reviewTimeoutMs() / 60_000)} min, deux essais.`,
@@ -1304,7 +1309,9 @@ export async function reviewEpisodeBoard(
   const gaveUpOn = finalReport.ok && !finalReport.pass ? Object.keys(strikes).filter((id) => strikes[id]! >= MAX_STRIKES) : [];
   if (gaveUpOn.length) finalReport.gaveUpOn = gaveUpOn;
   const final = Boolean(opts.final) || gaveUpOn.length > 0;
-  finalReport.blocking = finalReport.ok && !finalReport.pass && !final;
+  finalReport.blocking =
+    (!finalReport.ok && process.env.WHATIF_REVIEW_FAIL_OPEN !== '1') ||
+    (finalReport.ok && !finalReport.pass && !final);
   if (finalReport.ok && finalReport.pass) {
     try {
       fs.rmSync(path.join(outDir, 'DEFAUTS-NON-CORRIGES.md'), { force: true });

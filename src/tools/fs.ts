@@ -50,8 +50,14 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
   if (shotCase && shotCase[1] !== shotCase[1]!.toUpperCase()) {
     throw new Error(`shot file "${norm}" must use uppercase "${shotCase[1]!.toUpperCase()}.tsx"`);
   }
-  if (/^out\/[^/]+\/sheets\/opening\.json$/.test(norm) || /^out\/[^/]+\/opening\//.test(norm)) {
-    throw new Error(`writing to "${norm}" is refused: opening captures and manifests are written by stills and board.`);
+  if (
+    /^out\/[^/]+\/sheets\/opening\.json$/.test(norm) ||
+    /^out\/[^/]+\/opening\//.test(norm) ||
+    /^out\/[^/]+\/review\.json$/.test(norm) ||
+    /^out\/[^/]+\/\.review-pack\.json$/.test(norm) ||
+    /^out\/[^/]+\/DEFAUTS-NON-CORRIGES\.md$/.test(norm)
+  ) {
+    throw new Error(`writing to "${norm}" is refused: review verdicts, pack tokens, and opening manifests are managed exclusively by the server.`);
   }
   if (WRITABLE_PATHS.some((re) => re.test(norm))) return { abs, rel: norm };
   if (process.env.WHATIF_ALLOW_ENGINE_WRITES === '1' && ENGINE_PATHS.test(norm)) return { abs, rel: norm };
