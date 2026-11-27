@@ -51,7 +51,8 @@ Never stop halfway to ask "should I continue?". Run every step in order until `<
 3. Run `whatif_run { episode: "<slug>", step: "stills" }` (fix only failed shot IDs if an audit or layout check flags any), then `whatif_run { episode: "<slug>", step: "board" }`.
 
 ### 5. Mandatory Independent Reviewer Subagent (Before `render`)
-**NEVER review your own storyboard in the main conversation, and NEVER call `render` before the Reviewer subagent has saved its verdict** (`whatif_run render` mechanically blocks until `out/<slug>/review.json` is saved!).
+**NEVER review your own storyboard in the main conversation, and NEVER call `render` before the Reviewer subagent has saved its verdict** (`whatif_run render` mechanically blocks until `out/<slug>/review.json` is saved with independent reviewer provenance!).
+By default, the Studio enforces fail-closed dual-role MCP separation: the coding server (`whatif-studio`, `.mcp-token`) cannot call `whatif_review_pack` or `whatif_save_review`, and the reviewer server (`whatif-reviewer`, `node dist/mcp/stdio.js --role reviewer`, `.mcp-reviewer-token` / `WHATIF_MCP_REVIEWER_TOKEN`) is strictly read-only + review verdict submission. Attach `whatif-reviewer` only to the independent Reviewer subagent (or use server-side `WHATIF_REVIEWER_ENABLED=true`).
 
 1. Define the Reviewer subagent once per conversation with `define_subagent`:
    - `Name`: `"whatif-reviewer"`

@@ -200,7 +200,25 @@ function episodeAspect(projectRoot: string, epRaw: string): string {
   return '16:9';
 }
 
-export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
+export type McpCallerRole = 'reviewer' | 'coding-mcp' | 'shared-mcp';
+
+/** Tools permitted to an independent Reviewer role (strictly read-only + review pack/verdict). */
+export const REVIEWER_ALLOWED_TOOLS = new Set([
+  'whatif_review_pack',
+  'whatif_save_review',
+  'whatif_read_file',
+  'whatif_status',
+  'whatif_episode_pin',
+  'whatif_shot_words',
+]);
+
+/** Tools restricted exclusively to the independent Reviewer role when role separation is enforced (default). */
+export const REVIEWER_ONLY_TOOLS = new Set([
+  'whatif_review_pack',
+  'whatif_save_review',
+]);
+
+export function listMcpTools(registry: ToolRegistry, role?: McpCallerRole): McpToolSpec[] {
   const planSchema = registry.get('plan_shots')?.schema ?? { type: 'object', properties: {} };
   const stageSchema = registry.get('stage_shots')?.schema ?? { type: 'object', properties: {} };
   const runSchema = registry.get('whatif_run')?.schema ?? { type: 'object', properties: {} };
@@ -216,7 +234,7 @@ export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
     },
   });
 
-  return [
+  const allTools: McpToolSpec[] = [
     {
       name: 'whatif_create_project',
       description:
@@ -396,6 +414,10 @@ export function listMcpTools(registry: ToolRegistry): McpToolSpec[] {
       },
     },
   ];
+
+  if (role === 'reviewer') return allTools.filter((t) => REVIEWER_ALLOWED_TOOLS.has(t.name));
+  if (role === 'coding-mcp') return allTools.filter((t) => !REVIEWER_ONLY_TOOLS.has(t.name));
+  return allTools;
 }
 
 function resolveProjectForTool(
@@ -466,7 +488,7 @@ function journalMcpCall(db: Db, name: string, rawArgs: Record<string, unknown>, 
 }
 
 export async function callMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: 'reviewer' | 'shared-mcp' },
+  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: McpCallerRole },
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
@@ -484,13 +506,31 @@ export async function callMcpTool(
 }
 
 async function runMcpTool(
-  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: 'reviewer' | 'shared-mcp' },
+  deps: { db: Db; bus: Bus; config: Config; registry: ToolRegistry; callerRole?: McpCallerRole },
   name: string,
   rawArgs: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<McpToolResponse> {
   const { db, bus, config, registry } = deps;
   const logs: string[] = [];
+  const roleSeparationEnforced = !config.allowSharedMcpReview;
+  const effectiveRole: McpCallerRole = deps.callerRole ?? (roleSeparationEnforced ? 'coding-mcp' : 'shared-mcp');
+
+  // Bidirectional least-privilege enforcement across MCP roles:
+  // 1. Reviewer role is strictly read-only + review pack/verdict (cannot mutate code or trigger render).
+  if (effectiveRole === 'reviewer' && !REVIEWER_ALLOWED_TOOLS.has(name)) {
+    return {
+      ok: false,
+      summary: `REFUSED: reviewer role is read-only and may only call ${[...REVIEWER_ALLOWED_TOOLS].join(', ')} (refused "${name}").`,
+    };
+  }
+  // 2. When role separation is enforced (default), coding role cannot invoke reviewer-only tools (pack/save_review).
+  if (roleSeparationEnforced && effectiveRole !== 'reviewer' && REVIEWER_ONLY_TOOLS.has(name)) {
+    return {
+      ok: false,
+      summary: `REFUSED: "${name}" requires an independent reviewer authenticated with the dedicated reviewer credential (X-Whatif-Reviewer-Token / --role reviewer). Coding agents cannot self-validate.`,
+    };
+  }
 
   if (name === 'whatif_create_project') {
     const episode = slugify(String(rawArgs.episode ?? ''));
@@ -585,13 +625,17 @@ async function runMcpTool(
         const prevRev = readPreviousReview(outDir);
         const revMtime = fs.existsSync(revPath) ? fs.statSync(revPath).mtimeMs : 0;
         const evidenceValid = prevRev ? verifyReviewEvidence(projectRoot, episode, prevRev) : false;
+        const missingRoleSeparation =
+          roleSeparationEnforced &&
+          Boolean(prevRev && (prevRev.roleSeparationEnforced === false || (prevRev.callerRole && prevRev.callerRole !== 'reviewer')));
         const needsSubagentReview =
           !prevRev ||
           !prevRev.ok ||
           Boolean(prevRev.timedOut) ||
           Boolean(prevRev.blocking) ||
           boardMtime > revMtime + 500 ||
-          !evidenceValid;
+          !evidenceValid ||
+          missingRoleSeparation;
         if (needsSubagentReview) {
           return {
             ok: false,
@@ -944,13 +988,12 @@ async function runMcpTool(
     if (!slug) {
       return { ok: false, projectRoot, summary: `invalid episode slug: ${JSON.stringify(rawArgs.episode)}` };
     }
-    // Optional strict cryptographic role separation: when WHATIF_MCP_REVIEWER_TOKEN is configured,
-    // only a caller authenticated with that dedicated reviewer credential may record a verdict.
-    if (config.mcpReviewerToken && deps.callerRole !== 'reviewer') {
+    // Enforce independent reviewer role separation by default (unless WHATIF_ALLOW_SHARED_MCP_REVIEW=1)
+    if (roleSeparationEnforced && effectiveRole !== 'reviewer') {
       return {
         ok: false,
         projectRoot,
-        summary: `whatif_save_review refused: server enforces role separation (WHATIF_MCP_REVIEWER_TOKEN is configured); only an independent reviewer authenticated with the reviewer token may submit verdicts.`,
+        summary: `whatif_save_review refused: server enforces independent reviewer role separation; only a reviewer authenticated with X-Whatif-Reviewer-Token (--role reviewer) may submit verdicts.`,
       };
     }
     const outDir = safeJoin(projectRoot, `out/${slug}`);
@@ -1057,8 +1100,8 @@ async function runMcpTool(
       evidenceHash: curEvidence.hash,
       evidenceFiles: curEvidence.files,
       packTokenHash: crypto.createHash('sha256').update(pack.token).digest('hex'),
-      callerRole: deps.callerRole ?? 'shared-mcp',
-      roleSeparationEnforced: Boolean(config.mcpReviewerToken),
+      callerRole: effectiveRole,
+      roleSeparationEnforced,
       openingFrames: {
         exact: openingStatus.exact,
         ...(openingStatus.unverified.length ? { unverified: openingStatus.unverified } : {}),

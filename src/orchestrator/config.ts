@@ -13,8 +13,12 @@ export type Config = {
   webDir: string;
   authToken: string | null;
   mcpToken: string | null;
-  /** Optional separate token for independent Reviewer subagents; when set, only callers authenticating with it may call whatif_save_review. */
+  /** Separate token for independent Reviewer subagents; auto-generated in <dataRoot>/.mcp-reviewer-token by default. */
   mcpReviewerToken?: string | null;
+  /** Explicit opt-in (WHATIF_ALLOW_UNAUTH_LOCAL=1) to allow unauthenticated HTTP UI access on clean loopback only. Default false (fail-closed). */
+  allowUnauthenticatedLocal?: boolean;
+  /** Explicit opt-in (WHATIF_ALLOW_SHARED_MCP_REVIEW=1) to allow legacy single-token MCP reviews without coding/reviewer separation. Default false (fail-closed). */
+  allowSharedMcpReview?: boolean;
   maxSteps: number;
   contextChars: number;
   approvalTimeoutMs: number;
@@ -92,6 +96,8 @@ export function loadConfig(): Config {
     authToken: process.env.WHATIF_AUTH_TOKEN?.trim() || null,
     mcpToken: process.env.WHATIF_MCP_TOKEN?.trim() || null,
     mcpReviewerToken: process.env.WHATIF_MCP_REVIEWER_TOKEN?.trim() || null,
+    allowUnauthenticatedLocal: process.env.WHATIF_ALLOW_UNAUTH_LOCAL === '1',
+    allowSharedMcpReview: process.env.WHATIF_ALLOW_SHARED_MCP_REVIEW === '1',
     maxSteps: intEnv(process.env.WHATIF_MAX_STEPS, 1_000, 1),
     contextChars: intEnv(process.env.WHATIF_CONTEXT_CHARS, 180_000, 2_000),
     approvalTimeoutMs: intEnv(process.env.WHATIF_APPROVAL_TIMEOUT_MS, 30 * 60_000, 100),

@@ -11,7 +11,7 @@ function isSensitiveConfigPath(rel: string): boolean {
   const norm = rel.replace(/\\/g, '/').replace(/^\/+/, '');
   return (
     /(^|\/)\.env(\.|$)/i.test(norm) ||
-    /(^|\/)\.mcp-token$/i.test(norm) ||
+    /(^|\/)\.(?:auth-token|mcp-token|mcp-reviewer-token)$/i.test(norm) ||
     /(^|\/)\.review-pack\.json$/i.test(norm) ||
     /(^|\/)\.review-packs(\/|$)/i.test(norm) ||
     /(^|\/)\.modal\.toml$/i.test(norm) ||

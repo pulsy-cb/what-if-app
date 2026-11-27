@@ -18,9 +18,18 @@ async function main(): Promise<void> {
   const db = new Db(config.dbPath);
   const bus = new Bus();
   const registry = defaultRegistry();
+  const argRoleIdx = process.argv.indexOf('--role');
+  const argRole = argRoleIdx >= 0 ? String(process.argv[argRoleIdx + 1] ?? '').trim().toLowerCase() : '';
+  const envRole = String(process.env.WHATIF_MCP_ROLE ?? '').trim().toLowerCase();
+  const callerRole =
+    argRole === 'reviewer' || envRole === 'reviewer'
+      ? 'reviewer'
+      : config.allowSharedMcpReview
+        ? 'shared-mcp'
+        : 'coding-mcp';
   try {
     const res = await callMcpTool(
-      { db, bus, config, registry },
+      { db, bus, config, registry, callerRole },
       String(body.name ?? ''),
       body.arguments && typeof body.arguments === 'object' ? (body.arguments as Record<string, unknown>) : {},
     );

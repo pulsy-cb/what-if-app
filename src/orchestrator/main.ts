@@ -90,12 +90,19 @@ function hasCrossSiteFetch(req: http.IncomingMessage): boolean {
   return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'cross-site';
 }
 
-function ensureLocalMcpToken(dataRoot: string): string {
-  const tokenPath = path.join(dataRoot, '.mcp-token');
+function ensureLocalSecretFile(dataRoot: string, filename: string): string {
+  const tokenPath = path.join(dataRoot, filename);
   try {
     if (fs.existsSync(tokenPath)) {
       const existing = fs.readFileSync(tokenPath, 'utf8').trim();
-      if (existing.length >= 32) return existing;
+      if (existing.length >= 32) {
+        try {
+          fs.chmodSync(tokenPath, 0o600);
+        } catch {
+          /* ignore */
+        }
+        return existing;
+      }
     }
   } catch {
     /* regenerate below */
@@ -214,34 +221,44 @@ export function createApp(config: Config = loadConfig()): App {
     };
   };
 
-  const effectiveMcpToken = config.mcpToken || config.authToken || ensureLocalMcpToken(config.dataRoot);
+  // Fail-closed defaults:
+  // - HTTP /api/* requires WHATIF_AUTH_TOKEN or auto-generated <dataRoot>/.auth-token (0600) unless
+  //   allowUnauthenticatedLocal is explicitly opted in on clean loopback with no proxy headers.
+  // - MCP requires distinct coding (.mcp-token) and reviewer (.mcp-reviewer-token) tokens by default.
+  const effectiveAuthToken =
+    config.authToken || (!config.allowUnauthenticatedLocal ? ensureLocalSecretFile(config.dataRoot, '.auth-token') : null);
+  const effectiveMcpToken = config.mcpToken || ensureLocalSecretFile(config.dataRoot, '.mcp-token');
+  const effectiveMcpReviewerToken =
+    config.mcpReviewerToken ||
+    (!config.allowSharedMcpReview ? ensureLocalSecretFile(config.dataRoot, '.mcp-reviewer-token') : null);
   const requiresAuthByConfig = !isLoopbackHost(config.host) || (config.allowedOrigins?.length ?? 0) > 0;
 
   const authorised = (url: URL, req: http.IncomingMessage): boolean => {
-    if (!config.authToken) {
-      if (
-        requiresAuthByConfig ||
-        hasProxyForwardHeaders(req) ||
-        !isLoopbackRemoteAddress(req) ||
-        hasNonLoopbackOrigin(req) ||
-        hasNonLoopbackReferer(req) ||
-        hasCrossSiteFetch(req)
-      ) {
-        return false;
-      }
+    const proxied =
+      hasProxyForwardHeaders(req) ||
+      !isLoopbackRemoteAddress(req) ||
+      hasNonLoopbackOrigin(req) ||
+      hasNonLoopbackReferer(req) ||
+      hasCrossSiteFetch(req);
+    if (!effectiveAuthToken) {
+      if (requiresAuthByConfig || proxied) return false;
       return true;
     }
+    // Proxied/tunnelled requests require an explicit configured WHATIF_AUTH_TOKEN (never local file fallback).
+    if (proxied && !config.authToken) return false;
     const header = String(req.headers['x-whatif-token'] ?? '');
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const qToken = url.searchParams.get('token') ?? '';
     return (
-      (header.length > 0 && safeTokenEqual(header, config.authToken)) ||
-      (bearer.length > 0 && safeTokenEqual(bearer, config.authToken)) ||
-      (qToken.length > 0 && safeTokenEqual(qToken, config.authToken))
+      (header.length > 0 && safeTokenEqual(header, effectiveAuthToken)) ||
+      (bearer.length > 0 && safeTokenEqual(bearer, effectiveAuthToken)) ||
+      (qToken.length > 0 && safeTokenEqual(qToken, effectiveAuthToken))
     );
   };
 
-  const authenticateMcp = (req: http.IncomingMessage): { ok: boolean; role: 'reviewer' | 'shared-mcp' | null } => {
+  const authenticateMcp = (
+    req: http.IncomingMessage,
+  ): { ok: boolean; role: 'reviewer' | 'coding-mcp' | 'shared-mcp' | null } => {
     // Proxied/tunnelled requests to MCP endpoints require an explicit configured token (never local file fallback).
     const proxied =
       hasProxyForwardHeaders(req) ||
@@ -253,13 +270,22 @@ export function createApp(config: Config = loadConfig()): App {
     const revHeader = String(req.headers['x-whatif-reviewer-token'] ?? '');
     const tokHeader = String(req.headers['x-whatif-token'] ?? '');
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-    const candidates = [revHeader, mcpHeader, tokHeader, bearer].filter((s) => s.length > 0);
-    if (config.mcpReviewerToken && candidates.some((c) => safeTokenEqual(c, config.mcpReviewerToken!))) {
+    const revCandidates = [revHeader, bearer].filter((s) => s.length > 0);
+    const codingCandidates = [mcpHeader, tokHeader, bearer].filter((s) => s.length > 0);
+
+    // Check reviewer token first — refuse if misconfigured equal to coding token
+    if (
+      effectiveMcpReviewerToken &&
+      !safeTokenEqual(effectiveMcpReviewerToken, effectiveMcpToken) &&
+      (!proxied || Boolean(config.mcpReviewerToken)) &&
+      revCandidates.some((c) => safeTokenEqual(c, effectiveMcpReviewerToken))
+    ) {
       return { ok: true, role: 'reviewer' };
     }
     if (proxied && !config.mcpToken && !config.authToken) return { ok: false, role: null };
-    if (candidates.some((c) => safeTokenEqual(c, effectiveMcpToken))) {
-      return { ok: true, role: 'shared-mcp' };
+    const acceptedCodingTokens = [effectiveMcpToken, ...(config.authToken ? [config.authToken] : [])];
+    if (codingCandidates.some((c) => acceptedCodingTokens.some((t) => safeTokenEqual(c, t)))) {
+      return { ok: true, role: config.allowSharedMcpReview ? 'shared-mcp' : 'coding-mcp' };
     }
     return { ok: false, role: null };
   };
@@ -291,7 +317,7 @@ export function createApp(config: Config = loadConfig()): App {
         if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
           const authMcp = authenticateMcp(req);
           if (!authMcp.ok) return json(res, 401, { error: 'unauthorized mcp request' });
-          return await api(method, pathname, url, req, res, authMcp.role ?? 'shared-mcp');
+          return await api(method, pathname, url, req, res, authMcp.role ?? 'coding-mcp');
         }
         if (!authorised(url, req)) return json(res, 401, { error: 'unauthorized' });
         return await api(method, pathname, url, req, res);
@@ -328,7 +354,7 @@ export function createApp(config: Config = loadConfig()): App {
     url: URL,
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    mcpCallerRole?: 'reviewer' | 'shared-mcp',
+    mcpCallerRole?: 'reviewer' | 'coding-mcp' | 'shared-mcp',
   ): Promise<void> {
     const parts = pathname.split('/').filter(Boolean); // ['api', ...]
 
@@ -379,7 +405,7 @@ export function createApp(config: Config = loadConfig()): App {
 
     // ---- MCP tool bridge for host CLI agents (agy CLI + Reviewer subagents)
     if (parts[1] === 'mcp-tools' && method === 'GET') {
-      return json(res, 200, { tools: listMcpTools(registry), dataRoot: config.dataRoot });
+      return json(res, 200, { tools: listMcpTools(registry, mcpCallerRole), role: mcpCallerRole ?? 'coding-mcp', dataRoot: config.dataRoot });
     }
     if (parts[1] === 'mcp-tool' && method === 'POST') {
       const body = await readJson(req);
@@ -730,7 +756,9 @@ export function createApp(config: Config = loadConfig()): App {
       if (
         baseName === '.env' ||
         baseName.startsWith('.env.') ||
+        baseName === '.auth-token' ||
         baseName === '.mcp-token' ||
+        baseName === '.mcp-reviewer-token' ||
         baseName === '.review-pack.json' ||
         baseName === '.modal.toml' ||
         baseName.toLowerCase() === 'providers.json' ||
@@ -815,9 +843,11 @@ export async function main(): Promise<void> {
   console.log(`  data      ${config.dataRoot}`);
   console.log(`  skill     ${skill}`);
   console.log(`  provider  ${providerConfig(app.db).provider} / ${providerConfig(app.db).model}`);
-  if (!config.authToken) {
+  if (!config.authToken && !config.allowUnauthenticatedLocal) {
+    console.log(`  auth      fail-closed token file at ${path.join(config.dataRoot, '.auth-token')} (paste into UI ⚙ or set WHATIF_AUTH_TOKEN)`);
+  } else if (!config.authToken && config.allowUnauthenticatedLocal) {
     console.warn(
-      '  [security] WHATIF_AUTH_TOKEN is not set: HTTP UI routes accept unauthenticated loopback requests. Set WHATIF_AUTH_TOKEN before exposing via any tunnel or reverse proxy.',
+      '  [security] WHATIF_ALLOW_UNAUTH_LOCAL=1 is active: HTTP UI routes accept unauthenticated clean-loopback requests. Do NOT use with a tunnel; set WHATIF_AUTH_TOKEN instead.',
     );
   }
   const shutdown = () => {

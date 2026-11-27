@@ -60,9 +60,9 @@ export type ReviewReport = {
   evidenceHash?: string;
   evidenceFiles?: { path: string; sha256: string; bytes: number }[];
   packTokenHash?: string;
-  /** Caller authentication role ('reviewer' when WHATIF_MCP_REVIEWER_TOKEN is used, else 'shared-mcp') */
-  callerRole?: 'reviewer' | 'shared-mcp';
-  /** True only when the server enforced cryptographic reviewer token separation (WHATIF_MCP_REVIEWER_TOKEN set) */
+  /** Caller authentication role ('reviewer', 'coding-mcp', or legacy opt-in 'shared-mcp') */
+  callerRole?: 'reviewer' | 'coding-mcp' | 'shared-mcp';
+  /** True when the server enforced cryptographic reviewer token separation (default) */
   roleSeparationEnforced?: boolean;
 };
 

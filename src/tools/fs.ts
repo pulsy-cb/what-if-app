@@ -40,7 +40,7 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
     norm.startsWith('scripts/') ||
     norm.startsWith('.git/') ||
     /(^|\/)\.env(\.|$)/i.test(norm) ||
-    /(^|\/)\.mcp-token$/i.test(norm) ||
+    /(^|\/)\.(?:auth-token|mcp-token|mcp-reviewer-token)$/i.test(norm) ||
     /(^|\/)providers\.json$/i.test(norm) ||
     /(^|\/)(?:\.eslintrc(?:\..+)?|eslint\.config\.[^/]+|\.babelrc(?:\..+)?|babel\.config\.[^/]+|webpack\.config\.[^/]+|postcss\.config\.[^/]+|remotion\.config\.[^/]+|tsconfig(?:\.[^/]+)?\.json|package(?:-lock)?\.json|\.npmrc|\.gitconfig|\.modal\.toml)$/i.test(norm)
   ) {
@@ -223,7 +223,7 @@ const readFile: Tool = {
     const normRel = relOf(ctx.projectRoot, safeJoin(ctx.projectRoot, input.path));
     if (
       /(^|\/)\.env(\.|$)/i.test(normRel) ||
-      /(^|\/)\.mcp-token$/i.test(normRel) ||
+      /(^|\/)\.(?:auth-token|mcp-token|mcp-reviewer-token)$/i.test(normRel) ||
       /(^|\/)\.review-pack\.json$/i.test(normRel) ||
       /(^|\/)\.modal\.toml$/i.test(normRel) ||
       /(^|\/)providers\.json$/i.test(normRel)

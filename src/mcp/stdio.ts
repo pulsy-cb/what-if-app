@@ -47,9 +47,15 @@ const STUDIO_PORT = Number(process.env.WHATIF_PORT || dotEnv.WHATIF_PORT || 3000
 const STUDIO_HOST = process.env.WHATIF_STUDIO_HOST || '127.0.0.1';
 const AUTH_TOKEN = process.env.WHATIF_AUTH_TOKEN || dotEnv.WHATIF_AUTH_TOKEN || '';
 const EXPLICIT_MCP_TOKEN = process.env.WHATIF_MCP_TOKEN || dotEnv.WHATIF_MCP_TOKEN || '';
-const REVIEWER_MCP_TOKEN = process.env.WHATIF_MCP_REVIEWER_TOKEN || '';
+const EXPLICIT_REVIEWER_TOKEN = process.env.WHATIF_MCP_REVIEWER_TOKEN || dotEnv.WHATIF_MCP_REVIEWER_TOKEN || '';
 
-function resolveMcpToken(): string {
+const argRoleIdx = process.argv.indexOf('--role');
+const argRole = argRoleIdx >= 0 ? String(process.argv[argRoleIdx + 1] ?? '').trim().toLowerCase() : '';
+const envRole = String(process.env.WHATIF_MCP_ROLE ?? '').trim().toLowerCase();
+const BRIDGE_ROLE: 'reviewer' | 'coding' = argRole === 'reviewer' || envRole === 'reviewer' ? 'reviewer' : 'coding';
+const SERVER_NAME = BRIDGE_ROLE === 'reviewer' ? 'whatif-reviewer' : 'whatif-studio';
+
+function resolveCodingMcpToken(): string {
   if (EXPLICIT_MCP_TOKEN) return EXPLICIT_MCP_TOKEN;
   if (AUTH_TOKEN) return AUTH_TOKEN;
   try {
@@ -57,6 +63,17 @@ function resolveMcpToken(): string {
     if (raw) return raw;
   } catch {
     /* optional local token file */
+  }
+  return '';
+}
+
+function resolveReviewerMcpToken(): string {
+  if (EXPLICIT_REVIEWER_TOKEN) return EXPLICIT_REVIEWER_TOKEN;
+  try {
+    const raw = fs.readFileSync(path.join(HOST_DATA_DIR, '.mcp-reviewer-token'), 'utf8').trim();
+    if (raw) return raw;
+  } catch {
+    /* optional local reviewer token file */
   }
   return '';
 }
@@ -88,15 +105,19 @@ function httpJson<T>(method: 'GET' | 'POST', urlPath: string, body?: unknown, ti
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = payload.length;
     }
-    if (AUTH_TOKEN) {
-      headers['X-Whatif-Token'] = AUTH_TOKEN;
-    }
-    const mcpToken = resolveMcpToken();
-    if (mcpToken) {
-      headers['X-Whatif-Mcp-Token'] = mcpToken;
-    }
-    if (REVIEWER_MCP_TOKEN) {
-      headers['X-Whatif-Reviewer-Token'] = REVIEWER_MCP_TOKEN;
+    if (BRIDGE_ROLE === 'reviewer') {
+      const revToken = resolveReviewerMcpToken();
+      if (revToken) {
+        headers['X-Whatif-Reviewer-Token'] = revToken;
+      }
+    } else {
+      if (AUTH_TOKEN) {
+        headers['X-Whatif-Token'] = AUTH_TOKEN;
+      }
+      const mcpToken = resolveCodingMcpToken();
+      if (mcpToken) {
+        headers['X-Whatif-Mcp-Token'] = mcpToken;
+      }
     }
 
     const req = http.request(
@@ -140,13 +161,20 @@ async function fetchToolsList() {
   } catch {
     /* fallback to compiled local tool schemas if container is restarting */
   }
-  return listMcpTools(defaultRegistry());
+  const fallbackRole =
+    BRIDGE_ROLE === 'reviewer'
+      ? 'reviewer'
+      : process.env.WHATIF_ALLOW_SHARED_MCP_REVIEW === '1'
+        ? 'shared-mcp'
+        : 'coding-mcp';
+  return listMcpTools(defaultRegistry(), fallbackRole);
 }
 
 function dockerExecFallback(name: string, args: Record<string, unknown>, timeoutMs = 3_660_000): Promise<McpToolResponse & { dataRoot?: string }> {
   const container = process.env.WHATIF_CONTAINER_NAME || 'what-if-app-studio-1';
+  const roleArgs = BRIDGE_ROLE === 'reviewer' ? ['--role', 'reviewer'] : [];
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', ['exec', '-i', container, 'node', '/app/dist/mcp/docker-exec.js'], {
+    const child = spawn('docker', ['exec', '-i', container, 'node', '/app/dist/mcp/docker-exec.js', ...roleArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const outChunks: Buffer[] = [];
@@ -269,7 +297,7 @@ async function handleJsonRpcMessage(msg: any): Promise<void> {
           result: {
             protocolVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: 'whatif-studio', version: '1.0.0' },
+            serverInfo: { name: SERVER_NAME, version: '1.0.0' },
           },
         });
       }
