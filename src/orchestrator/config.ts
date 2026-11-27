@@ -5,6 +5,13 @@ export type Config = {
   host: string;
   /** Exact additional browser origins, e.g. the current public tunnel; local origins remain allowed. */
   allowedOrigins: string[];
+  /**
+   * Strict reverse-proxy trust boundary (WHATIF_TRUSTED_PROXIES):
+   * - undefined: default strict mode — trust loopback proxies ONLY when allowedOrigins is non-empty.
+   * - [] (WHATIF_TRUSTED_PROXIES=none): trust NO reverse proxies at all.
+   * - ['127.0.0.1', ...]: trust ONLY those exact normalized remote IP addresses.
+   */
+  trustedProxies?: string[];
   port: number;
   dataRoot: string;
   dbPath: string;
@@ -60,17 +67,38 @@ function parseAllowedOrigins(raw: string | undefined): string[] {
   const origins = new Set<string>();
   for (const candidate of raw?.split(',') ?? []) {
     const value = candidate.trim();
-    if (!value) continue;
+    if (!value || value.endsWith('/')) continue;
     try {
       const url = new URL(value);
       if (!['http:', 'https:'].includes(url.protocol)) continue;
       if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) continue;
+      if (value.toLowerCase() !== url.origin) continue;
       origins.add(url.origin);
     } catch {
       // Ignore malformed entries; a bad allowlist must never broaden access.
     }
   }
   return [...origins];
+}
+
+export function normalizeIpAddress(raw: string | undefined | null): string {
+  const trimmed = String(raw ?? '').trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('::ffff:')) return trimmed.slice('::ffff:'.length);
+  return trimmed;
+}
+
+function parseTrustedProxies(raw: string | undefined): string[] | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'none' || trimmed === 'false' || trimmed === '0') return [];
+  const ips = new Set<string>();
+  for (const entry of raw.split(',')) {
+    const norm = normalizeIpAddress(entry);
+    if (!norm) continue;
+    ips.add(norm);
+  }
+  return [...ips];
 }
 
 export function isLoopbackHost(rawHost: string | undefined): boolean {
@@ -87,6 +115,9 @@ export function loadConfig(): Config {
   return {
     host: process.env.WHATIF_HOST?.trim() || '127.0.0.1',
     allowedOrigins: parseAllowedOrigins(process.env.WHATIF_ALLOWED_ORIGINS),
+    ...(parseTrustedProxies(process.env.WHATIF_TRUSTED_PROXIES) !== undefined
+      ? { trustedProxies: parseTrustedProxies(process.env.WHATIF_TRUSTED_PROXIES) }
+      : {}),
     port: intEnv(process.env.WHATIF_PORT, 3000, 0),
     dataRoot,
     dbPath,

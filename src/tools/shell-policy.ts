@@ -46,7 +46,7 @@ function isUnsafePathValue(val: string): boolean {
     /^(file|https?|ftp|tcp|udp|rtmp|pipe|subfile|concat|crypto|data|tee):/i.test(val) ||
     /(^|[/:=,])\.\.(\/|$)/.test(val) ||
     /(^|[/:=,])\.env(\.|$)/i.test(val) ||
-    /(^|[/:=,])\.(?:auth-token|mcp-token|mcp-reviewer-token)$/i.test(val) ||
+    /(^|[/:=,])\.(?:auth-token|mcp-token|mcp-reviewer-token|owner-invites\.db(?:-[a-z]+)?)$/i.test(val) ||
     /(^|[/:=,])\.review-pack\.json$/i.test(val) ||
     /(^|[/:=,])\.review-packs(\/|$)/i.test(val) ||
     /(^|[/:=,])\.modal\.toml$/i.test(val) ||

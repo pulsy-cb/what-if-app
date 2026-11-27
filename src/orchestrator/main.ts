@@ -4,10 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { isLoopbackHost, loadConfig, type Config } from './config.js';
+import { isLoopbackHost, loadConfig, normalizeIpAddress, type Config } from './config.js';
 import { Db } from './db.js';
 import { Bus } from './bus.js';
 import { Approvals } from './approvals.js';
+import {
+  INVITE_STORE_FILENAME,
+  OwnerInviteStore,
+  isValidInviteTokenFormat,
+  normalizeExactOrigin,
+} from './invites.js';
 import { defaultRegistry, type ToolContext, type ToolRegistry } from '../tools/index.js';
 import {
   clearProvidersCatalogCache,
@@ -58,9 +64,9 @@ function hasProxyForwardHeaders(req: http.IncomingMessage): boolean {
 }
 
 function isLoopbackRemoteAddress(req: http.IncomingMessage): boolean {
-  const addr = req.socket?.remoteAddress;
+  const addr = normalizeIpAddress(req.socket?.remoteAddress);
   if (!addr) return true;
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  return addr === '127.0.0.1' || addr === '::1';
 }
 
 function hasNonLoopbackOrigin(req: http.IncomingMessage): boolean {
@@ -90,42 +96,135 @@ function hasCrossSiteFetch(req: http.IncomingMessage): boolean {
   return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'cross-site';
 }
 
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
 const SESSION_COOKIE_NAME = 'whatif_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_SESSIONS = 256;
 
-function readSessionCookie(req: http.IncomingMessage): string {
+const INVITE_CSRF_COOKIE_NAME = 'whatif_invite_csrf';
+const INVITE_CSRF_TTL_MS = 15 * 60 * 1000;
+const MAX_INVITE_CSRF = 512;
+
+const INVITE_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+function readCookie(req: http.IncomingMessage, cookieName: string): string {
   const raw = Array.isArray(req.headers.cookie) ? req.headers.cookie.join('; ') : String(req.headers.cookie ?? '');
   if (!raw) return '';
   for (const part of raw.split(';')) {
     const eq = part.indexOf('=');
     if (eq <= 0) continue;
     const name = part.slice(0, eq).trim();
-    if (name === SESSION_COOKIE_NAME) {
+    if (name === cookieName) {
       return part.slice(eq + 1).trim();
     }
   }
   return '';
 }
 
-function isHttpsRequest(req: http.IncomingMessage): boolean {
-  if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted) return true;
-  const proto = Array.isArray(req.headers['x-forwarded-proto'])
-    ? req.headers['x-forwarded-proto'][0]
-    : req.headers['x-forwarded-proto'];
-  return typeof proto === 'string' && proto.split(',')[0]!.trim().toLowerCase() === 'https';
+function readSessionCookie(req: http.IncomingMessage): string {
+  return readCookie(req, SESSION_COOKIE_NAME);
 }
 
-function formatSessionCookie(value: string, req: http.IncomingMessage, maxAgeSec: number): string {
+function formatCookie(
+  name: string,
+  value: string,
+  opts: { isHttps: boolean; maxAgeSec: number; path: string; sameSite?: 'Strict' | 'Lax' },
+): string {
   const parts = [
-    `${SESSION_COOKIE_NAME}=${value}`,
+    `${name}=${value}`,
     'HttpOnly',
-    'Path=/',
-    'SameSite=Strict',
-    `Max-Age=${maxAgeSec}`,
+    `Path=${opts.path}`,
+    `SameSite=${opts.sameSite ?? 'Strict'}`,
+    `Max-Age=${opts.maxAgeSec}`,
   ];
-  if (isHttpsRequest(req)) parts.push('Secure');
+  if (opts.isHttps) parts.push('Secure');
   return parts.join('; ');
+}
+
+function parseForwardedProtoHeaders(req: http.IncomingMessage): 'http' | 'https' | 'mismatch' | null {
+  const found = new Set<'http' | 'https'>();
+  const xfpRaw = Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'].join(',')
+    : req.headers['x-forwarded-proto'];
+  if (typeof xfpRaw === 'string' && xfpRaw.trim()) {
+    const vals = xfpRaw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const rightmost = vals[vals.length - 1];
+    if (rightmost === 'http' || rightmost === 'https') {
+      found.add(rightmost);
+    } else if (vals.length > 0) {
+      return 'mismatch';
+    }
+  }
+  const cfVisitorRaw = Array.isArray(req.headers['cf-visitor']) ? req.headers['cf-visitor'][0] : req.headers['cf-visitor'];
+  if (typeof cfVisitorRaw === 'string' && cfVisitorRaw.trim()) {
+    try {
+      const parsed = JSON.parse(cfVisitorRaw);
+      const scheme = typeof parsed?.scheme === 'string' ? parsed.scheme.trim().toLowerCase() : '';
+      if (scheme === 'http' || scheme === 'https') found.add(scheme);
+    } catch {
+      /* ignore malformed cf-visitor */
+    }
+  }
+  const fwdRaw = Array.isArray(req.headers.forwarded) ? req.headers.forwarded.join(',') : req.headers.forwarded;
+  if (typeof fwdRaw === 'string' && fwdRaw.trim()) {
+    const entries = fwdRaw.split(',').map((s) => s.trim()).filter(Boolean);
+    const lastEntry = entries[entries.length - 1] ?? '';
+    const m = /(?:^|;\s*)proto="?([a-zA-Z]+)"?/i.exec(lastEntry);
+    const proto = m?.[1]?.toLowerCase();
+    if (proto === 'http' || proto === 'https') found.add(proto);
+  }
+  if (found.size > 1) return 'mismatch';
+  return found.size === 1 ? [...found][0]! : null;
+}
+
+function renderInvitePageHtml(csrfToken: string): string {
+  return `<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="whatif-csrf" content="${csrfToken}" />
+    <title>What If Studio — Activation d'invitation</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="invite-page">
+    <main class="invite-card" role="main">
+      <div class="invite-brand">
+        <span class="ws-logo">W</span>
+        <div>
+          <h1>What If <em>Studio</em></h1>
+          <p class="muted small">Invitation propriétaire à usage unique</p>
+        </div>
+      </div>
+      <p id="invite-lead" class="invite-lead">
+        Clique sur le bouton ci-dessous pour activer ta session propriétaire sécurisée. Ce lien ne peut être utilisé qu'une seule fois.
+      </p>
+      <form id="invite-form" class="invite-form" autocomplete="off">
+        <div id="invite-manual-wrap" hidden>
+          <label>Jeton d'invitation
+            <input id="invite-token-input" type="password" placeholder="Coller le jeton d'invitation" autocomplete="off" spellcheck="false" />
+          </label>
+        </div>
+        <p id="invite-status" class="info-callout small" hidden role="status" aria-live="polite"></p>
+        <div class="invite-actions">
+          <button id="invite-activate-btn" type="submit" class="primary">Activer l'accès propriétaire</button>
+          <a href="/" class="ghost invite-back-link">Retour au Studio</a>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="/invite.js"></script>
+  </body>
+</html>
+`;
 }
 
 function ensureLocalSecretFile(dataRoot: string, filename: string): string {
@@ -158,9 +257,15 @@ function ensureLocalSecretFile(dataRoot: string, filename: string): string {
 
 const MAX_BODY = 12 * 1024 * 1024;
 
-function json(res: http.ServerResponse, code: number, body: unknown): void {
+function json(res: http.ServerResponse, code: number, body: unknown, extraHeaders: Record<string, string | string[]> = {}): void {
   const data = Buffer.from(JSON.stringify(body));
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'content-length': data.length });
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': data.length,
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    ...extraHeaders,
+  });
   res.end(data);
 }
 
@@ -190,6 +295,7 @@ function slugify(s: string): string {
 export type App = {
   server: http.Server;
   db: Db;
+  invites: OwnerInviteStore;
   bus: Bus;
   config: Config;
   registry: ToolRegistry;
@@ -198,8 +304,28 @@ export type App = {
 };
 
 export function createApp(config: Config = loadConfig()): App {
-  const allowedOrigins = new Set(config.allowedOrigins ?? []);
+  const allowedOrigins = new Set(
+    (config.allowedOrigins ?? [])
+      .map((o) => normalizeExactOrigin(o))
+      .filter((o): o is string => Boolean(o)),
+  );
+  const allowedOriginHosts = new Set<string>();
+  const httpsAllowedOriginHosts = new Set<string>();
+  for (const origin of allowedOrigins) {
+    try {
+      const u = new URL(origin);
+      allowedOriginHosts.add(u.host.toLowerCase());
+      if (u.protocol === 'https:') httpsAllowedOriginHosts.add(u.host.toLowerCase());
+    } catch {
+      /* ignore */
+    }
+  }
+  const explicitTrustedProxies = Array.isArray(config.trustedProxies)
+    ? new Set(config.trustedProxies.map((ip) => normalizeIpAddress(ip)).filter(Boolean))
+    : null;
+
   const db = new Db(config.dbPath);
+  const invites = new OwnerInviteStore(config.dataRoot);
   // Expire any stale pending approvals left over from a previous crashed/restarted server process
   try {
     db.raw.prepare("UPDATE approvals SET status = 'timeout', decided_at = datetime('now') WHERE status = 'pending'").run();
@@ -215,9 +341,39 @@ export function createApp(config: Config = loadConfig()): App {
     { controller: AbortController; startedAt: number; projectId: string; promise: Promise<void> }
   >();
 
-  const isAllowedHost = (rawHost: string | undefined): boolean => {
-    if (!rawHost) return true;
-    let hostname = rawHost.trim().toLowerCase();
+  // Strict reverse-proxy trust boundary:
+  // - If config.trustedProxies is explicitly provided (including [] for 'none'), trust ONLY those exact remote IPs.
+  // - Otherwise, trust loopback reverse proxies (e.g. local cloudflared/nginx) ONLY when allowedOrigins is non-empty.
+  const isTrustedProxy = (req: http.IncomingMessage): boolean => {
+    const remote = normalizeIpAddress(req.socket?.remoteAddress);
+    if (explicitTrustedProxies !== null) {
+      return Boolean(remote && explicitTrustedProxies.has(remote));
+    }
+    return isLoopbackRemoteAddress(req) && allowedOrigins.size > 0;
+  };
+
+  const trustedForwardedProto = (req: http.IncomingMessage): 'http' | 'https' | 'mismatch' | null => {
+    if (!isTrustedProxy(req)) return null;
+    return parseForwardedProtoHeaders(req);
+  };
+
+  const isHttpsRequest = (req: http.IncomingMessage, validatedOrigin?: string | null, rawHost?: string): boolean => {
+    if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted) return true;
+    if (!isTrustedProxy(req)) return false;
+    const fwdProto = trustedForwardedProto(req);
+    if (fwdProto === 'https') return true;
+    if (fwdProto === 'http' || fwdProto === 'mismatch') return false;
+    if (validatedOrigin && validatedOrigin.startsWith('https://')) return true;
+    if (rawHost && httpsAllowedOriginHosts.has(rawHost.trim().toLowerCase())) return true;
+    return false;
+  };
+
+  const isAllowedHost = (rawHost: string | undefined, req?: http.IncomingMessage): boolean => {
+    if (!rawHost) return !(req && hasProxyForwardHeaders(req));
+    const normHost = rawHost.trim().toLowerCase();
+    if (!normHost || /[\s/@\\]/.test(normHost)) return false;
+    if (allowedOriginHosts.has(normHost)) return true;
+    let hostname = normHost;
     if (hostname.startsWith('[')) {
       const end = hostname.indexOf(']');
       if (end > 0) hostname = hostname.slice(0, end + 1);
@@ -225,25 +381,62 @@ export function createApp(config: Config = loadConfig()): App {
       hostname = hostname.split(':')[0] ?? hostname;
     }
     const cfgHost = config.host.trim().toLowerCase();
-    if (cfgHost === '0.0.0.0' || cfgHost === '::') return true;
+    if (allowedOrigins.size === 0 && (cfgHost === '0.0.0.0' || cfgHost === '::')) return true;
     return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === cfgHost;
   };
 
-  const isAllowedOrigin = (originHeader: string | undefined, reqHost: string | undefined): boolean => {
-    if (!originHeader) return true; // Non-browser / Node fetch / same-origin GETs
-    try {
-      const u = new URL(originHeader);
-      const h = u.hostname.toLowerCase();
-      const cfgHost = config.host.trim().toLowerCase();
-      const reqHostname = (reqHost ?? '').trim().toLowerCase().replace(/:\d+$/, '');
-      if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1') return true;
-      if (cfgHost !== '0.0.0.0' && cfgHost !== '::' && h === cfgHost) return true;
-      if (allowedOrigins.has(u.origin)) return true;
-      if ((cfgHost === '0.0.0.0' || cfgHost === '::') && reqHostname && h === reqHostname) return true;
-      return false;
-    } catch {
-      return false;
+  const computeDirectOrigin = (req: http.IncomingMessage, rawHost: string | undefined): string | null => {
+    if (!rawHost) return null;
+    const directScheme = (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? 'https' : 'http';
+    return normalizeExactOrigin(`${directScheme}://${rawHost.trim()}`);
+  };
+
+  const validateExactOrigin = (
+    originHeader: string | undefined,
+    reqHost: string | undefined,
+    req: http.IncomingMessage,
+  ): { ok: true; origin: string } | { ok: false; reason: string } => {
+    const exact = normalizeExactOrigin(originHeader);
+    if (!exact) return { ok: false, reason: 'invalid or missing origin' };
+    const hasProxyHdrs = hasProxyForwardHeaders(req);
+    const directLoopback = !hasProxyHdrs && isLoopbackRemoteAddress(req);
+    if (!directLoopback) {
+      if (hasProxyHdrs && !isTrustedProxy(req)) {
+        return { ok: false, reason: 'untrusted proxy' };
+      }
+      if (!allowedOrigins.has(exact)) {
+        return { ok: false, reason: 'origin not in allowlist' };
+      }
+      const parsedOrigin = new URL(exact);
+      // If the proxy preserved a non-loopback Host header, it must match the exact Origin host[:port]
+      if (reqHost) {
+        const normHost = reqHost.trim().toLowerCase();
+        const hostOnly = normHost.startsWith('[')
+          ? normHost.slice(0, normHost.indexOf(']') + 1)
+          : normHost.split(':')[0] ?? normHost;
+        if (!isLoopbackHost(hostOnly) && normHost !== parsedOrigin.host.toLowerCase()) {
+          return { ok: false, reason: 'origin host mismatch' };
+        }
+      }
+      const fwdProto = trustedForwardedProto(req);
+      if (fwdProto === 'mismatch') {
+        return { ok: false, reason: 'ambiguous proxy protocol' };
+      }
+      if (fwdProto && `${fwdProto}:` !== parsedOrigin.protocol) {
+        return { ok: false, reason: 'proxy protocol mismatch' };
+      }
+      return { ok: true, origin: exact };
     }
+    const directOrigin = computeDirectOrigin(req, reqHost);
+    if ((directOrigin && exact === directOrigin) || allowedOrigins.has(exact)) {
+      return { ok: true, origin: exact };
+    }
+    return { ok: false, reason: 'origin mismatch' };
+  };
+
+  const isAllowedOrigin = (originHeader: string | undefined, reqHost: string | undefined, req: http.IncomingMessage): boolean => {
+    if (!originHeader) return true; // Non-browser / Node fetch / same-origin GETs
+    return validateExactOrigin(originHeader, reqHost, req).ok;
   };
 
   const toolContext = (projectId: string, threadId: string, signal?: AbortSignal): ToolContext => {
@@ -271,11 +464,12 @@ export function createApp(config: Config = loadConfig()): App {
     (!config.allowSharedMcpReview ? ensureLocalSecretFile(config.dataRoot, '.mcp-reviewer-token') : null);
   const requiresAuthByConfig = !isLoopbackHost(config.host) || (config.allowedOrigins?.length ?? 0) > 0;
 
-  const sessions = new Map<string, { createdAt: number; expiresAt: number }>();
+  const sessions = new Map<string, { createdAt: number; expiresAt: number; source: 'token' | 'invite'; inviteId?: string }>();
+  const inviteCsrfTokens = new Map<string, { tokenHash: string; host: string; isHttps: boolean; expiresAt: number }>();
 
   const pruneSessions = (now = Date.now()) => {
-    for (const [sid, s] of sessions) {
-      if (s.expiresAt <= now) sessions.delete(sid);
+    for (const [sidHash, s] of sessions) {
+      if (s.expiresAt <= now) sessions.delete(sidHash);
     }
     while (sessions.size >= MAX_SESSIONS) {
       const oldest = sessions.keys().next().value;
@@ -284,23 +478,42 @@ export function createApp(config: Config = loadConfig()): App {
     }
   };
 
-  const isValidSessionCookie = (req: http.IncomingMessage): boolean => {
-    const sid = readSessionCookie(req);
-    if (!sid || sid.length < 32) return false;
-    const entry = sessions.get(sid);
-    if (!entry) return false;
-    if (entry.expiresAt <= Date.now()) {
-      sessions.delete(sid);
-      return false;
+  const pruneInviteCsrf = (now = Date.now()) => {
+    for (const [keyHash, entry] of inviteCsrfTokens) {
+      if (entry.expiresAt <= now) inviteCsrfTokens.delete(keyHash);
     }
-    return true;
+    while (inviteCsrfTokens.size >= MAX_INVITE_CSRF) {
+      const oldest = inviteCsrfTokens.keys().next().value;
+      if (!oldest) break;
+      inviteCsrfTokens.delete(oldest);
+    }
+  };
+
+  const getValidSession = (
+    req: http.IncomingMessage,
+  ): { createdAt: number; expiresAt: number; source: 'token' | 'invite'; inviteId?: string } | null => {
+    const sid = readSessionCookie(req);
+    if (!sid || sid.length < 32) return null;
+    const sidHash = sha256Hex(sid);
+    const entry = sessions.get(sidHash);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      sessions.delete(sidHash);
+      return null;
+    }
+    return entry;
   };
 
   const hasSameOriginSignal = (req: http.IncomingMessage, originHeader: string | undefined, hostHeader: string | undefined): boolean => {
-    if (hasCrossSiteFetch(req)) return false;
-    if (originHeader && isAllowedOrigin(originHeader, hostHeader)) return true;
-    const sfs = Array.isArray(req.headers['sec-fetch-site']) ? req.headers['sec-fetch-site'][0] : req.headers['sec-fetch-site'];
-    return typeof sfs === 'string' && sfs.trim().toLowerCase() === 'same-origin';
+    const sfsRaw = Array.isArray(req.headers['sec-fetch-site']) ? req.headers['sec-fetch-site'][0] : req.headers['sec-fetch-site'];
+    const sfs = typeof sfsRaw === 'string' ? sfsRaw.trim().toLowerCase() : '';
+    if (sfs && sfs !== 'same-origin') return false;
+    if (originHeader) return validateExactOrigin(originHeader, hostHeader, req).ok;
+    if (sfs === 'same-origin') {
+      if (hasProxyForwardHeaders(req) && !isTrustedProxy(req)) return false;
+      return true;
+    }
+    return false;
   };
 
   const checkAuth = (
@@ -310,12 +523,31 @@ export function createApp(config: Config = loadConfig()): App {
     originHeader: string | undefined,
     hostHeader: string | undefined,
   ): { ok: boolean; status: 200 | 401 | 403; error?: string } => {
+    const hasProxyHdrs = hasProxyForwardHeaders(req);
     const proxied =
-      hasProxyForwardHeaders(req) ||
+      hasProxyHdrs ||
       !isLoopbackRemoteAddress(req) ||
       hasNonLoopbackOrigin(req) ||
       hasNonLoopbackReferer(req) ||
       hasCrossSiteFetch(req);
+
+    // Check valid server-side session cookie first for invite-authenticated sessions
+    // (still enforcing strict proxy trust boundary and CSRF/Origin checks on mutations).
+    const session = getValidSession(req);
+    if (session) {
+      if (hasProxyHdrs && !isTrustedProxy(req)) {
+        return { ok: false, status: 401, error: 'unauthorized' };
+      }
+      if (proxied && session.source === 'token' && !config.authToken) {
+        return { ok: false, status: 401, error: 'unauthorized' };
+      }
+      const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+      if (isMutation && !hasSameOriginSignal(req, originHeader, hostHeader)) {
+        return { ok: false, status: 403, error: 'csrf check failed' };
+      }
+      return { ok: true, status: 200 };
+    }
+
     if (!effectiveAuthToken) {
       if (requiresAuthByConfig || proxied) return { ok: false, status: 401, error: 'unauthorized' };
       return { ok: true, status: 200 };
@@ -331,13 +563,6 @@ export function createApp(config: Config = loadConfig()): App {
       (qToken.length > 0 && safeTokenEqual(qToken, effectiveAuthToken));
     if (tokenAuthed) return { ok: true, status: 200 };
 
-    if (isValidSessionCookie(req)) {
-      const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
-      if (isMutation && !hasSameOriginSignal(req, originHeader, hostHeader)) {
-        return { ok: false, status: 403, error: 'csrf check failed' };
-      }
-      return { ok: true, status: 200 };
-    }
     return { ok: false, status: 401, error: 'unauthorized' };
   };
 
@@ -395,9 +620,9 @@ export function createApp(config: Config = loadConfig()): App {
       const method = req.method ?? 'GET';
 
       if (pathname.startsWith('/api/')) {
-        if (!isAllowedHost(hostHeader)) return json(res, 403, { error: 'forbidden host' });
+        if (!isAllowedHost(hostHeader, req)) return json(res, 403, { error: 'forbidden host' });
         const originHeader = Array.isArray(req.headers.origin) ? req.headers.origin[0] : req.headers.origin;
-        if (!isAllowedOrigin(originHeader, hostHeader)) return json(res, 403, { error: 'cross-origin request blocked' });
+        if (!isAllowedOrigin(originHeader, hostHeader, req)) return json(res, 403, { error: 'cross-origin request blocked' });
         if (pathname === '/api/health' && method === 'GET') {
           if (authorised(url, req)) {
             return json(res, 200, { ok: true, skillDir: config.skillDir, node: process.version });
@@ -407,62 +632,171 @@ export function createApp(config: Config = loadConfig()): App {
         }
         if (pathname === '/api/auth/status' && method === 'GET') {
           const authRes = checkAuth(url, req, method, originHeader, hostHeader);
-          return json(res, 200, { authenticated: authRes.ok, authRequired: Boolean(effectiveAuthToken) });
+          return json(
+            res,
+            200,
+            { authenticated: authRes.ok, authRequired: Boolean(effectiveAuthToken) || requiresAuthByConfig },
+            { 'cache-control': 'no-store' },
+          );
         }
-        if (pathname === '/api/auth/login' && method === 'POST') {
-          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site login blocked' });
-          const proxied =
-            hasProxyForwardHeaders(req) ||
-            !isLoopbackRemoteAddress(req) ||
-            hasNonLoopbackOrigin(req) ||
-            hasNonLoopbackReferer(req);
-          if (proxied && !config.authToken) return json(res, 401, { error: 'unauthorized' });
-          if (!effectiveAuthToken) {
-            if (requiresAuthByConfig || proxied) return json(res, 401, { error: 'unauthorized' });
-            return json(res, 200, { ok: true, authenticated: true });
+        if (pathname === '/api/auth/invite/activate') {
+          const noStore = { 'cache-control': 'no-store, no-cache, must-revalidate, private', pragma: 'no-cache' };
+          // Explicit POST only: GET/HEAD/etc. NEVER consume an invitation
+          if (method !== 'POST') {
+            return json(res, 405, { error: 'method not allowed' }, { ...noStore, allow: 'POST' });
+          }
+          if (hasProxyForwardHeaders(req) && !isTrustedProxy(req)) {
+            return json(res, 403, { error: 'untrusted proxy' }, noStore);
+          }
+          const originCheck = validateExactOrigin(originHeader, hostHeader, req);
+          if (!originCheck.ok) {
+            return json(res, 403, { error: originCheck.reason }, noStore);
+          }
+          const sfsRaw = Array.isArray(req.headers['sec-fetch-site'])
+            ? req.headers['sec-fetch-site'][0]
+            : req.headers['sec-fetch-site'];
+          const sfs = typeof sfsRaw === 'string' ? sfsRaw.trim().toLowerCase() : '';
+          if (sfs && sfs !== 'same-origin') {
+            return json(res, 403, { error: 'cross-site activation blocked' }, noStore);
+          }
+          const contentType = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+          if (contentType !== 'application/json') {
+            return json(res, 415, { error: 'content-type must be application/json' }, noStore);
+          }
+          // Validate CSRF pair (HttpOnly cookie + X-Whatif-CSRF header) BEFORE reading or consuming invite token
+          const csrfCookieId = readCookie(req, INVITE_CSRF_COOKIE_NAME);
+          const csrfHeaderRaw = Array.isArray(req.headers['x-whatif-csrf'])
+            ? req.headers['x-whatif-csrf'][0]
+            : req.headers['x-whatif-csrf'];
+          const csrfHeader = typeof csrfHeaderRaw === 'string' ? csrfHeaderRaw.trim() : '';
+          if (!csrfCookieId || csrfCookieId.length < 32 || !csrfHeader || csrfHeader.length < 32) {
+            return json(res, 403, { error: 'csrf check failed' }, noStore);
+          }
+          const csrfKeyHash = sha256Hex(csrfCookieId);
+          const csrfEntry = inviteCsrfTokens.get(csrfKeyHash);
+          const normHost = (hostHeader ?? '').trim().toLowerCase();
+          if (
+            !csrfEntry ||
+            csrfEntry.expiresAt <= Date.now() ||
+            csrfEntry.host !== normHost ||
+            !safeTokenEqual(sha256Hex(csrfHeader), csrfEntry.tokenHash)
+          ) {
+            if (csrfEntry && csrfEntry.expiresAt <= Date.now()) inviteCsrfTokens.delete(csrfKeyHash);
+            return json(res, 403, { error: 'csrf check failed' }, noStore);
           }
           let body: any;
           try {
             body = await readJson(req);
           } catch {
-            return json(res, 400, { error: 'invalid json' });
+            return json(res, 400, { error: 'invalid json' }, noStore);
           }
-          const submitted = typeof body?.token === 'string' ? body.token.trim() : '';
-          if (!submitted || !safeTokenEqual(submitted, effectiveAuthToken)) {
-            return json(res, 401, { error: 'invalid token' });
+          const submittedToken = typeof body?.token === 'string' ? body.token.trim() : '';
+          if (!isValidInviteTokenFormat(submittedToken)) {
+            return json(res, 401, { error: 'invalid or expired invitation' }, noStore);
           }
+          // Atomic one-time consumption (safe under concurrent replay races)
+          const consumed = invites.consume(submittedToken);
+          if (!consumed.ok) {
+            return json(res, 401, { error: 'invalid or expired invitation' }, noStore);
+          }
+          inviteCsrfTokens.delete(csrfKeyHash);
           const prevSid = readSessionCookie(req);
-          if (prevSid) sessions.delete(prevSid);
+          if (prevSid) sessions.delete(sha256Hex(prevSid));
           pruneSessions();
           const sid = crypto.randomBytes(32).toString('hex');
           const now = Date.now();
-          sessions.set(sid, { createdAt: now, expiresAt: now + SESSION_TTL_MS });
-          const payload = Buffer.from(JSON.stringify({ ok: true, authenticated: true }));
-          res.writeHead(200, {
-            'content-type': 'application/json; charset=utf-8',
-            'content-length': payload.length,
-            'set-cookie': formatSessionCookie(sid, req, Math.floor(SESSION_TTL_MS / 1000)),
-            'cache-control': 'no-store',
+          sessions.set(sha256Hex(sid), {
+            createdAt: now,
+            expiresAt: now + SESSION_TTL_MS,
+            source: 'invite',
+            inviteId: consumed.id,
           });
-          res.end(payload);
-          return;
+          const httpsFlag = isHttpsRequest(req, originCheck.origin, hostHeader);
+          return json(
+            res,
+            200,
+            { ok: true, authenticated: true },
+            {
+              ...noStore,
+              'set-cookie': [
+                formatCookie(SESSION_COOKIE_NAME, sid, {
+                  isHttps: httpsFlag,
+                  maxAgeSec: Math.floor(SESSION_TTL_MS / 1000),
+                  path: '/',
+                }),
+                formatCookie(INVITE_CSRF_COOKIE_NAME, '', {
+                  isHttps: httpsFlag,
+                  maxAgeSec: 0,
+                  path: '/api/auth/invite',
+                }),
+              ],
+            },
+          );
+        }
+        if (pathname === '/api/auth/login' && method === 'POST') {
+          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site login blocked' }, { 'cache-control': 'no-store' });
+          const proxied =
+            hasProxyForwardHeaders(req) ||
+            !isLoopbackRemoteAddress(req) ||
+            hasNonLoopbackOrigin(req) ||
+            hasNonLoopbackReferer(req);
+          if (proxied && !config.authToken) return json(res, 401, { error: 'unauthorized' }, { 'cache-control': 'no-store' });
+          if (!effectiveAuthToken) {
+            if (requiresAuthByConfig || proxied) return json(res, 401, { error: 'unauthorized' }, { 'cache-control': 'no-store' });
+            return json(res, 200, { ok: true, authenticated: true }, { 'cache-control': 'no-store' });
+          }
+          let body: any;
+          try {
+            body = await readJson(req);
+          } catch {
+            return json(res, 400, { error: 'invalid json' }, { 'cache-control': 'no-store' });
+          }
+          const submitted = typeof body?.token === 'string' ? body.token.trim() : '';
+          if (!submitted || !safeTokenEqual(submitted, effectiveAuthToken)) {
+            return json(res, 401, { error: 'invalid token' }, { 'cache-control': 'no-store' });
+          }
+          const prevSid = readSessionCookie(req);
+          if (prevSid) sessions.delete(sha256Hex(prevSid));
+          pruneSessions();
+          const sid = crypto.randomBytes(32).toString('hex');
+          const now = Date.now();
+          sessions.set(sha256Hex(sid), { createdAt: now, expiresAt: now + SESSION_TTL_MS, source: 'token' });
+          const httpsFlag = isHttpsRequest(req, originHeader ? normalizeExactOrigin(originHeader) : null, hostHeader);
+          return json(
+            res,
+            200,
+            { ok: true, authenticated: true },
+            {
+              'set-cookie': formatCookie(SESSION_COOKIE_NAME, sid, {
+                isHttps: httpsFlag,
+                maxAgeSec: Math.floor(SESSION_TTL_MS / 1000),
+                path: '/',
+              }),
+              'cache-control': 'no-store',
+            },
+          );
         }
         if (pathname === '/api/auth/logout' && method === 'POST') {
-          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site logout blocked' });
+          if (hasCrossSiteFetch(req)) return json(res, 403, { error: 'cross-site logout blocked' }, { 'cache-control': 'no-store' });
           const sid = readSessionCookie(req);
           if (sid && !hasSameOriginSignal(req, originHeader, hostHeader)) {
-            return json(res, 403, { error: 'csrf check failed' });
+            return json(res, 403, { error: 'csrf check failed' }, { 'cache-control': 'no-store' });
           }
-          if (sid) sessions.delete(sid);
-          const payload = Buffer.from(JSON.stringify({ ok: true, authenticated: false }));
-          res.writeHead(200, {
-            'content-type': 'application/json; charset=utf-8',
-            'content-length': payload.length,
-            'set-cookie': formatSessionCookie('', req, 0),
-            'cache-control': 'no-store',
-          });
-          res.end(payload);
-          return;
+          if (sid) sessions.delete(sha256Hex(sid));
+          const httpsFlag = isHttpsRequest(req, originHeader ? normalizeExactOrigin(originHeader) : null, hostHeader);
+          return json(
+            res,
+            200,
+            { ok: true, authenticated: false },
+            {
+              'set-cookie': formatCookie(SESSION_COOKIE_NAME, '', {
+                isHttps: httpsFlag,
+                maxAgeSec: 0,
+                path: '/',
+              }),
+              'cache-control': 'no-store',
+            },
+          );
         }
         if (pathname === '/api/mcp-tool' || pathname === '/api/mcp-tools') {
           const authMcp = authenticateMcp(req);
@@ -473,7 +807,76 @@ export function createApp(config: Config = loadConfig()): App {
         if (!authRes.ok) return json(res, authRes.status, { error: authRes.error ?? 'unauthorized' });
         return await api(method, pathname, url, req, res);
       }
-      return serveStatic(pathname, res);
+
+      // Owner one-time invitation activation page (GET/HEAD NEVER consume any invitation token)
+      if (pathname === '/invite' || pathname === '/invite/') {
+        const noStoreHeaders: Record<string, string | string[]> = {
+          'cache-control': 'no-store, no-cache, must-revalidate, private',
+          pragma: 'no-cache',
+          'referrer-policy': 'no-referrer',
+          'x-robots-tag': 'noindex, nofollow, noarchive',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'content-security-policy': INVITE_CSP,
+        };
+        if (!isAllowedHost(hostHeader, req)) return json(res, 403, { error: 'forbidden host' }, noStoreHeaders);
+        if (hasProxyForwardHeaders(req) && !isTrustedProxy(req)) {
+          return json(res, 403, { error: 'untrusted proxy' }, noStoreHeaders);
+        }
+        const fwdProto = trustedForwardedProto(req);
+        const normHost = (hostHeader ?? '').trim().toLowerCase();
+        if (
+          fwdProto === 'mismatch' ||
+          (fwdProto === 'http' && httpsAllowedOriginHosts.has(normHost) && !allowedOrigins.has(`http://${normHost}`))
+        ) {
+          return json(res, 403, { error: 'https required' }, noStoreHeaders);
+        }
+        if (method !== 'GET' && method !== 'HEAD') {
+          return json(res, 405, { error: 'method not allowed' }, { ...noStoreHeaders, allow: 'GET, HEAD' });
+        }
+        if (method === 'HEAD') {
+          res.writeHead(200, { ...noStoreHeaders, 'content-type': 'text/html; charset=utf-8', 'content-length': 0 });
+          res.end();
+          return;
+        }
+        pruneInviteCsrf();
+        const csrfCookieId = crypto.randomBytes(32).toString('hex');
+        const csrfToken = crypto.randomBytes(32).toString('base64url');
+        const httpsFlag = isHttpsRequest(req, null, hostHeader);
+        const now = Date.now();
+        inviteCsrfTokens.set(sha256Hex(csrfCookieId), {
+          tokenHash: sha256Hex(csrfToken),
+          host: (hostHeader ?? '').trim().toLowerCase(),
+          isHttps: httpsFlag,
+          expiresAt: now + INVITE_CSRF_TTL_MS,
+        });
+        const html = Buffer.from(renderInvitePageHtml(csrfToken), 'utf8');
+        res.writeHead(200, {
+          ...noStoreHeaders,
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': html.length,
+          'set-cookie': formatCookie(INVITE_CSRF_COOKIE_NAME, csrfCookieId, {
+            isHttps: httpsFlag,
+            maxAgeSec: Math.floor(INVITE_CSRF_TTL_MS / 1000),
+            path: '/api/auth/invite',
+          }),
+        });
+        res.end(html);
+        return;
+      }
+      if (pathname.startsWith('/invite/')) {
+        return json(
+          res,
+          404,
+          { error: 'not found' },
+          {
+            'cache-control': 'no-store, no-cache, must-revalidate, private',
+            'x-robots-tag': 'noindex, nofollow, noarchive',
+          },
+        );
+      }
+
+      return serveStatic(pathname, method, res);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (!res.headersSent) json(res, 500, { error: message });
@@ -482,7 +885,7 @@ export function createApp(config: Config = loadConfig()): App {
   });
 
   // ---------------------------------------------------------------- static
-  function serveStatic(pathname: string, res: http.ServerResponse): void {
+  function serveStatic(pathname: string, method: string, res: http.ServerResponse): void {
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const webRoot = path.resolve(config.webDir);
     let abs = path.resolve(webRoot, rel);
@@ -494,8 +897,14 @@ export function createApp(config: Config = loadConfig()): App {
     }
     if (!fs.existsSync(abs)) return json(res, 404, { error: 'not found' });
     const data = fs.readFileSync(abs);
-    res.writeHead(200, { 'content-type': `${mimeOf(abs)}; charset=utf-8`, 'cache-control': 'no-cache' });
-    res.end(data);
+    res.writeHead(200, {
+      'content-type': `${mimeOf(abs)}; charset=utf-8`,
+      'content-length': data.length,
+      'cache-control': 'no-cache',
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(method === 'HEAD' ? undefined : data);
   }
 
   // ---------------------------------------------------------------- api
@@ -910,6 +1319,8 @@ export function createApp(config: Config = loadConfig()): App {
         baseName === '.auth-token' ||
         baseName === '.mcp-token' ||
         baseName === '.mcp-reviewer-token' ||
+        baseName === INVITE_STORE_FILENAME ||
+        baseName.startsWith(`${INVITE_STORE_FILENAME}-`) ||
         baseName === '.review-pack.json' ||
         baseName === '.modal.toml' ||
         baseName.toLowerCase() === 'providers.json' ||
@@ -976,10 +1387,11 @@ export function createApp(config: Config = loadConfig()): App {
       ]);
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    invites.close();
     db.close();
   };
 
-  return { server, db, bus, config, registry, approvals, close };
+  return { server, db, invites, bus, config, registry, approvals, close };
 }
 
 export async function main(): Promise<void> {

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/orchestrator/main.js",
     "dev": "node --watch dist/orchestrator/main.js",
+    "invite": "node dist/cli/invite.js",
     "test": "npm run build && node --test test/*.test.mjs",
     "demo": "bash scripts/demo.sh"
   },
