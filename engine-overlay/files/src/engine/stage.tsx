@@ -88,10 +88,11 @@ const depthLook = (w: number, c: Ctx): { style?: React.CSSProperties; filter?: s
       else if (d > 0.24) filter = 'url(#blur3)';
       else if (d > 0.13 && c.blurSoftId) filter = `url(#${c.blurSoftId})`;
     } else if (signed > 0) {
-      // Foreground lens bokeh: objects clearly closer to the camera than the focused subject soften smoothly
-      if (signed > 0.28) filter = 'url(#blur6)';
-      else if (signed > 0.15) filter = 'url(#blur3)';
-      else if (signed > 0.08 && c.blurSoftId) filter = `url(#${c.blurSoftId})`;
+      // Foreground lens bokeh: keep nearby dialogue partners sharp in medium shots (signed <= 0.24);
+      // soften only genuine near-lens foreground elements / OTS amorces clearly ahead of the focus plane.
+      if (signed > 0.48) filter = 'url(#blur6)';
+      else if (signed > 0.36) filter = 'url(#blur3)';
+      else if (signed > 0.24 && c.blurSoftId) filter = `url(#${c.blurSoftId})`;
     }
   } else if (c.blurSoftId && w - refW > 0.24) {
     // Even in wide shots, near-lens foreground furniture (e.g. w=0.78 ahead of a w=0.4 subject) gets gentle optical foreground blur

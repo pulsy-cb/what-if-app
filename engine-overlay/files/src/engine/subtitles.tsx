@@ -42,10 +42,13 @@ export const Subtitles: React.FC<{ tl: unknown; f: number }> = ({ tl, f }) => {
   const cue = cues.find((c) => f >= c.a && f < c.b);
   if (!cue) return null;
   const baseFs = Math.round((PORTRAIT ? 0.036 : 0.05) * STUDIO.height * (PORTRAIT ? 1.6 : 1));
-  // Always keep the cue on a single line: shrink font size if a long word would overflow the frame width.
-  const chars = cue.words.reduce((n, w) => n + w.w.length, 0) + Math.max(0, cue.words.length - 1) * 0.5;
-  const usableWidth = STUDIO.width * 0.88;
-  const fs = Math.min(baseFs, Math.max(24, Math.floor(usableWidth / Math.max(1, chars * 0.62))));
+  // Always keep the cue on a single line: shrink font size accounting for active-word scale & letter-spacing.
+  const maxScale = cue.words.reduce((m, w) => Math.max(m, semanticColor(w.w).scale), 1.08);
+  const effectiveUnits =
+    cue.words.reduce((n, w) => n + w.w.length * (0.64 + 0.015), 0) * maxScale +
+    Math.max(0, cue.words.length - 1) * 0.34;
+  const usableWidth = STUDIO.width * 0.86;
+  const fs = Math.min(baseFs, Math.max(20, Math.floor(usableWidth / Math.max(1, effectiveUnits))));
   const pop = Math.min(1, (f - cue.a + 1) / 3);
   return (
     <div
@@ -81,7 +84,7 @@ export const Subtitles: React.FC<{ tl: unknown; f: number }> = ({ tl, f }) => {
             key={i}
             style={{
               color: sem ? sem.color : CREAM,
-              fontStyle: sem ? 'italic' : 'normal',
+              fontStyle: 'normal',
               WebkitTextStroke: `${Math.max(1.4, Math.round(fs * 0.025))}px rgba(10, 12, 22, 0.82)`,
               paintOrder: 'stroke fill',
               textShadow: sem

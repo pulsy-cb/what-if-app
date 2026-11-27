@@ -59,7 +59,7 @@ export type Timeline = {
   shots: ShotInfo[];
   fx: Fx[];
   audio: { voice?: string; sfx?: string; music?: string; voiceVol?: number; sfxVol?: number; musicVol?: number };
-  subtitles?: unknown[];
+  subtitles?: { a: number; b: number; words?: unknown[] }[];
 };
 
 export type ShotProps = { t: number; len: number; f: number };
@@ -296,6 +296,7 @@ export const Episode: React.FC<EpisodeProps> = ({ timeline: tl, shots, looks = {
   if (glitch > 0.05) filters.push(`contrast(${(1 + 0.22 * glitch).toFixed(2)})`);
   const effectiveScale = Math.max(scale, x || y ? 1.02 : 1);
 
+  const hasActiveSubtitle = Boolean(tl.subtitles?.some((c) => f >= c.a && f < c.b));
   return (
     <AbsoluteFill style={{ backgroundColor: bg }}>
       {!blackout ? (
@@ -310,7 +311,7 @@ export const Episode: React.FC<EpisodeProps> = ({ timeline: tl, shots, looks = {
       ) : (
         <AbsoluteFill style={{ backgroundColor: '#05040A' }} />
       )}
-      <Grade f={f} grain={grain} vignette={vignette} vigPulse={vigPulse} glitch={glitch} hasSubtitles={Boolean(tl.subtitles?.length)} />
+      <Grade f={f} grain={grain} vignette={vignette} vigPulse={vigPulse} glitch={glitch} hasSubtitles={hasActiveSubtitle} />
       {def?.Overlay && run && !blackout ? (
         <svg width={STUDIO.width} height={STUDIO.height} viewBox={VIEW_BOX} style={{ position: 'absolute', inset: 0, opacity: lv }}>
           <def.Overlay f={f} lv={lv} p={clamp((f - run.a) / Math.max(1, run.b - run.a))} n={run.n} />

@@ -7937,7 +7937,7 @@ test('DA 1 Cinéma Éclat / Crépuscule — theme tokens, cinema subtitles/grain
 
   const subSrc = fs.readFileSync(path.join(engDir, 'subtitles.tsx'), 'utf8');
   assert.match(subSrc, /Noto Serif/);
-  assert.match(subSrc, /fontStyle:\s*sem \? 'italic' : 'normal'/);
+  assert.match(subSrc, /fontStyle:\s*'normal'/);
 
   const accSrc = fs.readFileSync(path.join(engDir, 'accents.tsx'), 'utf8');
   assert.match(accSrc, /\bvibrant:\s*\{/);
