@@ -1,0 +1,195 @@
+// High-resolution 2D French Smartphone Inserts & Word-Synced Subtitles (1080x1920)
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function easeOutBack(t) {
+  const c1 = 1.70158, c3 = c1 + 1;
+  const x = Math.max(0, Math.min(1, t));
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+}
+
+/**
+ * C02 (1.50s - 2.46s): Crisp French group-add notification card over darkened 3D scene
+ */
+export function drawGroupNotifInsert(ctx, tSec, W, H) {
+  const localT = tSec - 1.50;
+  const pop = easeOutBack(localT / 0.28);
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(10, 14, 24, 0.56)';
+  ctx.fillRect(0, 0, W, H);
+
+  const cardW = W * 0.84;
+  const cardH = 330;
+  const cx = W / 2;
+  const cy = H * 0.44;
+  ctx.translate(cx, cy);
+  ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 32;
+  ctx.fillStyle = '#F8FAFC';
+  roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Accent header strip
+  ctx.fillStyle = '#6D28D9';
+  roundRect(ctx, -cardW / 2, -cardH / 2, cardW, 74, 36);
+  ctx.fill();
+  ctx.fillRect(-cardW / 2, -cardH / 2 + 40, cardW, 34);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('NOUVEAU GROUPE · BAL DE PROMO', -cardW / 2 + 34, -cardH / 2 + 48);
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.fillText('Lina a été ajoutée', -cardW / 2 + 34, -cardH / 2 + 150);
+
+  ctx.fillStyle = '#475569';
+  ctx.font = '32px sans-serif';
+  ctx.fillText('par Chloé · 18 membres en ligne', -cardW / 2 + 34, -cardH / 2 + 204);
+
+  // Pill badge
+  ctx.fillStyle = '#EDE9FE';
+  roundRect(ctx, -cardW / 2 + 34, -cardH / 2 + 236, 360, 56, 28);
+  ctx.fill();
+  ctx.fillStyle = '#5B21B6';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText('Bal du Lycée · Samedi', -cardW / 2 + 56, -cardH / 2 + 274);
+
+  ctx.restore();
+}
+
+/**
+ * C10 (13.43s - 16.53s): Full-frame crisp French smartphone chat insert synced to Deepgram word timestamps!
+ */
+export function drawSmartphoneChatInsert(ctx, tSec, W, H) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 12, 22, 0.72)';
+  ctx.fillRect(0, 0, W, H);
+
+  const phoneW = W * 0.80;
+  const phoneH = H * 0.62;
+  const px = (W - phoneW) / 2;
+  const py = H * 0.14;
+
+  // Phone bezel
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 40;
+  ctx.fillStyle = '#111827';
+  roundRect(ctx, px - 18, py - 18, phoneW + 36, phoneH + 36, 56);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Phone screen
+  ctx.fillStyle = '#F1F5F9';
+  roundRect(ctx, px, py, phoneW, phoneH, 42);
+  ctx.fill();
+
+  // Top bar
+  ctx.fillStyle = '#1E293B';
+  roundRect(ctx, px, py, phoneW, 130, 42);
+  ctx.fill();
+  ctx.fillRect(px, py + 76, phoneW, 54);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 36px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Groupe Bal de Promo', px + 36, py + 66);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '26px sans-serif';
+  ctx.fillText('Chloé, Lucas, Enzo et 15 autres', px + 36, py + 108);
+
+  const msgs = [
+    { at: 13.45, sender: 'Lucas', text: 'Vous êtes sûrs qu\'elle va venir ?', color: '#FFFFFF', txtColor: '#0F172A' },
+    { at: 14.18, sender: 'Chloé', text: 'On prépare la « blague au slime » !', color: '#FEE2E2', txtColor: '#991B1B', border: '#EF4444' },
+    { at: 15.20, sender: 'Enzo', text: '« Elle va pas s\'y attendre » mdrr', color: '#FEE2E2', txtColor: '#991B1B', border: '#EF4444' },
+    { at: 16.05, sender: 'Chloé', text: 'Personne ne dit rien devant elle !', color: '#FEF3C7', txtColor: '#92400E', border: '#F59E0B' },
+  ];
+
+  let curY = py + 178;
+  for (const m of msgs) {
+    if (tSec < m.at) continue;
+    const pop = easeOutBack((tSec - m.at) / 0.24);
+    ctx.save();
+    ctx.translate(px + 34, curY);
+    ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillText(m.sender, 8, 22);
+
+    const bw = phoneW - 72;
+    const bh = 112;
+    ctx.fillStyle = m.color;
+    roundRect(ctx, 0, 34, bw, bh, 26);
+    ctx.fill();
+    if (m.border) {
+      ctx.strokeStyle = m.border;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = m.txtColor;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(m.text, 24, 102);
+
+    ctx.restore();
+    curY += 186;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Crisp 1-2 word French subtitles synced directly to Deepgram `words.json`
+ */
+export function drawSyncedSubtitles(ctx, words, tSec, W, H, isDialogue = false) {
+  if (!words || !words.length) return;
+  let activeIdx = -1;
+  for (let i = 0; i < words.length; i++) {
+    if (tSec >= words[i].s && tSec <= words[i].e + 0.12) {
+      activeIdx = i;
+      break;
+    }
+  }
+  if (activeIdx < 0) return;
+
+  // Pair into 2-word chunks (clean Storytime pacing)
+  const chunkStart = Math.floor(activeIdx / 2) * 2;
+  const chunk = words.slice(chunkStart, Math.min(words.length, chunkStart + 2));
+  const text = chunk.map((x) => `${x.w}${x.p || ''}`).join(' ').toUpperCase();
+
+  ctx.save();
+  ctx.font = '900 66px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const y = H * 0.85;
+
+  // Dark pill backdrop + bold stroke for high readability
+  const metrics = ctx.measureText(text);
+  const bw = Math.min(W - 80, metrics.width + 64);
+  ctx.fillStyle = 'rgba(10, 14, 24, 0.62)';
+  roundRect(ctx, W / 2 - bw / 2, y - 54, bw, 108, 26);
+  ctx.fill();
+
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#0B0F19';
+  ctx.lineJoin = 'round';
+  ctx.strokeText(text, W / 2, y);
+
+  ctx.fillStyle = isDialogue ? '#FDE047' : '#FFFFFF';
+  ctx.fillText(text, W / 2, y);
+  ctx.restore();
+}

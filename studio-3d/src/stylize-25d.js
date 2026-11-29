@@ -224,18 +224,49 @@ export function createOutlineComposer(rw, rh) {
     return m;
   }
 
+  function isExcludedFromPostOutline(obj) {
+    for (let p = obj; p; p = p.parent) {
+      if (p.userData && p.userData.__excludePostOutline) return true;
+    }
+    return false;
+  }
+
+  function makeMaskOutNormalMat(origMat) {
+    const isCutout = !!(origMat && origMat.map && ((origMat.alphaTest ?? 0) > 0.01 || origMat.transparent || origMat.isMToonMaterial));
+    const cutoff = isCutout ? Math.max(0.45, origMat.alphaTest || 0.5) : 0.0;
+    const m = new THREE.MeshNormalMaterial({ side: origMat?.side ?? THREE.FrontSide });
+    m.onBeforeCompile = (shader) => {
+      if (isCutout) {
+        shader.uniforms.uAlphaMap = { value: origMat.map };
+        shader.uniforms.uAlphaCutoff = { value: cutoff };
+        shader.vertexShader = 'varying vec2 vCutoutUv;\n' + shader.vertexShader
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCutoutUv = uv;');
+        shader.fragmentShader = 'uniform sampler2D uAlphaMap;\nuniform float uAlphaCutoff;\nvarying vec2 vCutoutUv;\n' + shader.fragmentShader
+          .replace('#include <normal_fragment_begin>', 'if (texture2D(uAlphaMap, vCutoutUv).a < uAlphaCutoff) discard;\n#include <normal_fragment_begin>')
+          .replace('#include <opaque_fragment>', 'gl_FragColor = vec4(0.5, 0.5, 1.0, 0.0);');
+      } else {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <opaque_fragment>', 'gl_FragColor = vec4(0.5, 0.5, 1.0, 0.0);');
+      }
+    };
+    m.customProgramCacheKey = () => isCutout ? `normal-maskout-cutout-${cutoff.toFixed(2)}` : 'normal-maskout-solid';
+    return m;
+  }
+
   function getNormalMaterialForMesh(obj) {
     if (obj.userData.__skipNormalPass) return null;
-    if (obj.userData.__normalPassMat !== undefined) return obj.userData.__normalPassMat;
+    const excluded = isExcludedFromPostOutline(obj);
+    const cacheKey = excluded ? '__maskOutNormalMat' : '__normalPassMat';
+    if (obj.userData[cacheKey] !== undefined) return obj.userData[cacheKey];
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     // Skip contact shadow planes / highly transparent glass in outline pass
     if (mats.length === 1 && mats[0]?.transparent && (mats[0].opacity ?? 1) < 0.55 && !mats[0].isMToonMaterial) {
       obj.userData.__skipNormalPass = true;
       return null;
     }
-    const mapped = mats.map((m) => makeAlphaCutoutNormalMat(m));
-    obj.userData.__normalPassMat = Array.isArray(obj.material) ? mapped : mapped[0];
-    return obj.userData.__normalPassMat;
+    const mapped = mats.map((m) => (excluded ? makeMaskOutNormalMat(m) : makeAlphaCutoutNormalMat(m)));
+    obj.userData[cacheKey] = Array.isArray(obj.material) ? mapped : mapped[0];
+    return obj.userData[cacheKey];
   }
 
   const postMat = new THREE.ShaderMaterial({
@@ -283,12 +314,16 @@ export function createOutlineComposer(rw, rh) {
         }
 
         vec2 px = (1.0 / uRes) * uThickness;
-        vec3 nR = texture2D(tNormal, vUv + vec2(px.x, 0.0)).rgb;
-        vec3 nL = texture2D(tNormal, vUv - vec2(px.x, 0.0)).rgb;
-        vec3 nU = texture2D(tNormal, vUv + vec2(0.0, px.y)).rgb;
-        vec3 nD = texture2D(tNormal, vUv - vec2(0.0, px.y)).rgb;
+        vec4 nC = texture2D(tNormal, vUv);
+        vec4 nR = texture2D(tNormal, vUv + vec2(px.x, 0.0));
+        vec4 nL = texture2D(tNormal, vUv - vec2(px.x, 0.0));
+        vec4 nU = texture2D(tNormal, vUv + vec2(0.0, px.y));
+        vec4 nD = texture2D(tNormal, vUv - vec2(0.0, px.y));
 
-        float nDiff = length(nR - nL) + length(nU - nD);
+        // Alpha=0.0 means mesh is excluded from post-outline (uses its own native MToon outline)
+        float allowOutline = min(nC.a, min(min(nR.a, nL.a), min(nU.a, nD.a)));
+
+        float nDiff = length(nR.rgb - nL.rgb) + length(nU.rgb - nD.rgb);
         // High threshold so smoothed curved facets never outline internally, only crisp 55+ deg edges
         float nEdge = smoothstep(0.68, 1.18, nDiff);
 
@@ -299,7 +334,7 @@ export function createOutlineComposer(rw, rh) {
         float dDiff = (abs(dR - dL) + abs(dU - dD)) * 220.0;
         float dEdge = smoothstep(0.38, 0.96, dDiff);
 
-        float edge = clamp(max(nEdge * 0.70, dEdge * 0.90), 0.0, 1.0);
+        float edge = clamp(max(nEdge * 0.70, dEdge * 0.90), 0.0, 1.0) * allowOutline;
         vec3 tintedInk = mix(uInkColor, col * 0.30, 0.38);
         vec3 outCol = mix(col, tintedInk, edge * 0.84);
 

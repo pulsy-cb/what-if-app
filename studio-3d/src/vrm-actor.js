@@ -8,7 +8,12 @@ import {
   enforceAnatomicalPostureNaturalness,
 } from '../vendor/kimodo-interaction.js';
 
-export async function loadVrmActor(url, id, label = id) {
+/**
+ * Load a VRM 1.0 actor using Choice #1 (Native MToon outline ONLY on character,
+ * excluded from screen-space post-outline so the Polyfork room keeps 2.5D Medium 1.85px
+ * while characters retain crisp anti-aliased 3D MToon outlines).
+ */
+export async function loadVrmActor(url, id, label = id, { outlineMode = 'native' } = {}) {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
 
@@ -22,6 +27,7 @@ export async function loadVrmActor(url, id, label = id) {
     VRMUtils.rotateVRM0(vrm);
   }
 
+  let hasNativeOutline = false;
   vrm.scene.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = true;
@@ -30,17 +36,28 @@ export async function loadVrmActor(url, id, label = id) {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) {
       if (!m) continue;
-      // Disable built-in MToon inverted-hull outline so our unified 2.5D medium post-outline draws cleanly
       if ('outlineWidthMode' in m) {
-        m.outlineWidthMode = 'none';
+        if (outlineMode === 'native') {
+          if (m.outlineWidthMode && m.outlineWidthMode !== 'none') {
+            hasNativeOutline = true;
+            // Harmonize older thin VRMs (< 0.001) to match :8787 server outline crispness
+            if (m.outlineWidthFactor > 0 && m.outlineWidthFactor < 0.001) {
+              m.outlineWidthFactor = 0.00125;
+            }
+          }
+        } else {
+          m.outlineWidthMode = 'none';
+        }
       }
-      // Slightly soften direct-light glare on MToon so skin/clothes blend naturally with stage.mjs Polyfork rooms
       if (m.isMToonMaterial && m.shadeToonyFactor !== undefined) {
         m.shadingShiftFactor = Math.min(m.shadingShiftFactor ?? 0, -0.05);
       }
       m.needsUpdate = true;
     }
   });
+
+  // Mask character from screen-space post-outline when using native MToon outlines
+  vrm.scene.userData.__excludePostOutline = outlineMode === 'native' && hasNativeOutline;
 
   vrm.scene.position.set(0, 0, 0);
   vrm.scene.rotation.set(0, 0, 0);
@@ -58,11 +75,34 @@ export async function loadVrmActor(url, id, label = id) {
     session,
     heightM,
     profile: session.profile,
+    hasNativeOutline,
   };
 }
 
-export function setRelaxedStandingPose(actor, tSec = 0) {
+/**
+ * Sample a smooth arc-length-parameterized position and forward yaw along an A* NavMesh polyline.
+ */
+export function sampleNavMeshPath(rawPath, u) {
+  if (!rawPath || rawPath.length < 2) {
+    const p = rawPath?.[0] || [0, 0];
+    return { x: p[0], z: p[1], yaw: 0 };
+  }
+  const t = Math.max(0, Math.min(1, u));
+  // Smooth polyline with CatmullRomCurve3 in XZ
+  const pts = rawPath.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.4);
+  const pos = curve.getPointAt(t);
+  const tan = curve.getTangentAt(t);
+  const yaw = Math.atan2(tan.x, tan.z);
+  return { x: pos.x, z: pos.z, yaw };
+}
+
+export function setRelaxedStandingPose(actor, worldPos, yawRad, tSec = 0) {
   actor.session.resetPose();
+  actor.vrm.scene.position.set(worldPos[0], worldPos[1] ?? 0, worldPos[2]);
+  actor.vrm.scene.rotation.set(0, yawRad, 0);
+  actor.vrm.scene.updateMatrixWorld(true);
+
   const h = actor.vrm.humanoid;
   const lUA = h.getNormalizedBoneNode('leftUpperArm');
   const rUA = h.getNormalizedBoneNode('rightUpperArm');
@@ -71,13 +111,13 @@ export function setRelaxedStandingPose(actor, tSec = 0) {
   const spine = h.getNormalizedBoneNode('spine');
   const chest = h.getNormalizedBoneNode('chest');
 
-  const breath = Math.sin(tSec * 2.2) * 0.018;
-  if (lUA) { lUA.rotation.set(0.06, 0.04, -1.24); }
-  if (rUA) { rUA.rotation.set(0.06, -0.04, 1.24); }
-  if (lLA) { lLA.rotation.set(0.0, -0.18, -0.08); }
-  if (rLA) { rLA.rotation.set(0.0, 0.18, 0.08); }
-  if (spine) { spine.rotation.x = breath; }
-  if (chest) { chest.rotation.x = breath * 0.8; }
+  const breath = Math.sin(tSec * 2.2) * 0.016;
+  if (lUA) lUA.rotation.set(0.06, 0.04, -1.24);
+  if (rUA) rUA.rotation.set(0.06, -0.04, 1.24);
+  if (lLA) lLA.rotation.set(0.0, -0.18, -0.08);
+  if (rLA) rLA.rotation.set(0.0, 0.18, 0.08);
+  if (spine) spine.rotation.x = breath;
+  if (chest) chest.rotation.x = breath * 0.8;
 }
 
 export function applySeatedOnChair(actor, seatPos, yawRad, tSec = 0, { seatHeight = 0.44, forwardOffset = 0.06 } = {}) {
@@ -90,21 +130,18 @@ export function applySeatedOnChair(actor, seatPos, yawRad, tSec = 0, { seatHeigh
 
   applyStudioPosture(actor.session, 'seated');
 
-  // Set absolute hips Y to match seat height (normalized hips position is absolute height in meters, NOT delta!)
   const hipsNode = actor.vrm.humanoid.getNormalizedBoneNode('hips');
   if (hipsNode) {
-    const targetHipsY = seatHeight + 0.14;
-    hipsNode.position.y = targetHipsY;
+    hipsNode.position.y = seatHeight + 0.14;
   }
 
-  // Natural relaxed arms & subtle breathing on top of seated posture
   const h = actor.vrm.humanoid;
   const lUA = h.getNormalizedBoneNode('leftUpperArm');
   const rUA = h.getNormalizedBoneNode('rightUpperArm');
   const lLA = h.getNormalizedBoneNode('leftLowerArm');
   const rLA = h.getNormalizedBoneNode('rightLowerArm');
   const spine = h.getNormalizedBoneNode('spine');
-  const breath = Math.sin(tSec * 2.1) * 0.018;
+  const breath = Math.sin(tSec * 2.1) * 0.016;
   if (lUA) lUA.rotation.set(0.28, -0.12, -1.08);
   if (rUA) rUA.rotation.set(0.28, 0.12, 1.08);
   if (lLA) lLA.rotation.set(0.0, -0.68, -0.10);
@@ -120,7 +157,7 @@ export function applyWalkingStep(actor, worldPos, yawRad, phaseRad, speedNorm = 
   actor.vrm.scene.position.set(worldPos[0], 0, worldPos[2]);
   actor.vrm.scene.rotation.set(0, yawRad, 0);
   actor.vrm.scene.updateMatrixWorld(true);
-  applyStudioWalkingGait(actor.session, phaseRad, { strideScale: speedNorm, armSwingScale: 0.75 });
+  applyStudioWalkingGait(actor.session, phaseRad, { strideScale: speedNorm, armSwingScale: 0.72 });
   enforceAnatomicalPostureNaturalness(actor.session.host);
   actor.vrm.update(0);
   actor.vrm.scene.updateMatrixWorld(true);
@@ -135,28 +172,24 @@ export function applyTalkingGestures(actor, tSec, energy = 0.5, { rightArmBusy =
     const lUA = h.getNormalizedBoneNode('leftUpperArm');
     const lLA = h.getNormalizedBoneNode('leftLowerArm');
     if (lUA) {
-      lUA.rotation.x += 0.20 * energy + s1 * 0.10 * energy;
-      lUA.rotation.z += 0.18 * energy;
+      lUA.rotation.x += 0.18 * energy + s1 * 0.09 * energy;
+      lUA.rotation.z += 0.15 * energy;
     }
-    if (lLA) {
-      lLA.rotation.y -= 0.45 * energy + s2 * 0.18 * energy;
-    }
+    if (lLA) lLA.rotation.y -= 0.42 * energy + s2 * 0.16 * energy;
   }
   if (!rightArmBusy) {
     const rUA = h.getNormalizedBoneNode('rightUpperArm');
     const rLA = h.getNormalizedBoneNode('rightLowerArm');
     if (rUA) {
-      rUA.rotation.x += 0.22 * energy - s1 * 0.11 * energy;
-      rUA.rotation.z -= 0.18 * energy;
+      rUA.rotation.x += 0.20 * energy - s1 * 0.10 * energy;
+      rUA.rotation.z -= 0.15 * energy;
     }
-    if (rLA) {
-      rLA.rotation.y += 0.45 * energy - s2 * 0.18 * energy;
-    }
+    if (rLA) rLA.rotation.y += 0.42 * energy - s2 * 0.16 * energy;
   }
   const chest = h.getNormalizedBoneNode('chest');
   if (chest) {
-    chest.rotation.y += s2 * 0.045 * energy;
-    chest.rotation.x += Math.abs(s1) * 0.03 * energy;
+    chest.rotation.y += s2 * 0.04 * energy;
+    chest.rotation.x += Math.abs(s1) * 0.025 * energy;
   }
 }
 
@@ -173,7 +206,6 @@ export function applyHeadLookAt(actor, targetWorldPos, weight = 0.75) {
   const toTarget = new THREE.Vector3(targetWorldPos[0], targetWorldPos[1], targetWorldPos[2]).sub(headWorld);
   if (toTarget.lengthSq() < 1e-4) return;
 
-  // Convert direction into actor root local space (+Z forward, +X left, +Y up)
   const invRoot = actor.vrm.scene.quaternion.clone().invert();
   const localDir = toTarget.normalize().applyQuaternion(invRoot);
 

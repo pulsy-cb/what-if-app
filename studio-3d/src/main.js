@@ -3,12 +3,16 @@ import { stylizePolyfork25D, buildRoomShell, createOutlineComposer, addContactSh
 import { FACTORIES } from './factories.js';
 import {
   loadVrmActor,
+  sampleNavMeshPath,
+  setRelaxedStandingPose,
   applySeatedOnChair,
   applyWalkingStep,
   applyTalkingGestures,
   applyHeadLookAt,
 } from './vrm-actor.js';
+import { loadVrmaGestureLibrary, applyUpperBodyVrmaGesture } from './vrma-gestures.js';
 import { createFacialTrack } from './facial-driver.js';
+import { drawGroupNotifInsert, drawSmartphoneChatInsert, drawSyncedSubtitles } from './overlays-2d.js';
 import {
   analyzeShot,
   createSlopSmartphoneProp,
@@ -40,12 +44,22 @@ const composer = createOutlineComposer(RW, RH);
 const camera = new THREE.PerspectiveCamera(40, RW / RH, 0.08, 60);
 
 let SCENES_DATA = null;
+let WORDS = [];
 const ROOMS = {};
-let CHAR_A = null; // lyceenne_uniforme.vrm
-let CHAR_B = null; // garcon_tshirt_blanc.vrm
+let LINA = null;       // lyceenne_uniforme.vrm (native MToon outline)
+let HARCELEUR = null;  // garcon_tshirt_blanc.vrm (native MToon outline)
+let MAMAN = null;      // maman_natalie.vrm (generated via :8787, native MToon outline)
 let HAND_PHONE = null;
-let FACIAL_A = null;
-let FACIAL_B = null;
+let GESTURES = {};
+let FACIAL_LINA = null;
+let FACIAL_HARCELEUR = null;
+let FACIAL_MAMAN = null;
+
+// ONLY Lina speaks out loud in this 18s excerpt: « Maman, regarde, y a Lucas dans le groupe ! » (8.55s - 10.18s)
+// Every other second is narrator voice-over -> ALL character mouths strictly closed!
+const DIALOGUE_SPANS = [
+  { speaker: 'lina', start: 8.55, end: 10.18, loudness: 0.90 },
+];
 
 function captureRigRestTransforms(root) {
   root.traverse((o) => {
@@ -208,9 +222,10 @@ function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
 
 function attachActorsToScene(scene, actors) {
   for (const r of Object.values(ROOMS)) {
-    if (CHAR_A.vrm.scene.parent === r.scene) r.scene.remove(CHAR_A.vrm.scene);
-    if (CHAR_B.vrm.scene.parent === r.scene) r.scene.remove(CHAR_B.vrm.scene);
-    if (HAND_PHONE.parent === r.scene) r.scene.remove(HAND_PHONE);
+    for (const a of [LINA, HARCELEUR, MAMAN]) {
+      if (a && a.vrm.scene.parent === r.scene) r.scene.remove(a.vrm.scene);
+    }
+    if (HAND_PHONE && HAND_PHONE.parent === r.scene) r.scene.remove(HAND_PHONE);
   }
   for (const a of actors) scene.add(a.vrm.scene);
 }
@@ -243,39 +258,41 @@ function buildQaSubjectForActor(actor, primary = true) {
   };
 }
 
-// 10 Fast-Paced Storytime Cuts (540 frames @ 30fps = 18.0s)
+// 11 Fast-Paced Storytime Cuts synced to real bal-promo-natalie words.json (0.00s - 18.00s)
 const CUTS = [
-  { id: 'C01', scene: 'classroom', start: 0, end: 54, label: '1. Entrée classe + Marche NavMesh', subject: 'charA',
-    from: { pos: [1.85, 1.85, 2.05], target: [-1.15, 1.05, -0.55], fov: 42 },
-    to:   { pos: [1.45, 1.72, 1.65], target: [-0.95, 1.02, -0.25], fov: 40 } },
-  { id: 'C02', scene: 'classroom', start: 55, end: 109, label: '2. Assise + Cahiers Rapier3D', subject: 'charA',
-    from: { pos: [0.35, 1.48, -1.65], target: [-0.85, 1.02, 0.25], fov: 38 },
-    to:   { pos: [0.15, 1.42, -1.45], target: [-0.85, 1.00, 0.28], fov: 36 } },
-  { id: 'C03', scene: 'classroom', start: 110, end: 159, label: '3. Gros plan Colère + Lip-Sync (Garçon)', subject: 'charB',
-    from: { pos: [0.55, 1.28, -0.68], target: [0.95, 1.18, 0.34], fov: 30 },
-    to:   { pos: [0.60, 1.26, -0.52], target: [0.95, 1.19, 0.34], fov: 28 } },
-  { id: 'C04', scene: 'classroom', start: 160, end: 214, label: '4. Contre-champ Choc (Lycéenne)', subject: 'charA',
-    from: { pos: [-0.45, 1.24, -0.62], target: [-0.85, 1.12, 0.34], fov: 30 },
-    to:   { pos: [-0.52, 1.22, -0.48], target: [-0.85, 1.13, 0.34], fov: 28 } },
-  { id: 'C05', scene: 'classroom', start: 215, end: 269, label: '5. Plan duo tension + Sac au sol', subject: 'charB',
-    from: { pos: [-2.05, 1.52, -1.45], target: [0.25, 1.02, 0.32], fov: 46 },
-    to:   { pos: [-1.88, 1.46, -1.28], target: [0.25, 1.04, 0.32], fov: 44 } },
-
-  { id: 'C06', scene: 'bedroom', start: 270, end: 329, label: '6. Chambre bureau + Laptop', subject: 'charA',
-    from: { pos: [0.75, 1.56, -0.45], target: [-0.95, 1.04, 0.95], fov: 40 },
-    to:   { pos: [0.55, 1.48, -0.25], target: [-0.95, 1.04, 0.95], fov: 38 } },
-  { id: 'C07', scene: 'bedroom', start: 330, end: 394, label: '7. Appel Smartphone (Kimodo IK 15 phalanges)', subject: 'charA',
-    from: { pos: [0.55, 1.32, 0.45], target: [-0.52, 1.12, 0.92], fov: 34 },
-    to:   { pos: [0.42, 1.28, 0.55], target: [-0.52, 1.14, 0.92], fov: 31 } },
-  { id: 'C08', scene: 'bedroom', start: 395, end: 444, label: '8. Gros plan Choc écran téléphone', subject: 'charA',
-    from: { pos: [0.22, 1.24, 0.72], target: [-0.52, 1.15, 0.92], fov: 28 },
-    to:   { pos: [0.12, 1.22, 0.78], target: [-0.52, 1.16, 0.92], fov: 26 } },
-  { id: 'C09', scene: 'bedroom', start: 445, end: 489, label: '9. Insert Sac + Phone sur Couette (Rapier3D)', subject: 'bed_backpack',
-    from: { pos: [0.15, 1.28, 0.92], target: [1.35, 0.65, -0.42], fov: 36 },
-    to:   { pos: [0.32, 1.14, 0.68], target: [1.38, 0.62, -0.42], fov: 33 } },
-  { id: 'C10', scene: 'bedroom', start: 490, end: 539, label: '10. Transition Nuit Douce + Regard caméra', subject: 'charA',
-    from: { pos: [-0.95, 1.48, 1.25], target: [0.55, 0.98, -0.22], fov: 38 },
-    to:   { pos: [-0.80, 1.42, 1.05], target: [0.55, 1.00, -0.22], fov: 36 } },
+  { id: 'C01', scene: 'classroom', start: 0, end: 44, label: '1. Marche A* NavMesh exacte (Narrateur)', subject: 'lina',
+    from: { pos: [1.55, 1.85, 1.45], target: [-0.35, 1.05, -0.55], fov: 44 },
+    to:   { pos: [1.35, 1.68, 1.35], target: [-0.10, 1.02, -0.15], fov: 42 } },
+  { id: 'C02', scene: 'classroom', start: 45, end: 73, label: '2. Insert 2D FR · Groupe Bal', subject: 'insert2d', overlay: 'notif',
+    from: { pos: [1.35, 1.68, 1.35], target: [-0.10, 1.02, -0.15], fov: 42 },
+    to:   { pos: [1.25, 1.64, 1.25], target: [-0.10, 1.02, -0.15], fov: 40 } },
+  { id: 'C03', scene: 'classroom', start: 74, end: 119, label: '3. Harceleur · Geste VRMA bras croisés (Narrateur)', subject: 'harceleur',
+    from: { pos: [0.25, 1.34, -0.95], target: [0.95, 1.08, 0.35], fov: 36 },
+    to:   { pos: [0.38, 1.28, -0.78], target: [0.95, 1.12, 0.35], fov: 33 } },
+  { id: 'C04', scene: 'bedroom', start: 120, end: 169, label: '4. Maman (:8787) · Geste VRMA doute (Narrateur)', subject: 'maman',
+    from: { pos: [0.72, 1.36, 0.28], target: [-0.55, 1.12, 0.88], fov: 34 },
+    to:   { pos: [0.58, 1.32, 0.38], target: [-0.55, 1.14, 0.88], fov: 31 } },
+  { id: 'C05', scene: 'bedroom', start: 170, end: 215, label: '5. Lina déboule · VRMA enthousiaste (Narrateur)', subject: 'lina',
+    from: { pos: [0.85, 1.48, -0.55], target: [-0.35, 1.08, 0.95], fov: 40 },
+    to:   { pos: [0.65, 1.42, -0.35], target: [-0.25, 1.10, 0.72], fov: 38 } },
+  { id: 'C06', scene: 'bedroom', start: 216, end: 256, label: '6. Duo Maman & Lina + Sac Rapier3D (Narrateur)', subject: 'lina',
+    from: { pos: [-1.10, 1.52, -0.95], target: [0.14, 1.22, 0.30], fov: 48 },
+    to:   { pos: [-0.96, 1.48, -0.78], target: [0.14, 1.22, 0.30], fov: 46 } },
+  { id: 'C07', scene: 'bedroom', start: 257, end: 305, label: '7. DIALOGUE LINA · Lip-Sync ACTIF words.json', subject: 'lina',
+    from: { pos: [-0.58, 1.38, 0.98], target: [0.18, 1.38, 0.25], fov: 28 },
+    to:   { pos: [-0.46, 1.38, 0.86], target: [0.18, 1.39, 0.25], fov: 26 } },
+  { id: 'C08', scene: 'bedroom', start: 306, end: 354, label: '8. Maman Smartphone call_ear -> text_view (Kimodo IK)', subject: 'maman',
+    from: { pos: [0.68, 1.38, 0.32], target: [-0.52, 1.18, 0.88], fov: 34 },
+    to:   { pos: [0.54, 1.32, 0.44], target: [-0.52, 1.18, 0.88], fov: 31 } },
+  { id: 'C09', scene: 'bedroom', start: 355, end: 402, label: '9. Maman Choc · Geste VRMA recul (Narrateur)', subject: 'maman',
+    from: { pos: [0.35, 1.32, 0.56], target: [-0.52, 1.20, 0.88], fov: 28 },
+    to:   { pos: [0.22, 1.30, 0.64], target: [-0.52, 1.22, 0.88], fov: 26 } },
+  { id: 'C10', scene: 'bedroom', start: 403, end: 496, label: '10. Insert 2D FR · Chat Slime (words.json)', subject: 'insert2d', overlay: 'chat',
+    from: { pos: [0.35, 1.32, 0.56], target: [-0.52, 1.20, 0.88], fov: 28 },
+    to:   { pos: [0.35, 1.32, 0.56], target: [-0.52, 1.20, 0.88], fov: 28 } },
+  { id: 'C11', scene: 'bedroom', start: 497, end: 539, label: '11. Transition Nuit Douce · Maman déterminée', subject: 'maman',
+    from: { pos: [-0.95, 1.50, 1.25], target: [0.55, 1.00, -0.22], fov: 38 },
+    to:   { pos: [-0.80, 1.44, 1.05], target: [0.55, 1.02, -0.22], fov: 36 } },
 ];
 
 let LAST_CUT_ID = null;
@@ -284,19 +301,23 @@ function resetSpringBonesIfCutChanged(f) {
   const cid = cut ? cut.id : null;
   if (cid !== LAST_CUT_ID) {
     LAST_CUT_ID = cid;
-    CHAR_A?.vrm?.springBoneManager?.reset();
-    CHAR_B?.vrm?.springBoneManager?.reset();
+    LINA?.vrm?.springBoneManager?.reset();
+    HARCELEUR?.vrm?.springBoneManager?.reset();
+    MAMAN?.vrm?.springBoneManager?.reset();
   }
 }
 
 function evaluateSceneAtFrame(f) {
-  const isClass = f < 270;
+  const cut = CUTS.find((c) => f >= c.start && f <= c.end) || CUTS[CUTS.length - 1];
+  const isClass = cut.scene === 'classroom';
   const inst = isClass ? ROOMS.classroom : ROOMS.bedroom;
-  const lf = isClass ? f : f - 270;
   const tSec = f / 30;
 
-  // Apply Rapier3D physics frames
-  const pf = inst.data.physicsFrames[Math.min(lf, inst.data.physicsFrames.length - 1)];
+  // Apply Rapier3D physics
+  const physFrame = isClass
+    ? Math.min(inst.data.physicsFrames.length - 1, f + 15)
+    : (f < 216 ? 0 : Math.min(inst.data.physicsFrames.length - 1, 86 + Math.round((f - 216) * 2.2)));
+  const pf = inst.data.physicsFrames[physFrame];
   for (const [id, tr] of Object.entries(pf)) {
     const obj = inst.refs[id];
     if (!obj) continue;
@@ -305,153 +326,151 @@ function evaluateSceneAtFrame(f) {
     obj.quaternion.set(tr.q[0], tr.q[1], tr.q[2], tr.q[3]);
   }
 
+  let lipStats = { lina: null, harceleur: null, maman: null };
+
   if (isClass) {
     applyRoomLighting(inst, 'day', 0);
-    attachActorsToScene(inst.scene, [CHAR_A, CHAR_B]);
+    attachActorsToScene(inst.scene, [LINA, HARCELEUR]);
 
-    // Rigs: door opens at entry, lockers & drawer
-    const doorAng = lf < 8 ? 0 : Math.min(82, ((lf - 8) / 30) * 82);
+    const doorAng = f < 5 ? 0 : Math.min(82, ((f - 5) / 25) * 82);
     setRigPartAdditive(inst.refs.door, 'door-leaf', 'y', THREE.MathUtils.degToRad(doorAng));
-    const lockAng = lf < 140 ? 0 : Math.min(75, ((lf - 140) / 35) * 75);
-    setRigPartAdditive(inst.refs.lockers, 'door', 'y', THREE.MathUtils.degToRad(lockAng));
 
     const chairFL = inst.byId.chair_fl;
     const chairFR = inst.byId.chair_fr;
 
-    // CharB sits at desk_fr facing board (North = Math.PI), looks toward CharA
-    applySeatedOnChair(CHAR_B, [chairFR.centerX, 0, chairFR.centerZ], Math.PI, tSec, { seatHeight: 0.42, forwardOffset: 0.05 });
+    // Harceleur sits at desk_fr facing board; in C03 plays binary .vrma crossed_arms_annoyed!
+    applySeatedOnChair(HARCELEUR, [chairFR.centerX, 0, chairFR.centerZ], Math.PI, tSec, { seatHeight: 0.42, forwardOffset: 0.05 });
+    if (f >= 74 && GESTURES.crossed_arms_annoyed) {
+      applyUpperBodyVrmaGesture(HARCELEUR, 'crossed_arms_annoyed', GESTURES.crossed_arms_annoyed, (f - 74) / 30, { loop: true, weight: 1.0 });
+    }
 
-    // CharA walks from door along NavMesh during Cut 1 (lf 0..54), then sits on chair_fl (lf >= 55)
-    if (lf < 55) {
-      const u = lf / 54;
-      const startX = -1.95, startZ = -1.55;
-      const endX = chairFL.centerX, endZ = chairFL.centerZ + 0.15;
-      const wx = startX + (endX - startX) * u;
-      const wz = startZ + (endZ - startZ) * u;
-      const yaw = Math.atan2(endX - startX, endZ - startZ);
-      applyWalkingStep(CHAR_A, [wx, 0, wz], yaw, u * Math.PI * 4.5, 0.78);
+    // Lina walks strictly along A* NavMesh polyline (zero desk corner clipping!) in C01..C02, then sits
+    if (f < 74) {
+      const u = Math.min(1, f / 60);
+      const wp = sampleNavMeshPath(inst.data.nav.path, u);
+      applyWalkingStep(LINA, [wp.x, 0, wp.z], wp.yaw, u * Math.PI * 5.2, 0.78);
     } else {
-      applySeatedOnChair(CHAR_A, [chairFL.centerX, 0, chairFL.centerZ], Math.PI, tSec, { seatHeight: 0.42, forwardOffset: 0.05 });
+      applySeatedOnChair(LINA, [chairFL.centerX, 0, chairFL.centerZ], Math.PI, tSec, { seatHeight: 0.42, forwardOffset: 0.05 });
     }
 
-    // Facial acting, lip-sync & talking gestures
-    const resA = FACIAL_A.apply(CHAR_A.vrm, tSec);
-    const resB = FACIAL_B.apply(CHAR_B.vrm, tSec);
+    lipStats.lina = FACIAL_LINA.apply(LINA.vrm, tSec);
+    lipStats.harceleur = FACIAL_HARCELEUR.apply(HARCELEUR.vrm, tSec);
 
-    if (lf >= 55) {
-      applyTalkingGestures(CHAR_A, tSec, resA.speakingEnergy * 0.7);
-      // Shock recoil on Cut 4
-      if (lf >= 160 && lf < 215) {
-        const chest = CHAR_A.vrm.humanoid.getNormalizedBoneNode('chest');
-        if (chest) chest.rotation.x -= 0.12;
-      }
-    }
-    applyTalkingGestures(CHAR_B, tSec, resB.speakingEnergy * 0.85);
+    const headL = getHeadWorld(LINA);
+    const headH = getHeadWorld(HARCELEUR);
+    applyHeadLookAt(LINA, [headH.x, headH.y, headH.z], 0.45);
+    applyHeadLookAt(HARCELEUR, [headL.x, headL.y, headL.z], 0.78);
 
-    // Eye/Head LookAt between characters
-    const headA = getHeadWorld(CHAR_A);
-    const headB = getHeadWorld(CHAR_B);
-    applyHeadLookAt(CHAR_A, [headB.x, headB.y, headB.z], lf < 55 ? 0.35 : 0.72);
-    applyHeadLookAt(CHAR_B, [headA.x, headA.y, headA.z], 0.80);
-
-    CHAR_A.vrm.update(1 / 30);
-    CHAR_B.vrm.update(1 / 30);
+    LINA.vrm.update(1 / 30);
+    HARCELEUR.vrm.update(1 / 30);
     resetSpringBonesIfCutChanged(f);
-    CHAR_A.vrm.scene.updateMatrixWorld(true);
-    CHAR_B.vrm.scene.updateMatrixWorld(true);
-    return { inst, actors: [CHAR_A, CHAR_B] };
+    LINA.vrm.scene.updateMatrixWorld(true);
+    HARCELEUR.vrm.scene.updateMatrixWorld(true);
+    return { inst, cut, lipStats };
   } else {
-    // Bedroom (f = 270..539, lf = 0..269)
-    const nightMix = lf < 220 ? 0 : Math.min(1, (lf - 220) / 38);
-    applyRoomLighting(inst, lf < 220 ? 'afternoon' : 'night', nightMix);
-    attachActorsToScene(inst.scene, [CHAR_A]);
+    // Bedroom (f = 120..539)
+    const nightMix = f < 497 ? 0 : Math.min(1, (f - 497) / 30);
+    applyRoomLighting(inst, f < 497 ? 'afternoon' : 'night', nightMix);
 
-    // Laptop lid opens smoothly
-    const lidRest = -1.8675;
-    const tOpen = lf < 12 ? 0 : Math.min(1, (lf - 12) / 32);
-    const smoothOpen = tOpen * tOpen * (3 - 2 * tOpen);
-    setRigPartAdditive(inst.refs.laptop, 'lid', 'x', smoothOpen * lidRest, { absoluteRot: true });
+    const showLina = f >= 170 && f <= 305;
+    attachActorsToScene(inst.scene, showLina ? [MAMAN, LINA] : [MAMAN]);
 
     const chair = inst.byId.office_chair;
     const bed = inst.byId.bed;
+    const chairYaw = Math.PI / 2 + 0.30; // Swiveled into room facing camera/Lina
+    if (inst.refs.office_chair) inst.refs.office_chair.rotation.y = f < 497 ? chairYaw : chair.rotY;
 
-    // For Cut 9 (lf 175..219), map physics frames so bed_backpack & phone_drop drop visibly during Cut 9!
-    if (lf >= 175 && lf < 220) {
-      const physIdx = Math.min(inst.data.physicsFrames.length - 1, 86 + Math.round((lf - 175) * 1.45));
-      const pfCut9 = inst.data.physicsFrames[physIdx];
-      for (const [id, tr] of Object.entries(pfCut9)) {
-        const obj = inst.refs[id];
-        if (!obj) continue;
-        obj.visible = tr.v !== 0;
-        obj.position.set(tr.p[0], tr.p[1], tr.p[2]);
-        obj.quaternion.set(tr.q[0], tr.q[1], tr.q[2], tr.q[3]);
+    // Laptop open
+    setRigPartAdditive(inst.refs.laptop, 'lid', 'x', -1.8675, { absoluteRot: true });
+
+    if (f < 497) {
+      applySeatedOnChair(MAMAN, [chair.centerX, 0, chair.centerZ], chairYaw, tSec, { seatHeight: 0.45, forwardOffset: 0.04 });
+
+      // C04: VRMA head_shake_no (doubtful mother, narrator voice-over -> mouth closed!)
+      if (f >= 120 && f < 170 && GESTURES.head_shake_no) {
+        applyUpperBodyVrmaGesture(MAMAN, 'head_shake_no', GESTURES.head_shake_no, (f - 120) / 30, { loop: true, weight: 1.0 });
       }
-    } else if (lf >= 220) {
-      const pfEnd = inst.data.physicsFrames[inst.data.physicsFrames.length - 1];
-      for (const [id, tr] of Object.entries(pfEnd)) {
-        const obj = inst.refs[id];
-        if (!obj) continue;
-        obj.visible = tr.v !== 0;
-        obj.position.set(tr.p[0], tr.p[1], tr.p[2]);
-        obj.quaternion.set(tr.q[0], tr.q[1], tr.q[2], tr.q[3]);
+      // C09: VRMA shock_recoil (mother shocked, narrator voice-over -> mouth closed!)
+      if (f >= 355 && f < 403 && GESTURES.shock_recoil) {
+        applyUpperBodyVrmaGesture(MAMAN, 'shock_recoil', GESTURES.shock_recoil, (f - 355) / 30, { loop: false, weight: 1.0 });
       }
-    }
 
-    if (lf < 220) {
-      // Cut 6: facing West desk; Cut 7 & 8: swiveled on office chair toward East-North (+Math.PI/2 + 0.32)
-      const chairYaw = lf >= 60 ? Math.PI / 2 + 0.32 : -Math.PI / 2;
-      if (inst.refs.office_chair) inst.refs.office_chair.rotation.y = chairYaw;
-      applySeatedOnChair(CHAR_A, [chair.centerX, 0, chair.centerZ], chairYaw, tSec, { seatHeight: 0.45, forwardOffset: 0.04 });
-
-      const resA = FACIAL_A.apply(CHAR_A.vrm, tSec);
-
-      // Cut 7 & 8 (lf = 60..174): Kimodo InteractionSession smartphone use_at_ear -> view_screen!
-      if (lf >= 60 && lf < 175) {
+      // C08 (f = 306..354): Real Kimodo InteractionSession smartphone call_ear -> text_view!
+      if (f >= 306 && f <= 354) {
         inst.scene.add(HAND_PHONE);
         HAND_PHONE.visible = true;
         const fx = Math.sin(chairYaw), fz = Math.cos(chairYaw);
-        const restPos = new THREE.Vector3(chair.centerX + fx * 0.34, 0.76, chair.centerZ + fz * 0.34);
+        const restPos = new THREE.Vector3(chair.centerX + fx * 0.32, 0.78, chair.centerZ + fz * 0.32);
         const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, chairYaw, 0));
-        const action = lf < 118 ? 'use_at_ear' : 'view_screen';
+        // Exact Kimodo action IDs: "call_ear" (f 306..334) -> "text_view" (f 335..354)!
+        const action = f < 335 ? 'call_ear' : 'text_view';
         const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-        const solveFrame = lf < 74 ? 36 + (lf - 60) * 3 : 105;
-        CHAR_A.session.solve({
+        const resPhone = MAMAN.session.solve({
           object: {
-            profile: 'smartphone',
+            profile: SLOP_SMARTPHONE_PROFILE,
             mesh: HAND_PHONE,
             restPosition: restPos,
             restQuaternion: restQuat,
           },
           action,
           hand: 'right',
-          frame: solveFrame,
+          frame: 105, // hold_or_use steady phase so phone is cleanly at right ear / viewing height
           timing,
         });
-        enforceAnatomicalPostureNaturalness(CHAR_A.session.host);
-        if (action === 'view_screen') {
-          applyHeadLookAt(CHAR_A, [HAND_PHONE.position.x, HAND_PHONE.position.y, HAND_PHONE.position.z], 0.78);
+        enforceAnatomicalPostureNaturalness(MAMAN.session.host);
+        if (action === 'text_view') {
+          applyHeadLookAt(MAMAN, [HAND_PHONE.position.x, HAND_PHONE.position.y, HAND_PHONE.position.z], 0.78);
         } else {
-          applyHeadLookAt(CHAR_A, [0.48, 1.25, 0.50], 0.42);
+          applyHeadLookAt(MAMAN, [0.58, 1.32, 0.38], 0.35);
         }
-      } else {
-        applyTalkingGestures(CHAR_A, tSec, resA.speakingEnergy * 0.55);
+        window.__LAST_PHONE_SOLVE__ = { action, feasible: resPhone.feasible, state: resPhone.state };
+      }
+
+      if (showLina) {
+        // Lina enters bedroom enthusiastically (C05) then stands beside Maman (C06 & C07)
+        if (f < 216) {
+          const u = (f - 170) / 45;
+          const lx = -0.35 + 0.53 * u;
+          const lz = 1.15 - 0.90 * u;
+          applyWalkingStep(LINA, [lx, 0, lz], Math.atan2(0.53, -0.90), u * Math.PI * 3.2, 0.85);
+          if (GESTURES.excited_wave) {
+            applyUpperBodyVrmaGesture(LINA, 'excited_wave', GESTURES.excited_wave, (f - 170) / 30, { loop: true, weight: 0.9 });
+          }
+        } else {
+          // Standing facing Maman at (0.18, 0, 0.25)
+          const yawToMaman = Math.atan2(chair.centerX - 0.18, chair.centerZ - 0.25);
+          setRelaxedStandingPose(LINA, [0.18, 0, 0.25], yawToMaman, tSec);
+        }
+        lipStats.lina = FACIAL_LINA.apply(LINA.vrm, tSec);
+        if (lipStats.lina.speakingEnergy > 0.05) {
+          applyTalkingGestures(LINA, tSec, lipStats.lina.speakingEnergy * 0.75);
+        }
+        const headM = getHeadWorld(MAMAN);
+        applyHeadLookAt(LINA, [headM.x, headM.y, headM.z], 0.78);
+      }
+
+      lipStats.maman = FACIAL_MAMAN.apply(MAMAN.vrm, tSec);
+      if (showLina) {
+        const headL = getHeadWorld(LINA);
+        applyHeadLookAt(MAMAN, [headL.x, headL.y, headL.z], 0.70);
       }
     } else {
-      if (inst.refs.office_chair) inst.refs.office_chair.rotation.y = chair.rotY;
-      // Cut 10 (Night): CharA sits cleanly on left edge of bed facing West-South-West (both legs outside mattress, knees together!)
-      applySeatedOnChair(CHAR_A, [bed.centerX - 0.74, 0, bed.centerZ + 0.55], -Math.PI / 2 - 0.25, tSec, { seatHeight: 0.50, forwardOffset: 0.04 });
-      const lLeg = CHAR_A.vrm.humanoid.getNormalizedBoneNode('leftUpperLeg');
-      const rLeg = CHAR_A.vrm.humanoid.getNormalizedBoneNode('rightUpperLeg');
+      // C11 (Night): Maman sits cleanly on edge of bed, determined expression, mouth closed (narrator)
+      applySeatedOnChair(MAMAN, [bed.centerX - 0.74, 0, bed.centerZ + 0.55], -Math.PI / 2 - 0.25, tSec, { seatHeight: 0.50, forwardOffset: 0.04 });
+      const lLeg = MAMAN.vrm.humanoid.getNormalizedBoneNode('leftUpperLeg');
+      const rLeg = MAMAN.vrm.humanoid.getNormalizedBoneNode('rightUpperLeg');
       if (lLeg) lLeg.rotation.z = 0.04;
       if (rLeg) rLeg.rotation.z = -0.04;
-      FACIAL_A.apply(CHAR_A.vrm, tSec);
-      applyHeadLookAt(CHAR_A, [-0.88, 1.44, 1.15], 0.75);
+      lipStats.maman = FACIAL_MAMAN.apply(MAMAN.vrm, tSec);
+      applyHeadLookAt(MAMAN, [-0.85, 1.45, 1.12], 0.75);
     }
 
-    CHAR_A.vrm.update(1 / 30);
+    MAMAN.vrm.update(1 / 30);
+    if (showLina) LINA.vrm.update(1 / 30);
     resetSpringBonesIfCutChanged(f);
-    CHAR_A.vrm.scene.updateMatrixWorld(true);
-    return { inst, actors: [CHAR_A] };
+    MAMAN.vrm.scene.updateMatrixWorld(true);
+    if (showLina) LINA.vrm.scene.updateMatrixWorld(true);
+    return { inst, cut, lipStats };
   }
 }
 
@@ -474,14 +493,51 @@ function applyCameraForFrame(f) {
   return cut;
 }
 
-window.renderVideoFrame = function (f) {
-  const { inst } = evaluateSceneAtFrame(f);
+function renderFrameToOutCanvas(f) {
+  const { inst, cut, lipStats } = evaluateSceneAtFrame(f);
   applyCameraForFrame(f);
   composer.render(renderer, inst.scene, camera, 1.85, 0.12);
   octx.drawImage(glCanvas, 0, 0, MW, MH);
+
+  const tSec = f / 30;
+  if (cut.overlay === 'notif') drawGroupNotifInsert(octx, tSec, MW, MH);
+  else if (cut.overlay === 'chat') drawSmartphoneChatInsert(octx, tSec, MW, MH);
+
+  const isDiag = DIALOGUE_SPANS.some((sp) => tSec >= sp.start && tSec <= sp.end);
+  drawSyncedSubtitles(octx, WORDS, tSec, MW, MH, isDiag);
+  return { inst, cut, lipStats };
+}
+
+window.renderVideoFrame = function (f) {
+  renderFrameToOutCanvas(f);
 };
 
-window.renderIntegrationSheet = function () {
+window.renderJalon2ChecksSheet = function () {
+  // Run full 540-frame lip-sync audit + NavMesh desk clearance audit first!
+  let unauthorizedMouthFrames = 0;
+  let authorizedDialogueFrames = 0;
+  let minDeskClearanceM = Infinity;
+  const deskFP = ROOMS.classroom.byId.desk_fl.fp;
+
+  for (let f = 0; f < 540; f += 2) {
+    const { lipStats } = evaluateSceneAtFrame(f);
+    for (const st of Object.values(lipStats)) {
+      if (!st) continue;
+      if (st.mouthOpen > 0.01) {
+        if (st.authorized) authorizedDialogueFrames++;
+        else unauthorizedMouthFrames++;
+      }
+    }
+    if (f < 60) {
+      const lx = LINA.vrm.scene.position.x;
+      const lz = LINA.vrm.scene.position.z;
+      const dx = Math.max(deskFP.minX - lx, 0, lx - deskFP.maxX);
+      const dz = Math.max(deskFP.minZ - lz, 0, lz - deskFP.maxZ);
+      const dist = Math.hypot(dx, dz);
+      if (dist < minDeskClearanceM) minDeskClearanceM = dist;
+    }
+  }
+
   const cw = 640, ch = 1138;
   const pad = 28, gap = 24, hh = 96, lh = 46;
   const sheet = document.createElement('canvas');
@@ -491,37 +547,44 @@ window.renderIntegrationSheet = function () {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  ctx.font = 'bold 34px sans-serif';
+  ctx.font = 'bold 32px sans-serif';
   ctx.fillStyle = '#FAF5EC';
-  ctx.fillText('PHASE 2 · INTÉGRATION VRM + POLYFORK 2.5D MEDIUM + KIMODO IK + VISAGE', pad, 56);
+  ctx.fillText(
+    `JALON 2 · AUDITS CLÉS | LIP-SYNC FUITES NARRATEUR: ${unauthorizedMouthFrames} | MARGE BUREAU A*: ${minDeskClearanceM.toFixed(2)}m`,
+    pad,
+    56
+  );
 
-  const views = [
-    [240, '1. CLASSE · 2 VRM + Rapier3D (2.5D Medium)'],
-    [135, '2. GROS PLAN VISAGE · Colère + Lip-Sync'],
-    [358, '3. SMARTPHONE OREILLE · Kimodo IK 15 phalanges'],
-    [525, '4. CHAMBRE NUIT DOUCE · VRM + Lampes'],
+  const panels = [
+    [26, '1. MARCHE A* NAVMESH (0 contact bureau)'],
+    [96, '2. NARRATEUR = BOUCHE FERMÉE + VRMA bras croisés'],
+    [278, '3. DIALOGUE LINA = LIP-SYNC ACTIF (words.json)'],
+    [320, '4. MAMAN (:8787) SMARTPHONE call_ear (Kimodo IK)'],
   ];
 
-  views.forEach(([frameIdx, title], idx) => {
-    const { inst } = evaluateSceneAtFrame(frameIdx);
-    applyCameraForFrame(frameIdx);
-    composer.render(renderer, inst.scene, camera, 1.85, 0.12);
-
+  panels.forEach(([fIdx, title], idx) => {
+    renderFrameToOutCanvas(fIdx);
     const x = pad + idx * (cw + gap);
-    ctx.font = 'bold 20px sans-serif';
+    ctx.font = 'bold 19px sans-serif';
     ctx.fillStyle = '#4CE0D2';
     ctx.fillText(title, x, hh + 30);
-    ctx.drawImage(glCanvas, x, hh + lh, cw, ch);
+    ctx.drawImage(outCanvas, x, hh + lh, cw, ch);
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
     ctx.strokeRect(x, hh + lh, cw, ch);
   });
 
+  window.__AUDIT_J2__ = {
+    unauthorizedMouthFrames,
+    authorizedDialogueFrames,
+    minDeskClearanceM: +minDeskClearanceM.toFixed(3),
+    lastPhoneSolve: window.__LAST_PHONE_SOLVE__ || null,
+  };
   return sheet.toDataURL('image/png');
 };
 
-window.renderMontageQaSheet = function () {
-  const cols = 5, rows = 2;
+window.renderJalon2MontageSheet = function () {
+  const cols = 4, rows = 3;
   const cw = 420, ch = 746;
   const pad = 26, gap = 20, hh = 92, lh = 38;
   const sheet = document.createElement('canvas');
@@ -534,103 +597,112 @@ window.renderMontageQaSheet = function () {
   const qaResults = [];
   CUTS.forEach((cut, idx) => {
     const mid = Math.round((cut.start + cut.end) / 2);
-    const { inst } = evaluateSceneAtFrame(mid);
-    applyCameraForFrame(mid);
+    const { inst } = renderFrameToOutCanvas(mid);
 
-    let subjects = [];
-    if (cut.subject === 'charA') subjects = [buildQaSubjectForActor(CHAR_A, true)];
-    else if (cut.subject === 'charB') subjects = [buildQaSubjectForActor(CHAR_B, true)];
-    else if (cut.subject === 'bed_backpack') {
-      const bObj = inst.refs.bed_backpack;
-      const box = new THREE.Box3().setFromObject(bObj);
-      subjects = [{ id: 'bed_backpack', kind: 'prop', points: { center: box.getCenter(new THREE.Vector3()) }, bounds: box, root: bObj, primary: true }];
+    let qa = { ok: true, issues: [] };
+    if (cut.subject !== 'insert2d') {
+      const actor = cut.subject === 'lina' ? LINA : cut.subject === 'harceleur' ? HARCELEUR : MAMAN;
+      qa = analyzeShot(camera, [buildQaSubjectForActor(actor, true)], {
+        occluderRoots: inst.occluders,
+        minCharacterHeightFrac: 0.14,
+        minFacingDot: -0.35,
+      });
     }
-
-    const qa = analyzeShot(camera, subjects, {
-      occluderRoots: inst.occluders,
-      minCharacterHeightFrac: 0.14,
-      minFacingDot: -0.35,
-    });
     qaResults.push({ id: cut.id, label: cut.label, ok: qa.ok, issues: qa.issues.map((i) => `${i.code}:${i.severity}`) });
-
-    composer.render(renderer, inst.scene, camera, 1.85, 0.12);
 
     const col = idx % cols;
     const row = Math.floor(idx / cols);
     const x = pad + col * (cw + gap);
     const y = hh + row * (lh + ch + gap);
 
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = 'bold 14px sans-serif';
     ctx.fillStyle = qa.ok ? '#4CE09A' : '#F59E0B';
-    ctx.fillText(`${cut.label}`, x, y + 24);
-    ctx.drawImage(glCanvas, x, y + lh, cw, ch);
+    ctx.fillText(cut.label, x, y + 24);
+    ctx.drawImage(outCanvas, x, y + lh, cw, ch);
     ctx.strokeStyle = qa.ok ? '#22C55E' : '#F59E0B';
     ctx.lineWidth = 3;
     ctx.strokeRect(x, y + lh, cw, ch);
 
-    // QA badge
     ctx.fillStyle = qa.ok ? 'rgba(22, 101, 52, 0.9)' : 'rgba(180, 83, 9, 0.9)';
-    ctx.fillRect(x + 8, y + lh + 8, 120, 26);
+    ctx.fillRect(x + 8, y + lh + 8, 122, 26);
     ctx.font = 'bold 13px monospace';
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(qa.ok ? 'QA: PASS' : `QA: ${qa.issues.length} warn`, x + 16, y + lh + 26);
   });
 
   const passCount = qaResults.filter((r) => r.ok).length;
-  window.__QA_SUMMARY__ = { passCount, total: qaResults.length, cuts: qaResults };
+  window.__QA_SUMMARY__ = {
+    passCount,
+    total: qaResults.length,
+    auditJ2: window.__AUDIT_J2__ || null,
+    cuts: qaResults,
+  };
 
-  ctx.font = 'bold 34px sans-serif';
+  ctx.font = 'bold 32px sans-serif';
   ctx.fillStyle = '#FAF5EC';
-  ctx.fillText(`PLANCHE MONTAGE 10 PLANS (18s) · DIRECTOR QA : ${passCount}/${qaResults.length} PASS`, pad, 56);
-
+  ctx.fillText(
+    `JALON 2 · BAL DE PROMO (18s VOIX RÉELLE :8005) · DIRECTOR QA : ${passCount}/${qaResults.length} PASS`,
+    pad,
+    56
+  );
   return sheet.toDataURL('image/png');
 };
 
 async function init() {
-  const resp = await fetch('/polyfork/scenes_compiled.json');
-  SCENES_DATA = await resp.json();
+  const [scResp, wResp] = await Promise.all([
+    fetch('/polyfork/scenes_compiled.json'),
+    fetch('/data/bal_promo_words_18s.json'),
+  ]);
+  SCENES_DATA = await scResp.json();
+  WORDS = await wResp.json();
 
   ROOMS.classroom = buildRoom(SCENES_DATA.classroom);
   ROOMS.bedroom = buildRoom(SCENES_DATA.bedroom);
 
-  CHAR_A = await loadVrmActor('/characters/lyceenne_uniforme.vrm', 'lyceenne_uniforme', 'Lycéenne');
-  CHAR_B = await loadVrmActor('/characters/garcon_tshirt_blanc.vrm', 'garcon_tshirt_blanc', 'Garçon');
+  // Load 3 VRM actors using Choice #1 (Native MToon outline ONLY, excluded from post-outline)
+  [LINA, HARCELEUR, MAMAN, GESTURES] = await Promise.all([
+    loadVrmActor('/characters/lyceenne_uniforme.vrm', 'lina', 'Lina', { outlineMode: 'native' }),
+    loadVrmActor('/characters/garcon_tshirt_blanc.vrm', 'harceleur', 'Harceleur', { outlineMode: 'native' }),
+    loadVrmActor('/characters/maman_natalie.vrm', 'maman', 'Maman', { outlineMode: 'native' }),
+    loadVrmaGestureLibrary(['crossed_arms_annoyed', 'head_shake_no', 'excited_wave', 'shock_recoil']),
+  ]);
 
   HAND_PHONE = createSlopSmartphoneProp();
   HAND_PHONE.visible = false;
 
-  FACIAL_A = createFacialTrack({
+  FACIAL_LINA = createFacialTrack({
+    actorId: 'lina',
     duration: 18.0,
-    seed: 'lyceenne_phase2',
+    seed: 'lina_bal_promo',
+    words: WORDS,
+    dialogueSpans: DIALOGUE_SPANS,
     emotionBeats: [
-      { start: 0.0, end: 3.6, emotion: 'happy', intensity: 0.85 },
-      { start: 3.6, end: 5.3, emotion: 'neutral', intensity: 0.3 },
-      { start: 5.3, end: 6.7, emotion: 'shock', intensity: 0.95 },
-      { start: 6.7, end: 9.0, emotion: 'worried', intensity: 0.90 },
-      { start: 9.0, end: 11.2, emotion: 'annoyed', intensity: 0.70 },
-      { start: 11.2, end: 12.9, emotion: 'worried', intensity: 0.85 },
-      { start: 12.9, end: 15.0, emotion: 'shock', intensity: 0.95 },
-      { start: 15.0, end: 18.0, emotion: 'sad', intensity: 0.78 },
-    ],
-    speechSegments: [
-      { start: 2.0, end: 3.6, text: 'Salut ! Tu as vu le message de ce matin ?', loudness: 0.82 },
-      { start: 5.7, end: 7.0, text: 'Attends, quoi ? Mais je n ai rien fait !', loudness: 0.90 },
-      { start: 11.2, end: 12.8, text: 'Allo ? Dis-moi que c est une blague...', loudness: 0.80 },
-      { start: 13.4, end: 14.6, text: 'Oh non... c est impossible !', loudness: 0.85 },
+      { start: 0.0, end: 2.5, emotion: 'worried', intensity: 0.75 },
+      { start: 5.5, end: 10.4, emotion: 'happy_star', intensity: 0.95 },
     ],
   });
 
-  FACIAL_B = createFacialTrack({
+  FACIAL_HARCELEUR = createFacialTrack({
+    actorId: 'harceleur',
     duration: 18.0,
-    seed: 'garcon_phase2',
+    seed: 'harceleur_bal_promo',
+    words: WORDS,
+    dialogueSpans: DIALOGUE_SPANS,
     emotionBeats: [
-      { start: 0.0, end: 3.4, emotion: 'neutral', intensity: 0.2 },
-      { start: 3.4, end: 6.0, emotion: 'angry', intensity: 0.95 },
-      { start: 6.0, end: 9.0, emotion: 'annoyed', intensity: 0.88 },
+      { start: 0.0, end: 4.5, emotion: 'angry', intensity: 0.92 },
     ],
-    speechSegments: [
-      { start: 3.7, end: 5.4, text: 'Ne fais pas l innocente ! Tout le monde a vu la photo !', loudness: 0.95 },
-      { start: 7.4, end: 8.8, text: 'Regarde ton telephone ce soir.', loudness: 0.82 },
+  });
+
+  FACIAL_MAMAN = createFacialTrack({
+    actorId: 'maman',
+    duration: 18.0,
+    seed: 'maman_bal_promo',
+    words: WORDS,
+    dialogueSpans: DIALOGUE_SPANS,
+    emotionBeats: [
+      { start: 3.8, end: 11.80, emotion: 'worried', intensity: 0.85 },
+      { start: 11.80, end: 13.6, emotion: 'shock', intensity: 0.96 },
+      { start: 13.6, end: 18.0, emotion: 'determined', intensity: 0.90 },
     ],
   });
 

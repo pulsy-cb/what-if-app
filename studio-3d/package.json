@@ -6,7 +6,8 @@
   "scripts": {
     "physics": "node src/physics.mjs",
     "build": "esbuild src/main.js --bundle --format=esm --outfile=dist/bundle.js",
-    "build:preview": "esbuild src/preview-chars.js --bundle --format=esm --outfile=dist/preview-chars.js"
+    "build:preview": "esbuild src/preview-chars.js --bundle --format=esm --outfile=dist/preview-chars.js",
+    "build:outline-preview": "esbuild src/preview-server-outline.js --bundle --format=esm --outfile=dist/preview-server-outline.js"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

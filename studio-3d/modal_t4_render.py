@@ -352,6 +352,14 @@ def _zip_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, extra_files: 
             cat = chars_dir / "catalog.json"
             if cat.is_file():
                 zf.write(cat, "characters/catalog.json")
+        gest_dir = studio_dir / "gestures"
+        if gest_dir.is_dir():
+            for vrma in sorted(gest_dir.glob("*.vrma")):
+                zf.write(vrma, f"gestures/{vrma.name}")
+        data_dir = studio_dir / "data"
+        if data_dir.is_dir():
+            for jf in sorted(data_dir.glob("*.json")):
+                zf.write(jf, f"data/{jf.name}")
     return buf.getvalue()
 
 
@@ -389,6 +397,71 @@ def main(
             (dest_dir / fname).write_bytes(b)
             (art_dir / fname).write_bytes(b)
             print("Saved:", dest_dir / fname)
+        return
+
+    if mode == "outline-preview":
+        z = _zip_bundle(
+            studio_dir,
+            chars_dir,
+            ["preview-server-outline.html", "dist/preview-server-outline.js", "polyfork/scenes_compiled.json"],
+        )
+        print(f"Uploading outline-preview bundle ({len(z)/1e6:.2f} MB) to Modal T4...")
+        res = render_sheets_remote.remote(
+            z,
+            "preview-server-outline.html",
+            [("04-comparatif-outline-serveur-vrm.png", "() => window.renderOutlineComparison()")],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        if res.get("char_meta"):
+            print("OUTLINE META:", json.dumps(res["char_meta"], indent=2))
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        for fname, b in res["files"].items():
+            (dest_dir / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_dir / fname)
+        return
+
+    if mode == "jalon2-sheets":
+        dest_j2 = repo_root / "data" / "demos-nouveau-style" / "phase2-jalon2-storytime-t4"
+        dest_j2.mkdir(parents=True, exist_ok=True)
+        z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
+        print(f"Uploading Jalon 2 studio bundle ({len(z)/1e6:.2f} MB) to Modal T4...")
+        res = render_sheets_remote.remote(
+            z,
+            "index.html",
+            [
+                ("01-jalon2-verifications-cles.png", "() => window.renderJalon2ChecksSheet()"),
+                ("02-jalon2-planche-11-plans-qa.png", "() => window.renderJalon2MontageSheet()"),
+            ],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        if res.get("qa_summary"):
+            print("QA & AUDIT SUMMARY:", json.dumps(res["qa_summary"], indent=2))
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        for fname, b in res["files"].items():
+            (dest_j2 / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_j2 / fname)
+        return
+
+    if mode == "jalon2-video":
+        dest_j2 = repo_root / "data" / "demos-nouveau-style" / "phase2-jalon2-storytime-t4"
+        dest_j2.mkdir(parents=True, exist_ok=True)
+        z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
+        audio_bytes = pathlib.Path(audio).read_bytes() if audio and pathlib.Path(audio).is_file() else None
+        print(f"Uploading Jalon 2 video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({frames} frames @ {fps}fps)...")
+        res = render_video_remote.remote(z, "index.html", frames, fps, audio_bytes)
+        print(
+            f"WebGL renderer: {res['webgl_renderer']} | render: {res['render_s']}s ({res['fps_achieved']} fps) | total: {res['total_s']}s"
+        )
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        out_name = "03-demo-jalon2-bal-promo-vrm-t4-9x16.mp4"
+        (dest_j2 / out_name).write_bytes(res["mp4"])
+        (art_dir / out_name).write_bytes(res["mp4"])
+        print("Saved:", dest_j2 / out_name)
         return
 
     if mode == "sheets":

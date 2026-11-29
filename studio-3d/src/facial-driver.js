@@ -1,18 +1,24 @@
 import { naturalBlinks } from '../vendor/text-to-vrma/facialPerformance.js';
 
-const ALL_PRESETS = ['happy', 'angry', 'sad', 'relaxed', 'surprised', 'neutral', 'blink', 'aa', 'ih', 'ou', 'ee', 'oh'];
+const ALL_PRESETS = [
+  'happy', 'angry', 'sad', 'relaxed', 'surprised', 'neutral',
+  'star_eyes', 'cat_smile',
+  'blink', 'aa', 'ih', 'ou', 'ee', 'oh',
+];
 
 const EMOTION_RECIPES = {
   neutral: { neutral: 0.0 },
   happy: { happy: 0.78 },
-  smile: { happy: 0.48 },
+  happy_star: { happy: 0.35, surprised: 0.10 },
+  smile: { happy: 0.45 },
   angry: { angry: 0.85 },
+  determined: { angry: 0.48 },
   annoyed: { angry: 0.52, sad: 0.16 },
   sad: { sad: 0.78 },
   surprised: { surprised: 0.88 },
-  shock: { surprised: 0.95 },
+  shock: { surprised: 0.72 },
   fear: { sad: 0.45, surprised: 0.38 },
-  worried: { sad: 0.42, surprised: 0.18 },
+  worried: { sad: 0.44, angry: 0.18 },
   relaxed: { relaxed: 0.62 },
 };
 
@@ -35,39 +41,71 @@ function evalKeys(keys, t) {
   return 0;
 }
 
-/**
- * Convert French speech text into VRM vowel visemes (aa, ih, ou, ee, oh) with natural syllable pacing.
- */
-function frenchSpeechVisemes(text) {
-  const clean = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const out = [];
-  for (const word of clean.split(/([\s,.!?;:'"-]+)/)) {
-    if (/^[\s,.!?;:'"-]+$/.test(word)) {
-      const pause = /[.!?]/.test(word) ? 1.8 : /[,;:]/.test(word) ? 1.0 : 0.35;
-      out.push({ mouth: null, beats: pause });
-      continue;
-    }
-    const groups = word.match(/(?:eau|au|ou|eu|ai|ei|oi|[aeiouy])/g) || [];
-    for (const g of groups) {
-      let mouth = 'aa';
-      if (g === 'ou' || g === 'u') mouth = 'ou';
-      else if (g === 'o' || g === 'au' || g === 'eau' || g === 'oi') mouth = 'oh';
-      else if (g === 'i' || g === 'y') mouth = 'ih';
-      else if (g === 'e' || g === 'eu' || g === 'ai' || g === 'ei') mouth = 'ee';
-      else mouth = 'aa';
-      out.push({ mouth, beats: 1.0 });
-    }
-  }
-  return out;
+function frenchWordVowels(word) {
+  const clean = String(word || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const groups = clean.match(/(?:eau|au|ou|eu|ai|ei|oi|[aeiouy])/g) || [];
+  return groups.map((g) => {
+    if (g === 'ou' || g === 'u') return 'ou';
+    if (g === 'o' || g === 'au' || g === 'eau' || g === 'oi') return 'oh';
+    if (g === 'i' || g === 'y') return 'ih';
+    if (g === 'e' || g === 'eu' || g === 'ai' || g === 'ei') return 'ee';
+    return 'aa';
+  });
 }
 
-export function createFacialTrack({ duration = 18.0, seed = 'actor', emotionBeats = [], speechSegments = [] } = {}) {
+/**
+ * STRICT dialogue-only word-level lip-sync builder.
+ * Mouth visemes are generated EXCLUSIVELY for words inside `dialogueSpans` whose `speaker === actorId`.
+ * During narrator voice-over (`speaker !== actorId`), mouth weights are strictly 0.000!
+ */
+export function buildStrictDialogueLipSync(words = [], dialogueSpans = [], actorId = '') {
+  const mouthTracks = {};
+  const mySpans = dialogueSpans.filter((sp) => sp.speaker === actorId);
+  if (!mySpans.length || !words.length) return { mouthTracks, mySpans };
+
+  const pushMouth = (name, t, w) => {
+    (mouthTracks[name] ??= [{ t: 0, w: 0 }]).push({ t, w });
+  };
+
+  for (const wObj of words) {
+    const mid = (wObj.s + wObj.e) * 0.5;
+    const span = mySpans.find((sp) => mid >= sp.start && mid <= sp.end);
+    if (!span) continue; // Narrator or another character -> strictly silent!
+
+    const vowels = frenchWordVowels(wObj.w);
+    if (!vowels.length) continue;
+    const dur = Math.max(0.06, wObj.e - wObj.s);
+    const step = dur / vowels.length;
+    const loud = span.loudness ?? 0.85;
+    vowels.forEach((v, idx) => {
+      const t0 = wObj.s + idx * step;
+      pushMouth(v, Math.max(0, t0 - 0.01), 0);
+      pushMouth(v, t0 + step * 0.45, loud);
+      pushMouth(v, t0 + step * 0.95, 0);
+    });
+  }
+
+  for (const [name, keys] of Object.entries(mouthTracks)) {
+    keys.sort((a, b) => a.t - b.t);
+    keys.push({ t: 999, w: 0 });
+  }
+  return { mouthTracks, mySpans };
+}
+
+export function createFacialTrack({
+  actorId = 'actor',
+  duration = 18.0,
+  seed = 'actor',
+  emotionBeats = [],
+  words = [],
+  dialogueSpans = [],
+} = {}) {
   const emotionAt = (t) => {
     const weights = {};
     for (const b of emotionBeats) {
       if (t < b.start || t > b.end) continue;
-      const fadeIn = Math.min(0.28, (b.end - b.start) * 0.25);
-      const fadeOut = Math.min(0.28, (b.end - b.start) * 0.25);
+      const fadeIn = Math.min(0.24, (b.end - b.start) * 0.22);
+      const fadeOut = Math.min(0.24, (b.end - b.start) * 0.22);
       const env = smoothstep(b.start, b.start + fadeIn, t) * (1 - smoothstep(b.end - fadeOut, b.end, t));
       const recipe = EMOTION_RECIPES[b.emotion] || { [b.emotion]: b.weight ?? 0.75 };
       const scale = b.intensity ?? 1.0;
@@ -78,44 +116,20 @@ export function createFacialTrack({ duration = 18.0, seed = 'actor', emotionBeat
     return weights;
   };
 
-  // Precompute natural organic blinks from text-to-vrma, suppressed when surprised > 0.45
   const blinkKeys = naturalBlinks(duration, {
     seed,
     suppressAt: (t) => (emotionAt(t).surprised || 0) > 0.45,
   });
 
-  // Precompute French lip-sync keyframes
-  const mouthTracks = {};
-  const pushMouth = (name, t, w) => {
-    (mouthTracks[name] ??= [{ t: 0, w: 0 }]).push({ t, w });
-  };
-  for (const seg of speechSegments) {
-    const visemes = frenchSpeechVisemes(seg.text || '');
-    if (!visemes.length) continue;
-    const totalBeats = visemes.reduce((s, v) => s + v.beats, 0);
-    const span = Math.max(0.25, seg.end - seg.start);
-    const beatDur = span / Math.max(1, totalBeats);
-    const loud = seg.loudness ?? 0.78;
-    let cur = seg.start;
-    for (const v of visemes) {
-      const len = v.beats * beatDur;
-      if (v.mouth) {
-        pushMouth(v.mouth, cur, 0);
-        pushMouth(v.mouth, cur + len * 0.42, Math.min(1, loud));
-        pushMouth(v.mouth, cur + len * 0.92, 0);
-      }
-      cur += len;
-    }
-  }
-  for (const [name, keys] of Object.entries(mouthTracks)) {
-    keys.push({ t: duration, w: 0 });
-    keys.sort((a, b) => a.t - b.t);
-  }
+  const { mouthTracks, mySpans } = buildStrictDialogueLipSync(words, dialogueSpans, actorId);
 
   return {
+    isAuthorizedToSpeak(tSec) {
+      return mySpans.some((sp) => tSec >= sp.start - 0.02 && tSec <= sp.end + 0.02);
+    },
     apply(vrm, tSec) {
       const em = vrm.expressionManager;
-      if (!em) return { speakingEnergy: 0 };
+      if (!em) return { speakingEnergy: 0, mouthOpen: 0, authorized: false };
 
       for (const p of ALL_PRESETS) {
         try { em.setValue(p, 0); } catch {}
@@ -131,23 +145,23 @@ export function createFacialTrack({ duration = 18.0, seed = 'actor', emotionBeat
         try { em.setValue('blink', blinkW); } catch {}
       }
 
+      const authorized = mySpans.some((sp) => tSec >= sp.start - 0.02 && tSec <= sp.end + 0.02);
+      let mouthOpen = 0;
       let speakingEnergy = 0;
-      for (const [mName, keys] of Object.entries(mouthTracks)) {
-        const w = evalKeys(keys, tSec);
-        if (w > 0.001) {
-          try { em.setValue(mName, w); } catch {}
-          if (w > speakingEnergy) speakingEnergy = w;
-        }
-      }
 
-      // Also check if currently inside any speech segment for body gesture energy
-      for (const seg of speechSegments) {
-        if (tSec >= seg.start && tSec <= seg.end) {
-          speakingEnergy = Math.max(speakingEnergy, seg.loudness ?? 0.7);
+      if (authorized) {
+        for (const [mName, keys] of Object.entries(mouthTracks)) {
+          const w = evalKeys(keys, tSec);
+          if (w > 0.001) {
+            try { em.setValue(mName, w); } catch {}
+            if (w > mouthOpen) mouthOpen = w;
+          }
         }
+        speakingEnergy = Math.max(mouthOpen, 0.55);
       }
+      // Strictly 0 mouth weights outside authorized dialogue spans!
 
-      return { speakingEnergy, emo };
+      return { speakingEnergy, mouthOpen, authorized, emo };
     },
   };
 }
