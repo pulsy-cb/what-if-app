@@ -4,10 +4,16 @@ services:
   studio-3d:
     image: node:24-slim
     working_dir: /app/studio-3d
-    command: ["npx", "http-server", ".", "-a", "127.0.0.1", "-p", "3105", "-c-1"]
+    command: ["node", "server.mjs"]
+    environment:
+      - STUDIO3D_HOST=0.0.0.0
+      - STUDIO3D_PORT=3105
+      - STUDIO3D_CHARS_DIR=/app/data/characters
+      - STUDIO3D_EPISODES_DIR=/app/data/episodes-3d
     ports:
       - "127.0.0.1:3105:3105"
     volumes:
       - .:/app/studio-3d
-      - ../../../data/characters:/app/studio-3d/characters:ro
+      - ../../../data/characters:/app/data/characters:ro
+      - ../../../data/episodes-3d:/app/data/episodes-3d
     restart: unless-stopped

@@ -36,11 +36,12 @@ const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, pr
 renderer.setSize(RW, RH, false);
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-const composer = createOutlineComposer(RW, RH);
+const composer = createOutlineComposer(RW, RH, renderer);
 const camera = new THREE.PerspectiveCamera(40, RW / RH, 0.08, 60);
 
 let SCENES_DATA = null;
@@ -100,9 +101,11 @@ function buildRoom(roomData) {
   key.shadow.normalBias = 0.012;
   key.shadow.radius = 2.6;
 
-  const rim = new THREE.DirectionalLight(0xdfe8ff, 0.65);
+  const rim = new THREE.DirectionalLight(0xdfeaff, 0.48);
   rim.position.set(-3.0, 2.8, -3.0);
-  scene.add(hemi, key, rim);
+  const fill = new THREE.DirectionalLight(0xf6f8ff, 0.42);
+  fill.position.set(-2.4, 2.6, 2.8);
+  scene.add(hemi, key, rim, fill);
 
   const shell = buildRoomShell(roomData.size[0], roomData.size[1], 2.85, roomData.shell);
   scene.add(shell);
@@ -132,7 +135,7 @@ function buildRoom(roomData) {
   let nightLights = [];
   let lampGlowMeshes = [];
   if (roomData.name === 'bedroom') {
-    const p1 = new THREE.PointLight(0xffcf96, 0, 3.8, 1.6);
+    const p1 = new THREE.PointLight(0xffcf96, 0, 5.0, 1.35);
     const lamp = refs.table_lamp;
     if (lamp) {
       p1.position.set(lamp.position.x, lamp.position.y + 0.36, lamp.position.z + 0.16);
@@ -143,10 +146,10 @@ function buildRoom(roomData) {
         }
       });
     }
-    const p2 = new THREE.PointLight(0xffd6a4, 0, 4.4, 1.5);
+    const p2 = new THREE.PointLight(0xffd6a4, 0, 5.5, 1.35);
     const fl = refs.floor_lamp;
     if (fl) p2.position.set(fl.position.x - 0.32, fl.position.y + 1.48, fl.position.z - 0.14);
-    const p3 = new THREE.PointLight(0x88dcff, 0, 2.2, 1.8);
+    const p3 = new THREE.PointLight(0x88dcff, 0, 3.2, 1.45);
     const lap = refs.laptop;
     if (lap) p3.position.set(lap.position.x + 0.14, lap.position.y + 0.18, lap.position.z);
     scene.add(p1, p2, p3);
@@ -154,21 +157,22 @@ function buildRoom(roomData) {
   }
 
   const byId = Object.fromEntries(roomData.items.map((it) => [it.id, it]));
-  return { scene, hemi, key, rim, shell, refs, byId, occluders, nightLights, lampGlowMeshes, data: roomData };
+  return { scene, hemi, key, rim, fill, shell, refs, byId, occluders, nightLights, lampGlowMeshes, data: roomData };
 }
 
 function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
   const glass = inst.shell.getObjectByName('windowGlass');
   if (lightingMode === 'day') {
-    inst.scene.background.setHex(0xdff0fa);
+    inst.scene.background.setHex(0xe6f4fc);
     inst.hemi.color.setHex(0xffffff);
-    inst.hemi.groundColor.setHex(0xb8b0a4);
+    inst.hemi.groundColor.setHex(0xd4ccc0);
     inst.hemi.intensity = 1.05;
-    inst.key.color.setHex(0xfff6ea);
-    inst.key.intensity = 1.95;
-    inst.rim.color.setHex(0xdfe8ff);
-    inst.rim.intensity = 0.65;
-    if (glass) glass.material.color.setHex(0xbfe6ff);
+    inst.key.color.setHex(0xfff8ee);
+    inst.key.intensity = 1.45;
+    inst.rim.color.setHex(0xdfeaff);
+    inst.rim.intensity = 0.48;
+    if (inst.fill) { inst.fill.color.setHex(0xf6f8ff); inst.fill.intensity = 0.42; }
+    if (glass) glass.material.color.setHex(0xccecff);
     inst.nightLights.forEach((l) => (l.intensity = 0));
     inst.lampGlowMeshes.forEach((m) => {
       if (m.material && !Array.isArray(m.material)) {
@@ -177,15 +181,16 @@ function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
       }
     });
   } else if (lightingMode === 'afternoon') {
-    inst.scene.background.setHex(0xf4eadc);
-    inst.hemi.color.setHex(0xfff9f0);
-    inst.hemi.groundColor.setHex(0xb8ada0);
+    inst.scene.background.setHex(0xf8f0e2);
+    inst.hemi.color.setHex(0xfffbf4);
+    inst.hemi.groundColor.setHex(0xd4c7b8);
     inst.hemi.intensity = 1.02;
-    inst.key.color.setHex(0xffeed6);
-    inst.key.intensity = 1.88;
-    inst.rim.color.setHex(0xdce6ff);
-    inst.rim.intensity = 0.65;
-    if (glass) glass.material.color.setHex(0xffe7c4);
+    inst.key.color.setHex(0xfff0d8);
+    inst.key.intensity = 1.40;
+    inst.rim.color.setHex(0xdce8ff);
+    inst.rim.intensity = 0.46;
+    if (inst.fill) { inst.fill.color.setHex(0xfff5e8); inst.fill.intensity = 0.40; }
+    if (glass) glass.material.color.setHex(0xffebd0);
     inst.nightLights.forEach((l) => (l.intensity = 0));
     inst.lampGlowMeshes.forEach((m) => {
       if (m.material && !Array.isArray(m.material)) {
@@ -194,27 +199,28 @@ function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
       }
     });
   } else {
-    const cBg = new THREE.Color(0xf4eadc).lerp(new THREE.Color(0x0d152b), nightMix);
-    const cHemi = new THREE.Color(0xfff9f0).lerp(new THREE.Color(0x6478b0), nightMix);
-    const cHemiG = new THREE.Color(0xb8ada0).lerp(new THREE.Color(0x252b3d), nightMix);
-    const cKey = new THREE.Color(0xffeed6).lerp(new THREE.Color(0x9db6ea), nightMix);
+    const cBg = new THREE.Color(0xf8f0e2).lerp(new THREE.Color(0x1a2648), nightMix);
+    const cHemi = new THREE.Color(0xfffbf4).lerp(new THREE.Color(0x92ace6), nightMix);
+    const cHemiG = new THREE.Color(0xd4c7b8).lerp(new THREE.Color(0x455175), nightMix);
+    const cKey = new THREE.Color(0xfff0d8).lerp(new THREE.Color(0xb6d0ff), nightMix);
     inst.scene.background.copy(cBg);
     inst.hemi.color.copy(cHemi);
     inst.hemi.groundColor.copy(cHemiG);
-    inst.hemi.intensity = 1.02 - 0.30 * nightMix;
+    inst.hemi.intensity = 1.02 - 0.34 * nightMix;
     inst.key.color.copy(cKey);
-    inst.key.intensity = 1.88 - 1.36 * nightMix;
-    inst.rim.intensity = 0.65 - 0.30 * nightMix;
-    if (glass) glass.material.color.copy(new THREE.Color(0xffe7c4).lerp(new THREE.Color(0x162447), nightMix));
+    inst.key.intensity = 1.40 - 0.78 * nightMix;
+    inst.rim.intensity = 0.46 - 0.04 * nightMix;
+    if (inst.fill) { inst.fill.color.setHex(0xd8e4ff); inst.fill.intensity = 0.40 - 0.10 * nightMix; }
+    if (glass) glass.material.color.copy(new THREE.Color(0xffebd0).lerp(new THREE.Color(0x243a6b), nightMix));
     if (inst.nightLights.length >= 3) {
-      inst.nightLights[0].intensity = nightMix * 0.90;
-      inst.nightLights[1].intensity = nightMix * 1.10;
-      inst.nightLights[2].intensity = nightMix * 0.65;
+      inst.nightLights[0].intensity = nightMix * 1.85;
+      inst.nightLights[1].intensity = nightMix * 2.15;
+      inst.nightLights[2].intensity = nightMix * 1.05;
     }
     inst.lampGlowMeshes.forEach((m) => {
       if (m.material && !Array.isArray(m.material)) {
         m.material.emissive.setHex(0xffd296);
-        m.material.emissiveIntensity = 0.28 * nightMix;
+        m.material.emissiveIntensity = 0.45 * nightMix;
       }
     });
   }

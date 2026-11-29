@@ -193,3 +193,155 @@ export function drawSyncedSubtitles(ctx, words, tSec, W, H, isDialogue = false) 
   ctx.fillText(text, W / 2, y);
   ctx.restore();
 }
+
+/**
+ * Generic data-driven 2D overlay renderer for episode_3d.json cuts.
+ * Supports: { type: "notif", header, title, subtitle, badge },
+ *           { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] },
+ *           { type: "title_card", title, subtitle }
+ */
+export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
+  if (!spec || typeof spec !== 'object') return;
+  const isLandscape = W > H;
+
+  if (spec.type === 'notif') {
+    const pop = easeOutBack((tSec - cutStartSec) / 0.28);
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.50)';
+    ctx.fillRect(0, 0, W, H);
+
+    const cardW = isLandscape ? Math.min(880, W * 0.56) : W * 0.84;
+    const cardH = 330;
+    ctx.translate(W / 2, H * 0.44);
+    ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 32;
+    ctx.fillStyle = '#F8FAFC';
+    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = spec.accent || '#6D28D9';
+    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, 74, 36);
+    ctx.fill();
+    ctx.fillRect(-cardW / 2, -cardH / 2 + 40, cardW, 34);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(spec.header || 'NOTIFICATION'), -cardW / 2 + 34, -cardH / 2 + 48);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 40px sans-serif';
+    ctx.fillText(String(spec.title || ''), -cardW / 2 + 34, -cardH / 2 + 150);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '30px sans-serif';
+    ctx.fillText(String(spec.subtitle || ''), -cardW / 2 + 34, -cardH / 2 + 204);
+
+    if (spec.badge) {
+      ctx.fillStyle = '#EDE9FE';
+      roundRect(ctx, -cardW / 2 + 34, -cardH / 2 + 236, Math.min(cardW - 68, 420), 56, 28);
+      ctx.fill();
+      ctx.fillStyle = '#5B21B6';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText(String(spec.badge), -cardW / 2 + 56, -cardH / 2 + 274);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (spec.type === 'chat') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 12, 22, 0.68)';
+    ctx.fillRect(0, 0, W, H);
+
+    const phoneW = isLandscape ? Math.min(760, W * 0.46) : W * 0.80;
+    const phoneH = isLandscape ? H * 0.78 : H * 0.62;
+    const px = (W - phoneW) / 2;
+    const py = isLandscape ? H * 0.08 : H * 0.14;
+
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 40;
+    ctx.fillStyle = '#111827';
+    roundRect(ctx, px - 18, py - 18, phoneW + 36, phoneH + 36, 56);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = '#F1F5F9';
+    roundRect(ctx, px, py, phoneW, phoneH, 42);
+    ctx.fill();
+
+    ctx.fillStyle = '#1E293B';
+    roundRect(ctx, px, py, phoneW, 130, 42);
+    ctx.fill();
+    ctx.fillRect(px, py + 76, phoneW, 54);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(spec.groupTitle || 'Messages'), px + 36, py + 66);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '24px sans-serif';
+    ctx.fillText(String(spec.members || ''), px + 36, py + 108);
+
+    const toneStyles = {
+      normal: { color: '#FFFFFF', txtColor: '#0F172A', border: null },
+      alert:  { color: '#FEE2E2', txtColor: '#991B1B', border: '#EF4444' },
+      warn:   { color: '#FEF3C7', txtColor: '#92400E', border: '#F59E0B' },
+    };
+
+    let curY = py + 168;
+    for (const m of (spec.messages || [])) {
+      const atSec = m.at ?? cutStartSec;
+      if (tSec < atSec) continue;
+      const st = toneStyles[m.tone] || toneStyles.normal;
+      const pop = easeOutBack((tSec - atSec) / 0.24);
+      ctx.save();
+      ctx.translate(px + 32, curY);
+      ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(String(m.sender || ''), 8, 22);
+
+      const bw = phoneW - 64;
+      const bh = 104;
+      ctx.fillStyle = st.color;
+      roundRect(ctx, 0, 32, bw, bh, 24);
+      ctx.fill();
+      if (st.border) {
+        ctx.strokeStyle = st.border;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      ctx.fillStyle = st.txtColor;
+      ctx.font = 'bold 30px sans-serif';
+      ctx.fillText(String(m.text || ''), 22, 94);
+      ctx.restore();
+      curY += 168;
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (spec.type === 'title_card') {
+    const pop = easeOutBack((tSec - cutStartSec) / 0.30);
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.56)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.translate(W / 2, H * 0.46);
+    ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 72px sans-serif';
+    ctx.fillText(String(spec.title || ''), 0, 0);
+    if (spec.subtitle) {
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 36px sans-serif';
+      ctx.fillText(String(spec.subtitle), 0, 68);
+    }
+    ctx.restore();
+  }
+}

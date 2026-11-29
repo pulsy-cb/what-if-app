@@ -78,7 +78,7 @@ export function createContactShadowTexture() {
   return tex;
 }
 
-export function addContactShadow(footprintX, footprintZ, opacity = 0.20) {
+export function addContactShadow(footprintX, footprintZ, opacity = 0.14) {
   const mat = new THREE.MeshBasicMaterial({
     map: createContactShadowTexture(),
     transparent: true,
@@ -190,11 +190,15 @@ export function buildRoomShell(W, D, H, { wallColor, floorColor, trimColor, wind
   return grp;
 }
 
-export function createOutlineComposer(rw, rh) {
+export function createOutlineComposer(rw, rh, renderer = null) {
+  const supportsHalfFloat = !!(
+    renderer?.extensions?.has?.('EXT_color_buffer_float') ||
+    renderer?.extensions?.has?.('EXT_color_buffer_half_float')
+  );
   const colorRT = new THREE.WebGLRenderTarget(rw, rh, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
-    type: THREE.UnsignedByteType,
+    type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
   });
   const normalRT = new THREE.WebGLRenderTarget(rw, rh, {
     minFilter: THREE.NearestFilter,
@@ -270,14 +274,15 @@ export function createOutlineComposer(rw, rh) {
   }
 
   const postMat = new THREE.ShaderMaterial({
+    toneMapped: true,
     uniforms: {
       tColor: { value: colorRT.texture },
       tNormal: { value: normalRT.texture },
       tDepth: { value: normalRT.depthTexture },
       uRes: { value: new THREE.Vector2(rw, rh) },
       uThickness: { value: 1.85 },
-      uInkColor: { value: new THREE.Color(0x261e22) },
-      uCelStrength: { value: 0.16 },
+      uInkColor: { value: new THREE.Color(0x2d2428) },
+      uCelStrength: { value: 0.12 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -298,47 +303,51 @@ export function createOutlineComposer(rw, rh) {
       varying vec2 vUv;
 
       void main() {
-        vec3 col = texture2D(tColor, vUv).rgb;
+        vec3 col = max(texture2D(tColor, vUv).rgb, vec3(0.0));
 
-        // Subtle luminance-only 5-step cel softening that preserves exact RGB hue/saturation
-        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        if (uCelStrength > 0.001 && lum > 1e-4) {
-          float celLum = floor(lum * 5.0 + 0.5) / 5.0;
-          vec3 celCol = col * (celLum / lum);
-          col = mix(col, clamp(celCol, 0.0, 1.0), uCelStrength);
+        // Subtle luminance-only 5-step cel softening evaluated in perceptual sRGB space
+        if (uCelStrength > 0.001) {
+          vec3 sCol = pow(col, vec3(1.0 / 2.2));
+          float lum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
+          if (lum > 1e-4) {
+            float celLum = floor(lum * 5.0 + 0.5) / 5.0;
+            vec3 celSCol = clamp(sCol * (celLum / lum), 0.0, 1.0);
+            vec3 celLin = pow(celSCol, vec3(2.2));
+            col = mix(col, celLin, uCelStrength);
+          }
         }
 
-        if (uThickness <= 0.01) {
-          gl_FragColor = vec4(col, 1.0);
-          return;
+        vec3 outCol = col;
+        if (uThickness > 0.01) {
+          vec2 px = (1.0 / uRes) * uThickness;
+          vec4 nC = texture2D(tNormal, vUv);
+          vec4 nR = texture2D(tNormal, vUv + vec2(px.x, 0.0));
+          vec4 nL = texture2D(tNormal, vUv - vec2(px.x, 0.0));
+          vec4 nU = texture2D(tNormal, vUv + vec2(0.0, px.y));
+          vec4 nD = texture2D(tNormal, vUv - vec2(0.0, px.y));
+
+          // Alpha=0.0 means mesh is excluded from post-outline (uses its own native MToon outline)
+          float allowOutline = min(nC.a, min(min(nR.a, nL.a), min(nU.a, nD.a)));
+
+          float nDiff = length(nR.rgb - nL.rgb) + length(nU.rgb - nD.rgb);
+          // High threshold so smoothed curved facets never outline internally, only crisp 55+ deg edges
+          float nEdge = smoothstep(0.68, 1.18, nDiff);
+
+          float dR = texture2D(tDepth, vUv + vec2(px.x, 0.0)).r;
+          float dL = texture2D(tDepth, vUv - vec2(px.x, 0.0)).r;
+          float dU = texture2D(tDepth, vUv + vec2(0.0, px.y)).r;
+          float dD = texture2D(tDepth, vUv - vec2(0.0, px.y)).r;
+          float dDiff = (abs(dR - dL) + abs(dU - dD)) * 220.0;
+          float dEdge = smoothstep(0.38, 0.96, dDiff);
+
+          float edge = clamp(max(nEdge * 0.70, dEdge * 0.90), 0.0, 1.0) * allowOutline;
+          vec3 tintedInk = mix(uInkColor, col * 0.28, 0.35);
+          outCol = mix(col, tintedInk, edge * 0.78);
         }
-
-        vec2 px = (1.0 / uRes) * uThickness;
-        vec4 nC = texture2D(tNormal, vUv);
-        vec4 nR = texture2D(tNormal, vUv + vec2(px.x, 0.0));
-        vec4 nL = texture2D(tNormal, vUv - vec2(px.x, 0.0));
-        vec4 nU = texture2D(tNormal, vUv + vec2(0.0, px.y));
-        vec4 nD = texture2D(tNormal, vUv - vec2(0.0, px.y));
-
-        // Alpha=0.0 means mesh is excluded from post-outline (uses its own native MToon outline)
-        float allowOutline = min(nC.a, min(min(nR.a, nL.a), min(nU.a, nD.a)));
-
-        float nDiff = length(nR.rgb - nL.rgb) + length(nU.rgb - nD.rgb);
-        // High threshold so smoothed curved facets never outline internally, only crisp 55+ deg edges
-        float nEdge = smoothstep(0.68, 1.18, nDiff);
-
-        float dR = texture2D(tDepth, vUv + vec2(px.x, 0.0)).r;
-        float dL = texture2D(tDepth, vUv - vec2(px.x, 0.0)).r;
-        float dU = texture2D(tDepth, vUv + vec2(0.0, px.y)).r;
-        float dD = texture2D(tDepth, vUv - vec2(0.0, px.y)).r;
-        float dDiff = (abs(dR - dL) + abs(dU - dD)) * 220.0;
-        float dEdge = smoothstep(0.38, 0.96, dDiff);
-
-        float edge = clamp(max(nEdge * 0.70, dEdge * 0.90), 0.0, 1.0) * allowOutline;
-        vec3 tintedInk = mix(uInkColor, col * 0.30, 0.38);
-        vec3 outCol = mix(col, tintedInk, edge * 0.84);
 
         gl_FragColor = vec4(outCol, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

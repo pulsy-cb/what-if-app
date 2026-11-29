@@ -254,6 +254,8 @@ def render_video_remote(
     total_frames: int = 540,
     fps: int = 30,
     audio_wav: bytes | None = None,
+    render_fn: str = "window.renderVideoFrame",
+    master_lufs: bool = False,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -292,12 +294,16 @@ def render_video_remote(
                         "-i", "-",
                     ]
                     if audio_path:
-                        ff_cmd += ["-i", audio_path, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+                        ff_cmd += ["-i", audio_path, "-map", "0:v", "-map", "1:a"]
+                        if master_lufs:
+                            ff_cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+                        ff_cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
                     ff_cmd += [
                         "-c:v", "libx264",
                         "-pix_fmt", "yuv420p",
                         "-crf", "18",
                         "-preset", "fast",
+                        "-movflags", "+faststart",
                         out_mp4,
                     ]
                     ff = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -306,7 +312,7 @@ def render_video_remote(
                     t_render = time.time()
                     for idx in range(total_frames):
                         data_url = page.evaluate(
-                            "(i) => { window.renderVideoFrame(i); return document.getElementById('out').toDataURL('image/jpeg', 0.94); }",
+                            f"(i) => {{ const r = {render_fn}(i); return typeof r === 'string' ? r : document.getElementById('out').toDataURL('image/jpeg', 0.94); }}",
                             idx,
                         )
                         jpg = base64.b64decode(data_url.split(",", 1)[1])
@@ -363,12 +369,41 @@ def _zip_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, extra_files: 
     return buf.getvalue()
 
 
+def _zip_episode_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, episode_dir: pathlib.Path) -> bytes:
+    ep_json = json.loads((episode_dir / "episode_3d.json").read_text("utf-8"))
+    needed_vrms = {c["vrmFile"] for c in ep_json.get("cast", []) if c.get("vrmFile")}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        for rel in ("episode.html", "dist/episode-runtime.js"):
+            p = studio_dir / rel
+            if p.is_file():
+                zf.write(p, rel)
+        for fname in ("episode_3d.json", "scenes_compiled.json", "words.json"):
+            ep_file = episode_dir / fname
+            if ep_file.is_file():
+                zf.write(ep_file, f"episode/{fname}")
+        if chars_dir.is_dir():
+            for vrm_name in sorted(needed_vrms):
+                vp = chars_dir / vrm_name
+                if vp.is_file():
+                    zf.write(vp, f"characters/{vrm_name}")
+            cat = chars_dir / "catalog.json"
+            if cat.is_file():
+                zf.write(cat, "characters/catalog.json")
+        gest_dir = studio_dir / "gestures"
+        if gest_dir.is_dir():
+            for vrma in sorted(gest_dir.glob("*.vrma")):
+                zf.write(vrma, f"gestures/{vrma.name}")
+    return buf.getvalue()
+
+
 @app.local_entrypoint()
 def main(
     mode: str = "probe",
     frames: int = 540,
     fps: int = 30,
     audio: str = "",
+    episode_dir: str = "",
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = studio_dir.parents[2]  # /home/azy/Musique/2d/what-if-app
@@ -376,6 +411,73 @@ def main(
     dest_dir = repo_root / "data" / "demos-nouveau-style" / "phase2-vrm-polyfork-t4"
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
     dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if mode == "episode-board":
+        if not episode_dir:
+            raise ValueError("--episode-dir is required for mode=episode-board")
+        ep_path = pathlib.Path(episode_dir).resolve()
+        out_dir = ep_path / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        z = _zip_episode_bundle(studio_dir, chars_dir, ep_path)
+        print(f"Uploading episode board bundle ({len(z)/1e6:.2f} MB) to Modal T4...", flush=True)
+        res = render_sheets_remote.remote(
+            z,
+            "episode.html",
+            [("board.png", "() => window.renderEpisodeBoard()")],
+        )
+        board_path = out_dir / "board.png"
+        board_path.write_bytes(res["files"]["board.png"])
+        qa = res.get("qa_summary") or {}
+        qa["webgl_renderer"] = res["webgl_renderer"]
+        qa["elapsed_s"] = res["elapsed_s"]
+        qa["board_path"] = str(board_path)
+        qa["errors"] = res.get("errors") or []
+        (out_dir / "qa_summary.json").write_text(json.dumps(qa, indent=2), encoding="utf-8")
+        print("EPISODE_BOARD_RESULT:" + json.dumps(qa), flush=True)
+        return
+
+    if mode == "episode-render":
+        if not episode_dir:
+            raise ValueError("--episode-dir is required for mode=episode-render")
+        ep_path = pathlib.Path(episode_dir).resolve()
+        ep_json = json.loads((ep_path / "episode_3d.json").read_text("utf-8"))
+        slug = ep_json.get("slug") or ep_path.name
+        ep_fps = int(ep_json.get("fps") or fps)
+        ep_frames = frames if frames > 0 else max(1, round(float(ep_json.get("durationSec") or 18.0) * ep_fps))
+        out_dir = ep_path / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        z = _zip_episode_bundle(studio_dir, chars_dir, ep_path)
+        audio_candidate = pathlib.Path(audio) if audio else (ep_path / "audio.wav")
+        audio_bytes = audio_candidate.read_bytes() if audio_candidate.is_file() else None
+        print(f"Uploading episode video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({ep_frames} frames @ {ep_fps}fps)...", flush=True)
+        res = render_video_remote.remote(
+            z,
+            "episode.html",
+            ep_frames,
+            ep_fps,
+            audio_bytes,
+            "window.renderEpisodeFrame",
+            True,
+        )
+        mp4_path = out_dir / f"{slug}-final.mp4"
+        mp4_path.write_bytes(res["mp4"])
+        report = {
+            "slug": slug,
+            "mp4_path": str(mp4_path),
+            "frames": ep_frames,
+            "fps": ep_fps,
+            "duration_s": round(ep_frames / ep_fps, 2),
+            "has_audio": audio_bytes is not None,
+            "mastered_lufs": -14 if audio_bytes is not None else None,
+            "webgl_renderer": res["webgl_renderer"],
+            "render_s": res["render_s"],
+            "fps_achieved": res["fps_achieved"],
+            "total_s": res["total_s"],
+            "errors": res.get("errors") or [],
+        }
+        (out_dir / "render_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print("EPISODE_RENDER_RESULT:" + json.dumps(report), flush=True)
+        return
 
     if mode == "probe":
         res = probe_gpu.remote()

@@ -50,7 +50,7 @@ export async function loadVrmActor(url, id, label = id, { outlineMode = 'native'
         }
       }
       if (m.isMToonMaterial && m.shadeToonyFactor !== undefined) {
-        m.shadingShiftFactor = Math.min(m.shadingShiftFactor ?? 0, -0.05);
+        m.shadingShiftFactor = Math.max(m.shadingShiftFactor ?? 0, 0.04);
       }
       m.needsUpdate = true;
     }
