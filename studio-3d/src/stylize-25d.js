@@ -105,8 +105,54 @@ export function addContactShadow(footprintX, footprintZ, opacity = 0.14) {
  * a wall sees cleanly into the room, with castShadow=false on walls/trim/floor
  * so cutaway walls never project giant black triangles inside the room.
  */
-export function buildRoomShell(W, D, H, { wallColor, floorColor, trimColor, windowWall = 'east' }) {
+export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorColor, trimColor, sidewalkColor, roadColor, windowWall = 'east' } = {}) {
   const grp = new THREE.Group();
+
+  if (type === 'exterior') {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(W * 2.4, D * 2.4),
+      new THREE.MeshStandardMaterial({ color: floorColor || '#8CA37A', roughness: 0.94, metalness: 0.0 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.castShadow = false;
+    ground.receiveShadow = true;
+    grp.add(ground);
+
+    if (sidewalkColor) {
+      const swD = D * 0.56;
+      const sw = new THREE.Mesh(
+        new THREE.BoxGeometry(W * 1.4, 0.024, swD),
+        new THREE.MeshStandardMaterial({ color: sidewalkColor, roughness: 0.92, metalness: 0.0 })
+      );
+      sw.position.set(0, 0.012, -D / 2 + swD / 2);
+      sw.castShadow = false;
+      sw.receiveShadow = true;
+      grp.add(sw);
+    }
+    if (roadColor) {
+      const rdD = D * 0.52;
+      const road = new THREE.Mesh(
+        new THREE.PlaneGeometry(W * 1.8, rdD),
+        new THREE.MeshStandardMaterial({ color: roadColor, roughness: 0.92, metalness: 0.0 })
+      );
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(0, 0.004, D / 2 - rdD / 2 + 0.25);
+      road.castShadow = false;
+      road.receiveShadow = true;
+      grp.add(road);
+
+      const dashMat = new THREE.MeshStandardMaterial({ color: 0xf4ecd4, roughness: 0.9, metalness: 0.0 });
+      for (let dx = -W * 0.7; dx <= W * 0.7; dx += 1.4) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.10), dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(dx, 0.007, D / 2 - rdD / 2 + 0.25);
+        dash.castShadow = false;
+        dash.receiveShadow = true;
+        grp.add(dash);
+      }
+    }
+    return grp;
+  }
 
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),

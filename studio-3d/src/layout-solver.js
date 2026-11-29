@@ -76,7 +76,8 @@ function rotatedBounds(b, rotY) {
 
 export function compileRoom(recipe, catalog, factories) {
   const [W, D] = recipe.size; // X in [-W/2, +W/2], Z in [-D/2, +D/2]
-  const roomH = recipe.height ?? 2.85;
+  const isExterior = recipe.shell?.type === 'exterior';
+  const roomH = recipe.height ?? (isExterior ? 14.0 : 2.85);
   const halfW = W / 2;
   const halfD = D / 2;
   const { ensureAsset } = buildAssetMetrics(factories, recipe.items);

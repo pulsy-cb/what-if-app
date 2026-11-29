@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { stylizePolyfork25D, buildRoomShell, addContactShadow } from './stylize-25d.js';
-import { FACTORIES } from './factories.js';
+import { FACTORIES as EPISODE_FACTORIES } from './factories-episode.js';
 
 export function captureRigRestTransforms(root) {
   root.traverse((o) => {
@@ -22,21 +22,23 @@ export function setRigPartAdditive(obj, partName, axis, deltaOrValue, { isSlide 
   else part.rotation[axis] = br[axis] + deltaOrValue;
 }
 
-export function buildRoomInstance(roomData) {
+export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xe6f4fc);
+  const isExterior = roomData.shell?.type === 'exterior';
+  scene.background = new THREE.Color(isExterior ? 0x9fd4f8 : 0xe6f4fc);
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0xd4ccc0, 1.05);
   const key = new THREE.DirectionalLight(0xfff8ee, 1.45);
   key.position.set(3.4, 5.6, 3.2);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
-  key.shadow.camera.left = -3.6;
-  key.shadow.camera.right = 3.6;
-  key.shadow.camera.top = 3.6;
-  key.shadow.camera.bottom = -3.6;
+  const shExtent = isExterior ? 6.2 : 3.6;
+  key.shadow.camera.left = -shExtent;
+  key.shadow.camera.right = shExtent;
+  key.shadow.camera.top = shExtent;
+  key.shadow.camera.bottom = -shExtent;
   key.shadow.camera.near = 0.5;
-  key.shadow.camera.far = 18.0;
+  key.shadow.camera.far = 22.0;
   key.shadow.bias = -0.00015;
   key.shadow.normalBias = 0.012;
   key.shadow.radius = 2.6;
@@ -51,9 +53,9 @@ export function buildRoomInstance(roomData) {
   scene.add(shell);
 
   const refs = {};
-  const occluders = [shell];
+  const occluders = isExterior ? [] : [shell];
   for (const it of roomData.items) {
-    const fn = FACTORIES[it.asset];
+    const fn = factoriesMap[it.asset];
     if (!fn) continue;
     const obj = fn(it.params || {});
     captureRigRestTransforms(obj);
@@ -108,8 +110,9 @@ export function buildRoomInstance(roomData) {
 
 export function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
   const glass = inst.shell.getObjectByName('windowGlass');
+  const isExt = inst.data?.shell?.type === 'exterior';
   if (lightingMode === 'day') {
-    inst.scene.background.setHex(0xe6f4fc);
+    inst.scene.background.setHex(isExt ? 0x9fd4f8 : 0xe6f4fc);
     inst.hemi.color.setHex(0xffffff);
     inst.hemi.groundColor.setHex(0xd4ccc0);
     inst.hemi.intensity = 1.05;

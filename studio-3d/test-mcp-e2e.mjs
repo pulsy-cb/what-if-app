@@ -55,13 +55,21 @@ try {
 
   const list = await rpc('tools/list');
   console.log('2. tools/list count:', list.tools.length, list.tools.map((t) => t.name));
-  if (list.tools.length !== 10) throw new Error(`Expected 10 tools, got ${list.tools.length}`);
+  if (list.tools.length !== 13) throw new Error(`Expected 13 tools, got ${list.tools.length}`);
 
   const st = await callTool('studio3d_status');
   console.log('3. status:', JSON.stringify(st.services), st.counts);
 
-  const pf = await callTool('studio3d_search_polyfork', { query: 'desk', limit: 5 });
-  console.log('4. search_polyfork("desk"):', pf.totalMatchesShown, 'matches');
+  const pf = await callTool('studio3d_search_polyfork', { query: 'hospital', limit: 5 });
+  console.log('4. live search_polyfork("hospital"):', pf.source, 'total:', pf.totalAvailable, 'shown:', pf.shown);
+  if (pf.shown < 1) throw new Error('Expected live polyfork search results for hospital');
+
+  const lr = await callTool('studio3d_list_rooms');
+  console.log('4b. list_rooms:', lr.count, lr.rooms.map((r) => `${r.name}(${r.type})`));
+  if (lr.count < 7) throw new Error(`Expected at least 7 reusable rooms, got ${lr.count}`);
+
+  const ir = await callTool('studio3d_inspect_room', { room: 'cafe' });
+  console.log('4c. inspect_room("cafe"):', ir.inspectImagePath, 'elapsed:', ir.t4?.elapsed_s, 's');
 
   const ch = await callTool('studio3d_list_characters');
   console.log('5. list_characters:', ch.characters.map((c) => c.id));

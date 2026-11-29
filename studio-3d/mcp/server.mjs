@@ -13,6 +13,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { searchPolyforkLive } from '../src/polyfork-registry.mjs';
+import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -22,6 +24,7 @@ const WORKTREE_ROOT = path.resolve(STUDIO_DIR, '..');
 const REPO_ROOT = path.resolve(WORKTREE_ROOT, '..', '..'); // /home/azy/Musique/2d/what-if-app
 const CHARS_DIR = path.join(REPO_ROOT, 'data', 'characters');
 const EPISODES_DIR = path.join(REPO_ROOT, 'data', 'episodes-3d');
+const ROOMS_LIB_DIR = path.join(REPO_ROOT, 'data', 'rooms-3d');
 const PROJECTS_2D_DIR = path.join(REPO_ROOT, 'data', 'projects');
 const GESTURES_DIR = path.join(STUDIO_DIR, 'gestures');
 const POLYFORK_CATALOG_PATH = path.join(STUDIO_DIR, 'polyfork', 'catalog.json');
@@ -106,16 +109,48 @@ const TOOLS = [
   {
     name: 'studio3d_search_polyfork',
     description:
-      'Search the local Polyfork 3D asset catalog (free .mjs assets, sizes, pivots, kits) and list built-in room presets (classroom, bedroom) plus locally wired .mjs factories.',
+      'Search the LIVE polyfork.dev catalog (3,673+ free .mjs 3D assets, sizes, pivots, kits) with automatic local cache fallback, and list reusable rooms in data/rooms-3d/.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Keyword to match title, id, class, or kit.' },
-        assetClass: { type: 'string', description: 'Optional class filter (e.g. furniture, prop, building).' },
-        kit: { type: 'string', description: 'Optional kit filter (e.g. school-456eda).' },
+        query: { type: 'string', description: 'Keyword to match title, id, class, or kit (e.g. "sofa", "hospital", "cafe").' },
+        assetClass: { type: 'string', description: 'Optional class filter (e.g. prop, building, vehicle).' },
+        kit: { type: 'string', description: 'Optional kit filter (e.g. open-plan-b2ebd3, modern-restaurant-cafe-01ea4c).' },
         freeOnly: { type: 'boolean', description: 'Only return free assets (default true).' },
         limit: { type: 'integer', description: 'Max results (default 25).' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_list_rooms',
+    description:
+      'List all ready-to-use audited 3D rooms in the shared library data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + any agent-saved custom rooms).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'studio3d_save_room',
+    description:
+      'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions, audit.ok=true), and save a custom room recipe into data/rooms-3d/<name>.json for reuse across future episodes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        recipe: { type: 'object', description: 'Declarative Polyfork room recipe ({ name, description, size, shell, items }).' },
+      },
+      required: ['recipe'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_inspect_room',
+    description:
+      'Compile a room (by library/preset name or inline custom recipe, auto-fetching any new Polyfork .mjs assets) and render a 4-view visual inspection PNG (top-down + A* NavMesh + Smart Sockets, isometric, front, side) on Modal GPU T4.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        room: { description: 'Room name in data/rooms-3d/ (e.g. "cafe", "street") OR an inline custom recipe object.' },
+      },
+      required: ['room'],
       additionalProperties: false,
     },
   },
@@ -268,42 +303,86 @@ async function handleTool(name, args = {}) {
   }
 
   if (name === 'studio3d_search_polyfork') {
-    const cat = readJsonSafe(POLYFORK_CATALOG_PATH, {});
-    const q = String(args.query || '').toLowerCase().trim();
-    const cls = String(args.assetClass || '').toLowerCase().trim();
-    const kit = String(args.kit || '').toLowerCase().trim();
-    const freeOnly = args.freeOnly !== false;
-    const limit = Math.min(50, Math.max(1, Number(args.limit || 25)));
-    const localIds = new Set(getLocalFactoryIds());
-
-    const matches = [];
-    for (const [id, meta] of Object.entries(cat)) {
-      if (freeOnly && !meta.free) continue;
-      if (cls && String(meta.class || '').toLowerCase() !== cls) continue;
-      if (kit && String(meta.kit || '').toLowerCase() !== kit) continue;
-      if (q) {
-        const hay = `${id} ${meta.title || ''} ${meta.class || ''} ${meta.kit || ''}`.toLowerCase();
-        if (!hay.includes(q)) continue;
-      }
-      matches.push({
-        id,
-        title: meta.title,
-        class: meta.class,
-        kit: meta.kit,
-        size_m: meta.size_m,
-        has_rig: !!meta.has_rig,
-        pivots: meta.preview_pivots || [],
-        localFactoryReady: localIds.has(id),
-        mjsUrl: meta.download?.mjs || null,
-      });
-      if (matches.length >= limit) break;
-    }
+    seedRoomsLibrary(ROOMS_LIB_DIR);
+    const live = await searchPolyforkLive({
+      query: args.query,
+      kit: args.kit,
+      assetClass: args.assetClass,
+      freeOnly: args.freeOnly !== false,
+      limit: args.limit || 25,
+    });
+    const availRooms = fs.readdirSync(ROOMS_LIB_DIR).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')).sort();
     return {
       ok: true,
-      roomPresets: ['classroom', 'bedroom'],
-      localFactoryCount: localIds.size,
-      totalMatchesShown: matches.length,
-      assets: matches,
+      ...live,
+      availableRooms: availRooms,
+    };
+  }
+
+  if (name === 'studio3d_list_rooms') {
+    seedRoomsLibrary(ROOMS_LIB_DIR);
+    const files = fs.readdirSync(ROOMS_LIB_DIR).filter((f) => f.endsWith('.json')).sort();
+    const rooms = files.map((f) => {
+      const r = readJsonSafe(path.join(ROOMS_LIB_DIR, f), {});
+      return {
+        name: r.name || f.replace(/\.json$/, ''),
+        type: r.shell?.type || 'interior',
+        size: r.size || null,
+        itemCount: (r.items || []).length,
+        description: r.description || '',
+      };
+    });
+    return { ok: true, roomsLibDir: ROOMS_LIB_DIR, count: rooms.length, rooms };
+  }
+
+  if (name === 'studio3d_save_room') {
+    const recipe = args.recipe;
+    if (!recipe || typeof recipe !== 'object' || !CLEAN_SLUG_RE.test(String(recipe.name || ''))) {
+      throw new Error('recipe.name must be a valid lowercase slug');
+    }
+    const tmpDir = path.join(EPISODES_DIR, `_validate_${recipe.name}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
+    const { stdout } = await execFileAsync(
+      'node',
+      [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', tmpDir, '--frames', '10'],
+      { cwd: STUDIO_DIR, timeout: 120000 }
+    );
+    const compiled = JSON.parse(stdout.trim());
+    fs.mkdirSync(ROOMS_LIB_DIR, { recursive: true });
+    const dest = path.join(ROOMS_LIB_DIR, `${recipe.name}.json`);
+    fs.writeFileSync(dest, JSON.stringify(recipe, null, 2));
+    return { ok: true, savedPath: dest, audit: compiled };
+  }
+
+  if (name === 'studio3d_inspect_room') {
+    seedRoomsLibrary(ROOMS_LIB_DIR);
+    const recipe = loadRoomRecipe(args.room, ROOMS_LIB_DIR);
+    const rName = recipe.name;
+    const inspectDir = path.join(EPISODES_DIR, `_inspect_${rName}`);
+    fs.mkdirSync(inspectDir, { recursive: true });
+    fs.writeFileSync(path.join(inspectDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
+    const { stdout: compOut } = await execFileAsync(
+      'node',
+      [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', inspectDir, '--frames', '10'],
+      { cwd: STUDIO_DIR, timeout: 120000 }
+    );
+    const compiled = JSON.parse(compOut.trim());
+    await execFileAsync('npm', ['run', 'build:inspector'], { cwd: STUDIO_DIR, timeout: 60000 });
+    const { stdout: modOut } = await execFileAsync(
+      'modal',
+      ['run', 'modal_t4_render.py', '--mode', 'room-inspect', '--episode-dir', inspectDir, '--room-name', rName],
+      { cwd: STUDIO_DIR, timeout: 240000, maxBuffer: 10 * 1024 * 1024 }
+    );
+    const m = /ROOM_INSPECT_RESULT:(\{.*\})/.exec(modOut);
+    const inspectRes = m ? JSON.parse(m[1]) : { files: [path.join(inspectDir, 'out', `inspect-${rName}.png`)] };
+    return {
+      ok: true,
+      room: rName,
+      inspectImagePath: inspectRes.files?.[0] || path.join(inspectDir, 'out', `inspect-${rName}.png`),
+      polyforkDownloaded: compiled.polyforkDownloaded,
+      roomSummary: compiled.rooms?.[rName] || null,
+      t4: inspectRes,
     };
   }
 
@@ -443,6 +522,7 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     const cliArgs = [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', epDir];
     if (args.frames) cliArgs.push('--frames', String(args.frames));
     const { stdout } = await execFileAsync('node', cliArgs, { cwd: STUDIO_DIR, timeout: 120000 });
+    await execFileAsync('npm', ['run', 'build:episode'], { cwd: STUDIO_DIR, timeout: 60000 });
     return JSON.parse(stdout.trim());
   }
 

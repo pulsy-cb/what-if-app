@@ -397,6 +397,19 @@ def _zip_episode_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, episo
     return buf.getvalue()
 
 
+def _zip_inspect_bundle(studio_dir: pathlib.Path, episode_dir: pathlib.Path) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        for rel in ("room-inspector.html", "dist/room-inspector.js"):
+            p = studio_dir / rel
+            if p.is_file():
+                zf.write(p, rel)
+        sc = episode_dir / "scenes_compiled.json"
+        if sc.is_file():
+            zf.write(sc, "inspect/scenes_compiled.json")
+    return buf.getvalue()
+
+
 @app.local_entrypoint()
 def main(
     mode: str = "probe",
@@ -404,6 +417,7 @@ def main(
     fps: int = 30,
     audio: str = "",
     episode_dir: str = "",
+    room_name: str = "all",
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = studio_dir.parents[2]  # /home/azy/Musique/2d/what-if-app
@@ -411,6 +425,38 @@ def main(
     dest_dir = repo_root / "data" / "demos-nouveau-style" / "phase2-vrm-polyfork-t4"
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
     dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if mode == "room-inspect":
+        if not episode_dir:
+            raise ValueError("--episode-dir is required for mode=room-inspect")
+        ep_path = pathlib.Path(episode_dir).resolve()
+        out_dir = ep_path / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        z = _zip_inspect_bundle(studio_dir, ep_path)
+        calls: list[tuple[str, str]] = []
+        if room_name == "all":
+            calls.append(("rooms-showcase.png", "() => window.renderRoomsShowcaseSheet()"))
+        else:
+            for rn in [x.strip() for x in room_name.split(",") if x.strip()]:
+                if rn == "all":
+                    calls.append(("rooms-showcase.png", "() => window.renderRoomsShowcaseSheet()"))
+                else:
+                    calls.append((f"inspect-{rn}.png", f"() => window.renderRoom4Views({json.dumps(rn)})"))
+        print(f"Uploading room-inspect bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({len(calls)} sheets)...", flush=True)
+        res = render_sheets_remote.remote(z, "room-inspector.html", calls)
+        saved = []
+        for fname, b in res["files"].items():
+            p = out_dir / fname
+            p.write_bytes(b)
+            saved.append(str(p))
+        print("ROOM_INSPECT_RESULT:" + json.dumps({
+            "ok": True,
+            "webgl_renderer": res["webgl_renderer"],
+            "elapsed_s": res["elapsed_s"],
+            "files": saved,
+            "errors": res.get("errors") or [],
+        }), flush=True)
+        return
 
     if mode == "episode-board":
         if not episode_dir:
