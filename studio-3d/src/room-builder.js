@@ -49,7 +49,7 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   fill.position.set(-2.4, 2.6, 2.8);
   scene.add(hemi, key, rim, fill);
 
-  const shell = buildRoomShell(roomData.size[0], roomData.size[1], 2.85, roomData.shell);
+  const shell = buildRoomShell(roomData.size[0], roomData.size[1], roomData.height || 2.85, roomData.shell);
   scene.add(shell);
 
   const refs = {};
@@ -110,7 +110,25 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
 
 export function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
   const glass = inst.shell.getObjectByName('windowGlass');
+  const skyDome = inst.shell.getObjectByName('skyDome');
   const isExt = inst.data?.shell?.type === 'exterior';
+  if (skyDome?.material?.uniforms) {
+    const u = skyDome.material.uniforms;
+    if (lightingMode === 'day') {
+      u.uHorizon.value.setHex(0xd7ecfc);
+      u.uMid.value.setHex(0x9fd4f8);
+      u.uZenith.value.setHex(0x5ea5e6);
+    } else if (lightingMode === 'afternoon') {
+      u.uHorizon.value.setHex(0xfde3bd);
+      u.uMid.value.setHex(0xf4b686);
+      u.uZenith.value.setHex(0x7c97cf);
+    } else {
+      const nm = Math.max(0, Math.min(1, nightMix));
+      u.uHorizon.value.copy(new THREE.Color(0xfde3bd).lerp(new THREE.Color(0x283868), nm));
+      u.uMid.value.copy(new THREE.Color(0xf4b686).lerp(new THREE.Color(0x162248), nm));
+      u.uZenith.value.copy(new THREE.Color(0x7c97cf).lerp(new THREE.Color(0x090f24), nm));
+    }
+  }
   if (lightingMode === 'day') {
     inst.scene.background.setHex(isExt ? 0x9fd4f8 : 0xe6f4fc);
     inst.hemi.color.setHex(0xffffff);

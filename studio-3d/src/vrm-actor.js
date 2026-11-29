@@ -1,12 +1,60 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import {
+  VRMLoaderPlugin,
+  VRMUtils,
+  VRMSpringBoneCollider,
+  VRMSpringBoneColliderShapeSphere,
+} from '@pixiv/three-vrm';
 import {
   InteractionSession,
   applyStudioPosture,
   applyStudioWalkingGait,
   enforceAnatomicalPostureNaturalness,
 } from '../vendor/kimodo-interaction.js';
+
+/**
+ * Inject protective sphere colliders onto torso/head/arms so VRM hair & skirts
+ * collide cleanly with the body instead of clipping through clothes.
+ */
+export function injectBodySpringColliders(vrm) {
+  const sbm = vrm?.springBoneManager;
+  const hum = vrm?.humanoid;
+  if (!sbm || !hum) return 0;
+
+  const specs = [
+    { bone: 'upperChest', offset: [0, 0.04, 0.01], radius: 0.125 },
+    { bone: 'chest', offset: [0, 0.03, 0.01], radius: 0.135 },
+    { bone: 'spine', offset: [0, 0.03, 0.0], radius: 0.125 },
+    { bone: 'leftUpperArm', offset: [0.08, 0, 0], radius: 0.062 },
+    { bone: 'rightUpperArm', offset: [-0.08, 0, 0], radius: 0.062 },
+  ];
+
+  const added = [];
+  for (const sp of specs) {
+    const node = hum.getRawBoneNode(sp.bone) || hum.getNormalizedBoneNode(sp.bone);
+    if (!node) continue;
+    const shape = new VRMSpringBoneColliderShapeSphere({
+      offset: new THREE.Vector3(...sp.offset),
+      radius: sp.radius,
+    });
+    const col = new VRMSpringBoneCollider(shape);
+    node.add(col);
+    added.push(col);
+  }
+
+  if (added.length && sbm.joints) {
+    for (const joint of sbm.joints) {
+      if (joint.colliderGroups && joint.colliderGroups.length > 0) {
+        joint.colliderGroups[0].colliders.push(...added);
+      } else {
+        joint.colliderGroups = [{ name: 'auto_body_colliders', colliders: [...added] }];
+      }
+    }
+    sbm.setInitState?.();
+  }
+  return added.length;
+}
 
 /**
  * Load a VRM 1.0 actor using Choice #1 (Native MToon outline ONLY on character,
@@ -58,6 +106,8 @@ export async function loadVrmActor(url, id, label = id, { outlineMode = 'native'
 
   // Mask character from screen-space post-outline when using native MToon outlines
   vrm.scene.userData.__excludePostOutline = outlineMode === 'native' && hasNativeOutline;
+
+  injectBodySpringColliders(vrm);
 
   vrm.scene.position.set(0, 0, 0);
   vrm.scene.rotation.set(0, 0, 0);
@@ -218,4 +268,134 @@ export function applyHeadLookAt(actor, targetWorldPos, weight = 0.75) {
   }
   head.rotation.y += yaw * 0.58;
   head.rotation.x += pitch * 0.62;
+}
+
+/**
+ * Permanent natural micro-movements (breathing, subtle weight shift, listening nods,
+ * and relaxed finger curl so hands never look stiff/robotic).
+ */
+export function applyIdleMicroMotion(
+  actor,
+  tSec = 0,
+  { intensity = 1.0, listening = false, seed = 0, isSeated = false, skipHands = false } = {}
+) {
+  const h = actor.vrm.humanoid;
+  const t = tSec + seed * 1.73;
+  const k = Math.max(0, Math.min(1.5, intensity));
+
+  const spine = h.getNormalizedBoneNode('spine');
+  const chest = h.getNormalizedBoneNode('chest');
+  const head = h.getNormalizedBoneNode('head');
+  const hips = h.getNormalizedBoneNode('hips');
+  const lS = h.getNormalizedBoneNode('leftShoulder');
+  const rS = h.getNormalizedBoneNode('rightShoulder');
+
+  const breath = Math.sin(t * 2.1) * 0.015 * k;
+  if (spine) spine.rotation.x += breath;
+  if (chest) {
+    chest.rotation.x += breath * 0.85;
+    chest.rotation.y += Math.sin(t * 0.85) * 0.018 * k;
+  }
+  if (lS) lS.rotation.z -= breath * 0.6;
+  if (rS) rS.rotation.z += breath * 0.6;
+
+  if (!isSeated && hips) {
+    hips.rotation.z += Math.sin(t * 0.72) * 0.018 * k;
+    hips.rotation.y += Math.sin(t * 0.48) * 0.022 * k;
+  }
+  if (head) {
+    head.rotation.z += Math.sin(t * 1.05 + 0.6) * 0.020 * k;
+    if (listening) {
+      const nod = Math.max(0, Math.sin(t * 2.4)) * 0.035 * k;
+      head.rotation.x += nod;
+    }
+  }
+
+  if (!skipHands) {
+    const fingers = ['Index', 'Middle', 'Ring', 'Little'];
+    for (const side of ['left', 'right']) {
+      const sgn = side === 'left' ? -1 : 1;
+      for (let fi = 0; fi < fingers.length; fi++) {
+        const curl = (0.14 + fi * 0.035) * k;
+        const p = h.getNormalizedBoneNode(`${side}${fingers[fi]}Proximal`);
+        const m = h.getNormalizedBoneNode(`${side}${fingers[fi]}Intermediate`);
+        if (p) p.rotation.z += sgn * curl;
+        if (m) m.rotation.z += sgn * curl * 1.15;
+      }
+    }
+  }
+}
+
+/**
+ * Self-collision guard: prevents wrists/hands from clipping inside the torso/clothes
+ * during gestures or custom poses (skipped only when allowCrossed=true).
+ */
+export function resolveArmTorsoSelfCollision(actor, { allowCrossed = false } = {}) {
+  if (allowCrossed) return 0;
+  const h = actor.vrm.humanoid;
+  actor.vrm.scene.updateMatrixWorld(true);
+
+  const spine = h.getNormalizedBoneNode('spine');
+  const chest = h.getNormalizedBoneNode('upperChest') || h.getNormalizedBoneNode('chest');
+  if (!spine || !chest) return 0;
+
+  const p0 = new THREE.Vector3();
+  const p1 = new THREE.Vector3();
+  spine.getWorldPosition(p0);
+  chest.getWorldPosition(p1);
+  const torsoCenter = p0.lerp(p1, 0.55);
+  const minR = 0.155;
+
+  let fixes = 0;
+  for (const side of ['left', 'right']) {
+    const hand = h.getNormalizedBoneNode(`${side}Hand`);
+    const uArm = h.getNormalizedBoneNode(`${side}UpperArm`);
+    if (!hand || !uArm) continue;
+    const hw = new THREE.Vector3();
+    hand.getWorldPosition(hw);
+    const dx = hw.x - torsoCenter.x;
+    const dz = hw.z - torsoCenter.z;
+    const dy = Math.abs(hw.y - torsoCenter.y);
+    const distXZ = Math.hypot(dx, dz);
+    if (dy < 0.22 && distXZ < minR) {
+      const sgn = side === 'left' ? 1 : -1;
+      uArm.rotation.z += sgn * 0.22;
+      uArm.rotation.x -= 0.10;
+      fixes++;
+    }
+  }
+  if (fixes > 0) actor.vrm.scene.updateMatrixWorld(true);
+  return fixes;
+}
+
+/**
+ * Dynamic morphology / growth / weight variation per cut or scene.
+ */
+export function applyBodyMorphology(actor, { heightScale = 1.0, bodyWidthScale = 1.0 } = {}) {
+  const hs = Math.max(0.72, Math.min(1.22, Number(heightScale || 1.0)));
+  const ws = Math.max(0.82, Math.min(1.32, Number(bodyWidthScale || 1.0)));
+  actor.vrm.scene.scale.setScalar(hs);
+
+  const h = actor.vrm.humanoid;
+  for (const bName of ['hips', 'spine', 'chest', 'upperChest', 'leftUpperLeg', 'rightUpperLeg']) {
+    const node = h.getNormalizedBoneNode(bName);
+    if (node) node.scale.set(ws, 1.0, ws);
+  }
+  const neck = h.getNormalizedBoneNode('neck');
+  if (neck) neck.scale.set(1 / Math.sqrt(ws), 1.0, 1 / Math.sqrt(ws));
+}
+
+/**
+ * Fine per-cut Euler bone tweaks (degrees) so an agent can adjust any pose.
+ */
+export function applyBoneOffsets(actor, boneOffsets = {}) {
+  if (!boneOffsets || typeof boneOffsets !== 'object') return;
+  const h = actor.vrm.humanoid;
+  for (const [bName, degArr] of Object.entries(boneOffsets)) {
+    const node = h.getNormalizedBoneNode(bName);
+    if (!node || !Array.isArray(degArr) || degArr.length < 3) continue;
+    node.rotation.x += THREE.MathUtils.degToRad(degArr[0]);
+    node.rotation.y += THREE.MathUtils.degToRad(degArr[1]);
+    node.rotation.z += THREE.MathUtils.degToRad(degArr[2]);
+  }
 }

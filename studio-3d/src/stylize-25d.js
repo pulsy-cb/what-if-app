@@ -100,17 +100,159 @@ export function addContactShadow(footprintX, footprintZ, opacity = 0.14) {
   return mesh;
 }
 
+export function createSurfacePatternTexture(pattern = 'plain', baseHex = '#ECE5DC', accentHex = '#D4C7B8', repeatX = 2, repeatY = 2) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  if (pattern === 'wainscot') {
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 166, 256, 90);
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0, 164, 256, 5);
+    ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+    ctx.lineWidth = 2;
+    for (let x = 16; x < 256; x += 64) ctx.strokeRect(x, 180, 48, 60);
+  } else if (pattern === 'stripes') {
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.25;
+    for (let x = 0; x < 256; x += 32) ctx.fillRect(x, 0, 12, 256);
+    ctx.globalAlpha = 1;
+  } else if (pattern === 'tile' || pattern === 'checker_tile') {
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = pattern === 'checker_tile' ? 0.30 : 0.16;
+    for (let y = 0; y < 256; y += 64) {
+      for (let x = 0; x < 256; x += 64) {
+        if (pattern === 'checker_tile' && ((x + y) / 64) % 2 === 0) ctx.fillRect(x, y, 64, 64);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(0,0,0,0.10)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 64) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+    }
+  } else if (pattern === 'wood_planks') {
+    ctx.strokeStyle = 'rgba(60,35,15,0.14)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < 256; y += 32) {
+      ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
+      ctx.fillRect(0, y, 256, 32);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+      const jx = ((y / 32) * 96 + 48) % 256;
+      ctx.beginPath(); ctx.moveTo(jx, y); ctx.lineTo(jx, y + 32); ctx.stroke();
+    }
+  } else if (pattern === 'panels') {
+    ctx.strokeStyle = 'rgba(0,0,0,0.09)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(14, 14, 106, 228);
+    ctx.strokeRect(136, 14, 106, 228);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  return tex;
+}
+
 /**
- * Cutaway studio room shell: inward-facing FrontSide walls so a camera outside
- * a wall sees cleanly into the room, with castShadow=false on walls/trim/floor
- * so cutaway walls never project giant black triangles inside the room.
+ * Cutaway studio room shell: inward-facing FrontSide walls + cutaway ceiling (invisible from outside/above,
+ * visible from low-angle inside shots), OR exterior sky dome + clouds + distant horizon silhouettes.
  */
-export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorColor, trimColor, sidewalkColor, roadColor, windowWall = 'east' } = {}) {
+export function buildRoomShell(W, D, H, {
+  type = 'interior',
+  wallColor = '#ECE5DC',
+  accentColor = '#D4C7B8',
+  accentWall = null,
+  wallPattern = 'plain',
+  floorColor = '#CCB18F',
+  floorPattern = 'wood_planks',
+  trimColor = '#7D6248',
+  ceiling = true,
+  ceilingColor = '#F5F2EC',
+  ceilingLight = 'pendant',
+  sidewalkColor,
+  roadColor,
+  windowWall = 'east',
+} = {}) {
   const grp = new THREE.Group();
 
   if (type === 'exterior') {
+    // Sky dome with smooth 3-stop gradient (updated dynamically by applyRoomLighting)
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uHorizon: { value: new THREE.Color(0xd7ecfc) },
+        uMid:     { value: new THREE.Color(0x9fd4f8) },
+        uZenith:  { value: new THREE.Color(0x5ea5e6) },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uHorizon;
+        uniform vec3 uMid;
+        uniform vec3 uZenith;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.25, h));
+          col = mix(col, uZenith, smoothstep(0.25, 0.85, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(42, 24, 16), skyMat);
+    skyDome.name = 'skyDome';
+    grp.add(skyDome);
+
+    // Stylized 2.5D cloud puffs in the upper sky
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.88 });
+    const cloudsGroup = new THREE.Group();
+    cloudsGroup.name = 'skyClouds';
+    for (const [cx, cy, cz, cs] of [[-12, 9.5, -18, 1.4], [5, 11, -22, 1.8], [16, 8.8, -15, 1.2], [-6, 10.5, 18, 1.5]]) {
+      const cg = new THREE.Group();
+      for (const [ox, oy, r] of [[0, 0, 1.3], [-1.1, -0.2, 0.95], [1.15, -0.15, 1.0]]) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(r * cs, 10, 8), cloudMat);
+        puff.position.set(ox * cs, oy * cs, 0);
+        puff.scale.y = 0.62;
+        cg.add(puff);
+      }
+      cg.position.set(cx, cy, cz);
+      cloudsGroup.add(cg);
+    }
+    grp.add(cloudsGroup);
+
+    // Distant atmospheric horizon silhouettes (trees / houses / hills)
+    const silMat = new THREE.MeshBasicMaterial({ color: 0x94ad9e });
+    const silGroup = new THREE.Group();
+    silGroup.name = 'horizonSilhouettes';
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const rad = 24 + (i % 3) * 2.5;
+      const h = 2.2 + (i % 4) * 1.1;
+      const w = 2.4 + (i % 2) * 1.4;
+      const sil = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.2), silMat);
+      sil.position.set(Math.cos(ang) * rad, h / 2 - 0.1, Math.sin(ang) * rad);
+      sil.rotation.y = -ang + Math.PI / 2;
+      silGroup.add(sil);
+    }
+    grp.add(silGroup);
+
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(W * 2.4, D * 2.4),
+      new THREE.PlaneGeometry(54, 54),
       new THREE.MeshStandardMaterial({ color: floorColor || '#8CA37A', roughness: 0.94, metalness: 0.0 })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -121,7 +263,7 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
     if (sidewalkColor) {
       const swD = D * 0.56;
       const sw = new THREE.Mesh(
-        new THREE.BoxGeometry(W * 1.4, 0.024, swD),
+        new THREE.BoxGeometry(W * 1.8, 0.024, swD),
         new THREE.MeshStandardMaterial({ color: sidewalkColor, roughness: 0.92, metalness: 0.0 })
       );
       sw.position.set(0, 0.012, -D / 2 + swD / 2);
@@ -132,7 +274,7 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
     if (roadColor) {
       const rdD = D * 0.52;
       const road = new THREE.Mesh(
-        new THREE.PlaneGeometry(W * 1.8, rdD),
+        new THREE.PlaneGeometry(W * 2.6, rdD),
         new THREE.MeshStandardMaterial({ color: roadColor, roughness: 0.92, metalness: 0.0 })
       );
       road.rotation.x = -Math.PI / 2;
@@ -142,7 +284,7 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
       grp.add(road);
 
       const dashMat = new THREE.MeshStandardMaterial({ color: 0xf4ecd4, roughness: 0.9, metalness: 0.0 });
-      for (let dx = -W * 0.7; dx <= W * 0.7; dx += 1.4) {
+      for (let dx = -W * 1.1; dx <= W * 1.1; dx += 1.4) {
         const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.10), dashMat);
         dash.rotation.x = -Math.PI / 2;
         dash.position.set(dx, 0.007, D / 2 - rdD / 2 + 0.25);
@@ -154,17 +296,35 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
     return grp;
   }
 
+  const floorTex = floorPattern !== 'plain'
+    ? createSurfacePatternTexture(floorPattern, floorColor, accentColor, Math.max(2, Math.round(W)), Math.max(2, Math.round(D)))
+    : null;
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
-    new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.92, metalness: 0.0 })
+    new THREE.MeshStandardMaterial({
+      color: floorTex ? 0xffffff : floorColor,
+      map: floorTex,
+      roughness: 0.92,
+      metalness: 0.0,
+    })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.castShadow = false;
   floor.receiveShadow = true;
   grp.add(floor);
 
+  const wallTex = wallPattern !== 'plain'
+    ? createSurfacePatternTexture(wallPattern, wallColor, accentColor, Math.max(2, Math.round(W / 1.5)), 1)
+    : null;
   const wallMat = new THREE.MeshStandardMaterial({
-    color: wallColor,
+    color: wallTex ? 0xffffff : wallColor,
+    map: wallTex,
+    roughness: 0.92,
+    metalness: 0.0,
+    side: THREE.FrontSide,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: accentColor,
     roughness: 0.92,
     metalness: 0.0,
     side: THREE.FrontSide,
@@ -175,6 +335,37 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
     metalness: 0.0,
   });
 
+  // Cutaway Ceiling (FrontSide facing DOWN -> invisible from outside/above, visible in eye-level/low-angle shots!)
+  if (ceiling !== false) {
+    const ceilMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(W, D),
+      new THREE.MeshStandardMaterial({ color: ceilingColor, roughness: 0.94, metalness: 0.0, side: THREE.FrontSide })
+    );
+    ceilMesh.rotation.x = Math.PI / 2;
+    ceilMesh.position.y = H;
+    ceilMesh.castShadow = false;
+    ceilMesh.receiveShadow = true;
+    grp.add(ceilMesh);
+
+    if (ceilingLight === 'pendant') {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8), trimMat);
+      cord.position.set(0, H - 0.17, 0);
+      const shade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 0.18, 16, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xffe0a0, emissiveIntensity: 0.25, side: THREE.DoubleSide })
+      );
+      shade.position.set(0, H - 0.36, 0);
+      grp.add(cord, shade);
+    } else if (ceilingLight === 'fluorescent') {
+      const fix = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.06, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xeff6ff, emissiveIntensity: 0.28 })
+      );
+      fix.position.set(0, H - 0.04, 0);
+      grp.add(fix);
+    }
+  }
+
   // North (-Z), South (+Z), West (-X), East (+X) — normals pointing INTO the room
   const walls = [
     { name: 'north', w: W, x: 0, z: -D / 2, ry: 0 },
@@ -184,7 +375,8 @@ export function buildRoomShell(W, D, H, { type = 'interior', wallColor, floorCol
   ];
 
   for (const wl of walls) {
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(wl.w, H), wallMat);
+    const mat = wl.name === accentWall ? accentMat : wallMat;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(wl.w, H), mat);
     plane.position.set(wl.x, H / 2, wl.z);
     plane.rotation.y = wl.ry;
     plane.castShadow = false;

@@ -9,17 +9,20 @@ import {
   applyWalkingStep,
   applyTalkingGestures,
   applyHeadLookAt,
+  applyIdleMicroMotion,
+  resolveArmTorsoSelfCollision,
+  applyBodyMorphology,
+  applyBoneOffsets,
 } from './vrm-actor.js';
 import { loadVrmaGestureLibrary, applyUpperBodyVrmaGesture } from './vrma-gestures.js';
+import { solveCalibratedInteraction, solveCalibratedHandover } from './interactions-helper.js';
 import { createFacialTrack } from './facial-driver.js';
 import { drawOverlay2D, drawSyncedSubtitles } from './overlays-2d.js';
+import { applyCharacterFx } from './char-fx.js';
+import { applySceneVfx3D, drawPostVfx2D, getCameraShakeOffset } from './vfx-3d.js';
 import {
   analyzeShot,
   createSlopSmartphoneProp,
-  SLOP_SMARTPHONE_PROFILE,
-  STANDARD_TIMING_WINDOW,
-  offsetTimingWindow,
-  enforceAnatomicalPostureNaturalness,
 } from '../vendor/kimodo-interaction.js';
 
 const outCanvas = document.getElementById('out');
@@ -87,17 +90,18 @@ function findCutAtSec(tSec) {
   return cuts[cuts.length - 1];
 }
 
-function applyCameraForCut(cut, u) {
+function applyCameraForCut(cut, u, tSec = 0) {
   const s = u * u * (3 - 2 * u);
   const cf = cut.camera.from;
   const ct = cut.camera.to || cf;
+  const [sx, sy, sz] = getCameraShakeOffset(cut.vfx, tSec);
   camera.fov = cf.fov + (ct.fov - cf.fov) * s;
   camera.aspect = RW / RH;
   camera.updateProjectionMatrix();
   camera.position.set(
-    cf.pos[0] + (ct.pos[0] - cf.pos[0]) * s,
-    cf.pos[1] + (ct.pos[1] - cf.pos[1]) * s,
-    cf.pos[2] + (ct.pos[2] - cf.pos[2]) * s
+    cf.pos[0] + (ct.pos[0] - cf.pos[0]) * s + sx,
+    cf.pos[1] + (ct.pos[1] - cf.pos[1]) * s + sy,
+    cf.pos[2] + (ct.pos[2] - cf.pos[2]) * s + sz
   );
   camera.lookAt(
     cf.target[0] + (ct.target[0] - cf.target[0]) * s,
@@ -170,13 +174,19 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
 
   // Apply camera first so lookAt="camera" has current camera world pos
-  applyCameraForCut(cut, u);
+  applyCameraForCut(cut, u, tSec);
 
-  // 5. Pose each active actor
+  // 5. Pose each active actor + morphology + calibrated interaction + micro-motions + self-collision
   const lipStats = {};
-  for (const { actor, sp } of activeActors) {
+  for (let ai = 0; ai < activeActors.length; ai++) {
+    const { actor, sp } = activeActors[ai];
     const action = sp.action || 'stand';
     let rightArmBusy = false;
+    let isSeated = false;
+
+    if (sp.bodyBuild || actor.defaultBodyBuild) {
+      applyBodyMorphology(actor, sp.bodyBuild || actor.defaultBodyBuild);
+    }
 
     if (action === 'walk_navmesh') {
       const fromU = sp.fromU ?? 0;
@@ -192,6 +202,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
       const yaw = sp.yaw ?? Math.atan2(p1[0] - p0[0], p1[1] - p0[1]);
       applyWalkingStep(actor, [x, 0, z], yaw, u * Math.PI * (sp.cycles ?? 3.2), sp.speed ?? 0.82);
     } else if (action === 'seat' || action === 'phone') {
+      isSeated = true;
       const item = sp.seatItem ? inst.byId[sp.seatItem] : null;
       const pos = sp.pos || (item ? [item.centerX, 0, item.centerZ] : [0, 0, 0]);
       const yaw = sp.yaw ?? (item ? item.rotY : 0);
@@ -207,30 +218,19 @@ function evaluateEpisodeAtFrame(frameIdx) {
         rightArmBusy = true;
         inst.scene.add(HAND_PHONE);
         HAND_PHONE.visible = true;
-        const fx = Math.sin(yaw), fz = Math.cos(yaw);
-        const restPos = new THREE.Vector3(pos[0] + fx * 0.32, 0.78, pos[2] + fz * 0.32);
-        const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, yaw, 0));
         const phoneAction = (sp.switchAtFrac !== undefined && u >= sp.switchAtFrac)
           ? (sp.secondPhoneAction || 'text_view')
           : (sp.phoneAction || 'call_ear');
-        const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-        const resPhone = actor.session.solve({
-          object: {
-            profile: SLOP_SMARTPHONE_PROFILE,
-            mesh: HAND_PHONE,
-            restPosition: restPos,
-            restQuaternion: restQuat,
-          },
+        const resPhone = solveCalibratedInteraction(actor, {
           action: phoneAction,
+          mesh: HAND_PHONE,
+          yaw,
+          basePos: [pos[0], 0, pos[2]],
           hand: sp.hand || 'right',
-          frame: 105,
-          timing,
         });
-        enforceAnatomicalPostureNaturalness(actor.session.host);
         window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
       }
     } else {
-      // stand
       const pos = sp.pos || [0, 0, 0];
       let yaw = sp.yaw ?? 0;
       if (sp.faceActor && ACTORS[sp.faceActor]) {
@@ -251,6 +251,15 @@ function evaluateEpisodeAtFrame(frameIdx) {
       });
     }
 
+    // Permanent natural micro-movements + relaxed finger curl
+    applyIdleMicroMotion(actor, tSec, {
+      intensity: sp.microIntensity ?? 1.0,
+      listening: !!sp.listening,
+      seed: ai + 1,
+      isSeated,
+      skipHands: rightArmBusy,
+    });
+
     // Facial acting + STRICT dialogue-only lip-sync
     const ft = FACIALS[actor.id];
     if (ft) {
@@ -259,7 +268,14 @@ function evaluateEpisodeAtFrame(frameIdx) {
         applyTalkingGestures(actor, tSec, lipStats[actor.id].speakingEnergy * 0.72, { rightArmBusy });
       }
     }
+
+    if (sp.boneOffsets) applyBoneOffsets(actor, sp.boneOffsets);
+    resolveArmTorsoSelfCollision(actor, { allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed });
+    applyCharacterFx(actor, sp.charFx || [], tSec);
   }
+
+  // 5b. 3D scene VFX particles
+  applySceneVfx3D(inst.scene, cut.vfx || [], tSec);
 
   // 6. Second pass: head lookAt + VRM update
   for (const { actor } of activeActors) actor.vrm.scene.updateMatrixWorld(true);
@@ -297,6 +313,9 @@ function renderFrameToOutCanvas(frameIdx) {
   octx.clearRect(0, 0, MW, MH);
   octx.drawImage(glCanvas, 0, 0, MW, MH);
 
+  if (cut.vfx && cut.vfx.length) {
+    drawPostVfx2D(octx, cut.vfx, tSec, cut.startSec, MW, MH);
+  }
   if (cut.overlay) {
     drawOverlay2D(octx, cut.overlay, tSec, cut.startSec, MW, MH);
   }

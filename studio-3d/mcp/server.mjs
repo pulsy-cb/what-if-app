@@ -8,6 +8,7 @@
  *   - Compiles Polyfork .mjs sets + Rapier3D physics + A* NavMesh + Smart Sockets
  *   - Renders QA boards & -14 LUFS mastered videos on Modal GPU T4 (modal_t4_render.py)
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -25,9 +26,11 @@ const REPO_ROOT = path.resolve(WORKTREE_ROOT, '..', '..'); // /home/azy/Musique/
 const CHARS_DIR = path.join(REPO_ROOT, 'data', 'characters');
 const EPISODES_DIR = path.join(REPO_ROOT, 'data', 'episodes-3d');
 const ROOMS_LIB_DIR = path.join(REPO_ROOT, 'data', 'rooms-3d');
+const REVIEWS_3D_DIR = path.join(REPO_ROOT, 'data', '.reviews-3d');
 const PROJECTS_2D_DIR = path.join(REPO_ROOT, 'data', 'projects');
 const GESTURES_DIR = path.join(STUDIO_DIR, 'gestures');
 const POLYFORK_CATALOG_PATH = path.join(STUDIO_DIR, 'polyfork', 'catalog.json');
+const REVIEW_HMAC_SECRET = process.env.WHATIF_3D_REVIEW_SECRET || 'whatif-studio-3d-hmac-key-v1';
 
 const VROID_API = (process.env.VROID_STUDIO_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 const NOUVEAU_API = (process.env.WHATIF_NOUVEAU_URL || 'http://127.0.0.1:8005').replace(/\/$/, '');
@@ -92,6 +95,33 @@ function getLocalFactoryIds() {
   }
 }
 
+function computeEpisodeArtifactHash(epDir) {
+  const h = crypto.createHash('sha256');
+  for (const rel of ['episode_3d.json', 'scenes_compiled.json', path.join('out', 'board.png')]) {
+    const fp = path.join(epDir, rel);
+    if (fs.existsSync(fp)) {
+      h.update(rel);
+      h.update(fs.readFileSync(fp));
+    }
+  }
+  return h.digest('hex');
+}
+
+function signReviewVerdict(payload) {
+  return crypto.createHmac('sha256', REVIEW_HMAC_SECRET).update(JSON.stringify(payload)).digest('hex');
+}
+
+function deepMerge(base, patch) {
+  const out = { ...(base || {}) };
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+      out[k] = deepMerge(out[k], v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 function formatIndexedWords(words, limit = 120) {
   return words
     .slice(0, limit)
@@ -180,8 +210,48 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_create_character_variant',
+    description:
+      'Create an outfit, hairstyle, makeup, or morphology/weight/height variant of the SAME existing :8787 character (preserves face/identity while changing clothes, hair, makeup, or proportions/morphs).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseId: { type: 'string', description: 'Existing character id in catalog.json (e.g. "maman_natalie").' },
+        variantId: { type: 'string', description: 'New variant id (e.g. "maman_natalie_soiree" or "lina_pyjama").' },
+        label: { type: 'string', description: 'Human-readable variant label.' },
+        patch: {
+          type: 'object',
+          description: 'Partial recipe patch (outfit, hair, face makeup, proportions: {heightScale, bodyWidth/genderWeight}, morphs).',
+        },
+      },
+      required: ['baseId', 'variantId', 'patch'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_list_gestures',
     description: 'List all available binary .vrma upper-body gesture clips in studio-3d/gestures/.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'studio3d_create_gesture',
+    description:
+      'Create a new reusable binary .vrma upper-body gesture clip with automatic anatomical joint clamping from declarative bone Euler keyframes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec: {
+          type: 'object',
+          description: '{ name, duration, loop, tracks: { rightUpperArm: [{ t, eulerDeg: [x,y,z] }], ... } }',
+        },
+      },
+      required: ['spec'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_list_sfx',
+    description: 'List all cached Storytime SFX clips and ambience beds available for episode_3d.json `sfx` events.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -251,15 +321,28 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_request_review',
+    description:
+      'Run the Independent Reviewer audit on the current 3D episode (checks board QA, 0 narrator lip-sync leaks, 0 room collisions, cast diversity, set variety) and store an HMAC-SHA256 signed authoritative verdict outside the episode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_render_video',
     description:
-      'Render the full 3D episode MP4 on Modal GPU T4 with -14 LUFS audio mastering into data/episodes-3d/<slug>/out/<slug>-final.mp4. Blocks if QA board has unauthorized lip-sync leaks or blocking errors unless force=true.',
+      'Verify the signed Independent Reviewer HMAC verdict, mix SFX + voice audio, and render the full 3D episode MP4 (-14 LUFS mastered) on Modal GPU T4 into data/episodes-3d/<slug>/out/<slug>-final.mp4.',
     inputSchema: {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         frames: { type: 'integer', description: 'Optional frame count override (0 = auto from durationSec * fps).' },
-        force: { type: 'boolean', description: 'Bypass QA gate if true (default false).' },
+        force: { type: 'boolean', description: 'Bypass Reviewer/QA gate if true (default false).' },
       },
       required: ['slug'],
       additionalProperties: false,
@@ -418,12 +501,66 @@ async function handleTool(name, args = {}) {
       file: fileName,
       label: args.label || id,
       gender: recipe.gender || 'fem',
+      sourceCharId: charId,
       source: `${VROID_API}/api/characters/${charId}`,
+      recipe,
       description: args.description || `Generated via :8787 (${charId}), native MToon outline.`,
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== id), entry];
     fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
-    return { ok: true, id, file: fileName, bytes: buf.length, path: destPath, apiResponse: created };
+    return { ok: true, id, file: fileName, bytes: buf.length, path: destPath, sourceCharId: charId, apiResponse: created };
+  }
+
+  if (name === 'studio3d_create_character_variant') {
+    const baseId = String(args.baseId || '').trim().toLowerCase();
+    const variantId = String(args.variantId || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(variantId)) throw new Error(`Invalid variantId: ${variantId}`);
+    const catPath = path.join(CHARS_DIR, 'catalog.json');
+    const cat = readJsonSafe(catPath, { version: '1.0.0', characters: [] });
+    const baseEntry = (cat.characters || []).find((c) => c.id === baseId);
+    if (!baseEntry) throw new Error(`Base character "${baseId}" not found in catalog.json`);
+
+    let baseRecipe = baseEntry.recipe;
+    if (!baseRecipe && baseEntry.source) {
+      try {
+        const fetched = await fetchJson(baseEntry.source, {}, 10000);
+        baseRecipe = fetched.recipe || null;
+      } catch {}
+    }
+    if (!baseRecipe) {
+      throw new Error(`Base character "${baseId}" has no stored :8787 recipe (use a character created via :8787)`);
+    }
+
+    const mergedRecipe = deepMerge(baseRecipe, args.patch || {});
+    if (mergedRecipe.outlineWidth === undefined) mergedRecipe.outlineWidth = 1;
+    const created = await fetchJson(`${VROID_API}/api/characters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: variantId, recipe: mergedRecipe }),
+    }, 120000);
+    const charId = created.id || created.character_id;
+    const vrmUrl = created.vrm_url
+      ? (created.vrm_url.startsWith('http') ? created.vrm_url : `${VROID_API}${created.vrm_url}`)
+      : `${VROID_API}/api/characters/${charId}/model.vrm`;
+    const buf = await fetchBuffer(vrmUrl, 120000);
+    const fileName = `${variantId}.vrm`;
+    const destPath = path.join(CHARS_DIR, fileName);
+    fs.writeFileSync(destPath, buf);
+
+    const entry = {
+      id: variantId,
+      baseId,
+      file: fileName,
+      label: args.label || `${baseEntry.label || baseId} (${variantId})`,
+      gender: mergedRecipe.gender || baseEntry.gender || 'fem',
+      sourceCharId: charId,
+      source: `${VROID_API}/api/characters/${charId}`,
+      recipe: mergedRecipe,
+      description: `Variant of ${baseId} via :8787 (${charId})`,
+    };
+    cat.characters = [...(cat.characters || []).filter((c) => c.id !== variantId), entry];
+    fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
+    return { ok: true, baseId, variantId, file: fileName, bytes: buf.length, path: destPath, sourceCharId: charId };
   }
 
   if (name === 'studio3d_list_gestures') {
@@ -439,6 +576,31 @@ async function handleTool(name, args = {}) {
         bytes: fs.statSync(path.join(GESTURES_DIR, f)).size,
       })),
     };
+  }
+
+  if (name === 'studio3d_create_gesture') {
+    const { stdout } = await execFileAsync(
+      'node',
+      [path.join(STUDIO_DIR, 'src', 'create-gesture.mjs'), '--spec', JSON.stringify(args.spec || {})],
+      { cwd: STUDIO_DIR, timeout: 30000 }
+    );
+    return JSON.parse(stdout.trim());
+  }
+
+  if (name === 'studio3d_list_sfx') {
+    const dirs = [
+      path.join(REPO_ROOT, 'data', 'library', 'sfx'),
+      path.join(PROJECTS_2D_DIR, 'bal-promo-natalie', 'library', 'sfx'),
+    ];
+    const seen = new Map();
+    for (const d of dirs) {
+      if (!fs.existsSync(d)) continue;
+      for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.mp3')).sort()) {
+        const clip = f.replace(/-[0-9a-f]{6,}\.mp3$/i, '').replace(/\.mp3$/i, '');
+        if (!seen.has(clip)) seen.set(clip, { clip, file: f, dir: d });
+      }
+    }
+    return { ok: true, count: seen.size, clips: [...seen.values()] };
   }
 
   if (name === 'studio3d_create_episode') {
@@ -589,22 +751,107 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     return { ok: true, qaSummary: qa, boardPath: path.join(epDir, 'out', 'board.png'), logTail: stdout.slice(-600) };
   }
 
+  if (name === 'studio3d_request_review') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    const qa = readJsonSafe(path.join(epDir, 'out', 'qa_summary.json'), null);
+    const ep = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
+    const scenes = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), null);
+    if (!ep || !scenes || !qa || !fs.existsSync(path.join(epDir, 'out', 'board.png'))) {
+      throw new Error('Missing episode_3d.json, scenes_compiled.json, or out/board.png — run studio3d_render_board first');
+    }
+
+    const blocking = [];
+    const warnings = [];
+    if ((qa.unauthorizedMouthFrames || 0) > 0) {
+      blocking.push(`LIP_SYNC_LEAK: ${qa.unauthorizedMouthFrames} unauthorized narrator mouth frames`);
+    }
+    if ((qa.passCount ?? 0) < (qa.total ?? 1)) {
+      blocking.push(`DIRECTOR_QA_FAILED: ${qa.passCount}/${qa.total} cuts passed`);
+    }
+    for (const [rName, rData] of Object.entries(scenes)) {
+      if ((rData.collisions || []).length > 0) blocking.push(`ROOM_COLLISION in ${rName}`);
+      if (rData.audit && !rData.audit.ok) blocking.push(`ROOM_AUDIT_FAIL in ${rName}`);
+    }
+    if ((ep.cuts || []).length >= 3) {
+      const uniqueRooms = new Set(ep.cuts.map((c) => c.room));
+      const uniqueLight = new Set(ep.cuts.map((c) => c.lighting || 'day'));
+      if (uniqueRooms.size === 1 && uniqueLight.size === 1) {
+        warnings.push('MONOTONY_RISK: all cuts share same room & lighting');
+      }
+    }
+    const vrmFiles = new Set((ep.cast || []).map((c) => c.vrmFile));
+    if ((ep.cast || []).length > 1 && vrmFiles.size < ep.cast.length) {
+      blocking.push('CAST_DUPLICATE_VRM: two cast members share identical vrmFile');
+    }
+
+    const pass = blocking.length === 0;
+    const artifactHash = computeEpisodeArtifactHash(epDir);
+    const payload = {
+      slug,
+      pass,
+      blocking,
+      warnings,
+      artifactHash,
+      qaPassCount: qa.passCount,
+      qaTotal: qa.total,
+      unauthorizedMouthFrames: qa.unauthorizedMouthFrames || 0,
+      reviewedAt: new Date().toISOString(),
+    };
+    const signature = signReviewVerdict(payload);
+    fs.mkdirSync(REVIEWS_3D_DIR, { recursive: true });
+    const verdictPath = path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`);
+    fs.writeFileSync(verdictPath, JSON.stringify({ ...payload, signature }, null, 2));
+    return { ok: true, verdictPath, ...payload, signature };
+  }
+
   if (name === 'studio3d_render_video') {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
     const epDir = path.join(EPISODES_DIR, slug);
     const qaPath = path.join(epDir, 'out', 'qa_summary.json');
     if (!args.force) {
-      const qa = readJsonSafe(qaPath, null);
-      if (!qa) throw new Error('Run studio3d_render_board first before rendering video (or pass force=true)');
-      if ((qa.unauthorizedMouthFrames || 0) > 0) {
-        throw new Error(`QA blocked: ${qa.unauthorizedMouthFrames} unauthorized narrator mouth frames detected!`);
+      const verdictPath = path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`);
+      const verdict = readJsonSafe(verdictPath, null);
+      if (!verdict) {
+        throw new Error('Reviewer gate blocked: run studio3d_request_review first (or pass force=true)');
       }
-      if (qa.passCount < qa.total) {
-        throw new Error(`QA blocked: only ${qa.passCount}/${qa.total} cuts passed Director QA. Fix flagged cuts or pass force=true.`);
+      const { signature, ...payload } = verdict;
+      if (signReviewVerdict(payload) !== signature) {
+        throw new Error('Reviewer verdict HMAC signature mismatch');
+      }
+      if (!verdict.pass) {
+        throw new Error(`Reviewer verdict failed: ${JSON.stringify(verdict.blocking)}`);
+      }
+      if (computeEpisodeArtifactHash(epDir) !== verdict.artifactHash) {
+        throw new Error('Episode files modified after review — re-run studio3d_render_board + studio3d_request_review');
+      }
+      const qa = readJsonSafe(qaPath, null);
+      if (!qa || (qa.unauthorizedMouthFrames || 0) > 0 || qa.passCount < qa.total) {
+        throw new Error('QA board check failed');
       }
     }
+
+    // Mix voice + SFX if episode_3d.json specifies sfx[]
+    let audioArg = '';
+    const epJson = readJsonSafe(path.join(epDir, 'episode_3d.json'), {});
+    if (fs.existsSync(path.join(epDir, 'audio.wav'))) {
+      if ((epJson.sfx || []).length > 0) {
+        const { stdout: mixOut } = await execFileAsync(
+          'python3',
+          [path.join(STUDIO_DIR, 'src', 'mix-episode-audio.py'), '--episode-dir', epDir, '--repo-root', REPO_ROOT],
+          { cwd: STUDIO_DIR, timeout: 60000 }
+        );
+        const mixRes = JSON.parse(mixOut.trim());
+        if (mixRes.out) audioArg = mixRes.out;
+      } else {
+        audioArg = path.join(epDir, 'audio.wav');
+      }
+    }
+
     const cliArgs = ['run', 'modal_t4_render.py', '--mode', 'episode-render', '--episode-dir', epDir, '--frames', String(args.frames || 0)];
+    if (audioArg) cliArgs.push('--audio', audioArg);
     const { stdout } = await execFileAsync('modal', cliArgs, {
       cwd: STUDIO_DIR,
       timeout: 900000,

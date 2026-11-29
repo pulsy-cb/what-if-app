@@ -9,6 +9,7 @@
     "build:episode": "esbuild src/episode-runtime.js --bundle --format=esm --outfile=dist/episode-runtime.js",
     "build:inspector": "esbuild src/room-inspector.js --bundle --format=esm --outfile=dist/room-inspector.js",
     "build:interactions": "esbuild src/interaction-sheet.js --bundle --format=esm --outfile=dist/interaction-sheet.js",
+    "build:phase4": "esbuild src/phase4-showcase.js --bundle --format=esm --outfile=dist/phase4-showcase.js",
     "build:preview": "esbuild src/preview-chars.js --bundle --format=esm --outfile=dist/preview-chars.js",
     "build:outline-preview": "esbuild src/preview-server-outline.js --bundle --format=esm --outfile=dist/preview-server-outline.js"
   },

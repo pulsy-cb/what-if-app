@@ -426,6 +426,27 @@ def main(
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
     dest_dir.mkdir(parents=True, exist_ok=True)
 
+    if mode == "phase4-showcase":
+        dest_p4 = repo_root / "data" / "demos-nouveau-style" / "phase4-studio-3d-complet"
+        dest_p4.mkdir(parents=True, exist_ok=True)
+        ep_audit = repo_root / "data" / "episodes-3d" / "_rooms-library-audit"
+        z = _zip_bundle(studio_dir, chars_dir, ["phase4-showcase.html", "dist/phase4-showcase.js"])
+        buf = io.BytesIO(z)
+        with zipfile.ZipFile(buf, "a", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+            zf.write(ep_audit / "scenes_compiled.json", "inspect/scenes_compiled.json")
+        print(f"Uploading phase4-showcase bundle ({len(buf.getvalue())/1e6:.2f} MB) to Modal T4...", flush=True)
+        res = render_sheets_remote.remote(
+            buf.getvalue(),
+            "phase4-showcase.html",
+            [("02-vitrine-phase4-vfx-fx-decors-morphologie.png", "() => window.renderPhase4Showcase()")],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        for fname, b in res["files"].items():
+            (dest_p4 / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_p4 / fname)
+        return
+
     if mode == "interaction-sheet":
         dest_i = repo_root / "data" / "demos-nouveau-style" / "phase4-calibration-interactions"
         dest_i.mkdir(parents=True, exist_ok=True)

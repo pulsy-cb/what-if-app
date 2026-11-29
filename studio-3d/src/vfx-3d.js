@@ -1,0 +1,142 @@
+import * as THREE from 'three';
+
+function hash01(i, salt = 1) {
+  const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+const VFX_PRESETS = {
+  rain: { count: 180, color: 0xa5d8ff, color2: 0xe0f2fe, shape: 'streak', size: [0.015, 0.24], vel: [0.2, -5.2, 0.0], spread: [4.5, 3.6, 4.5], origin: [0, 2.2, 0] },
+  snow: { count: 140, color: 0xffffff, color2: 0xe2e8f0, shape: 'dot', size: [0.035, 0.035], vel: [0.18, -0.85, 0.10], spread: [4.5, 3.5, 4.5], origin: [0, 2.0, 0] },
+  petals: { count: 70, color: 0xf9a8d4, color2: 0xfbcfe8, shape: 'petal', size: [0.055, 0.035], vel: [0.45, -0.65, 0.15], spread: [4.2, 3.2, 4.2], origin: [0, 2.0, 0] },
+  confetti: { count: 110, color: 0xfde047, color2: 0xf43f5e, shape: 'petal', size: [0.05, 0.03], vel: [0.15, -1.15, 0.15], spread: [3.6, 3.0, 3.6], origin: [0, 2.1, 0] },
+  sparkles: { count: 48, color: 0xfef08a, color2: 0xffffff, shape: 'dot', size: [0.045, 0.045], vel: [0.05, 0.45, 0.05], spread: [2.2, 2.0, 2.2], origin: [0, 1.1, 0] },
+  dark_aura: { count: 55, color: 0x3b0764, color2: 0x1e1b4b, shape: 'dot', size: [0.08, 0.14], vel: [0.0, 0.75, 0.0], spread: [1.3, 1.8, 1.3], origin: [0, 0.9, 0] },
+  dust_motes: { count: 50, color: 0xfef9c3, color2: 0xfde68a, shape: 'dot', size: [0.025, 0.025], vel: [0.08, 0.12, 0.05], spread: [3.8, 2.5, 3.8], origin: [0, 1.3, 0] },
+};
+
+/**
+ * Deterministic 3D scene particle VFX (supports presets + arbitrary `custom_particles`).
+ */
+export function applySceneVfx3D(scene, vfxList = [], tSec = 0) {
+  const cache = (scene.userData.__vfx3dCache ??= new Map());
+  for (const grp of cache.values()) grp.visible = false;
+  if (!Array.isArray(vfxList) || !vfxList.length) return;
+
+  vfxList.forEach((vfx, idx) => {
+    if (vfx.startSec !== undefined && tSec < vfx.startSec) return;
+    if (vfx.endSec !== undefined && tSec > vfx.endSec) return;
+    const preset = VFX_PRESETS[vfx.type];
+    if (!preset && vfx.type !== 'custom_particles') return;
+
+    const cfg = {
+      count: vfx.count ?? preset?.count ?? 60,
+      color: vfx.color ?? preset?.color ?? 0xfef08a,
+      color2: vfx.color2 ?? preset?.color2 ?? 0xffffff,
+      size: vfx.size ?? preset?.size ?? [0.04, 0.04],
+      vel: vfx.velocity ?? preset?.vel ?? [0, 0.5, 0],
+      spread: vfx.spread ?? preset?.spread ?? [3.0, 2.5, 3.0],
+      origin: vfx.origin ?? preset?.origin ?? [0, 1.2, 0],
+    };
+
+    const key = `${idx}_${vfx.type}_${cfg.count}_${cfg.color}`;
+    let grp = cache.get(key);
+    if (!grp) {
+      grp = new THREE.Group();
+      const geo = new THREE.PlaneGeometry(cfg.size[0], cfg.size[1]);
+      const mat1 = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: vfx.opacity ?? 0.85, side: THREE.DoubleSide });
+      const mat2 = new THREE.MeshBasicMaterial({ color: cfg.color2, transparent: true, opacity: vfx.opacity ?? 0.85, side: THREE.DoubleSide });
+      for (let i = 0; i < cfg.count; i++) {
+        const m = new THREE.Mesh(geo, i % 2 === 0 ? mat1 : mat2);
+        m.userData.seed = i + idx * 100;
+        grp.add(m);
+      }
+      scene.add(grp);
+      cache.set(key, grp);
+    }
+
+    grp.visible = true;
+    const [sx, sy, sz] = cfg.spread;
+    const [ox, oy, oz] = cfg.origin;
+    const [vx, vy, vz] = cfg.vel;
+    for (let i = 0; i < grp.children.length; i++) {
+      const m = grp.children[i];
+      const s = m.userData.seed;
+      const x0 = (hash01(s, 1) - 0.5) * sx;
+      const y0 = (hash01(s, 2) - 0.5) * sy;
+      const z0 = (hash01(s, 3) - 0.5) * sz;
+      const wrap = (val, span) => ((((val + span * 0.5) % span) + span) % span) - span * 0.5;
+      m.position.set(
+        ox + wrap(x0 + vx * tSec + Math.sin(tSec * 2 + s) * 0.08, sx),
+        oy + wrap(y0 + vy * tSec, sy),
+        oz + wrap(z0 + vz * tSec, sz)
+      );
+      if (vfx.type === 'confetti' || vfx.type === 'petals') {
+        m.rotation.set(tSec * 2.4 + s, tSec * 1.9 + s, s);
+      }
+    }
+  });
+}
+
+/**
+ * Screen-space 2.5D anime VFX overlays (`speed_lines`, `impact_flash`, `dramatic_vignette`, `flashback_glow`).
+ */
+export function drawPostVfx2D(ctx, vfxList = [], tSec = 0, cutStartSec = 0, W = 1080, H = 1920) {
+  if (!Array.isArray(vfxList) || !vfxList.length) return;
+  for (const vfx of vfxList) {
+    if (vfx.startSec !== undefined && tSec < vfx.startSec) continue;
+    if (vfx.endSec !== undefined && tSec > vfx.endSec) continue;
+
+    if (vfx.type === 'speed_lines') {
+      ctx.save();
+      const cx = W / 2, cy = H * 0.45;
+      const count = vfx.count ?? 44;
+      ctx.strokeStyle = vfx.color || 'rgba(255, 255, 255, 0.58)';
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + Math.sin(tSec * 14 + i) * 0.02;
+        const r0 = Math.min(W, H) * (0.34 + hash01(i, Math.floor(tSec * 15)) * 0.14);
+        const r1 = Math.max(W, H) * 0.95;
+        ctx.lineWidth = 2 + hash01(i, 9) * 5;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (vfx.type === 'impact_flash') {
+      const dt = tSec - (vfx.startSec ?? cutStartSec);
+      if (dt >= 0 && dt < 0.25) {
+        const alpha = (1 - dt / 0.25) * (vfx.intensity ?? 0.65);
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+    } else if (vfx.type === 'dramatic_vignette') {
+      ctx.save();
+      const g = ctx.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.26, W / 2, H * 0.45, Math.max(W, H) * 0.72);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, vfx.color || 'rgba(10, 12, 24, 0.62)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    } else if (vfx.type === 'flashback_glow') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.14)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+}
+
+export function getCameraShakeOffset(vfxList = [], tSec = 0) {
+  if (!Array.isArray(vfxList)) return [0, 0, 0];
+  const sh = vfxList.find((v) => v.type === 'camera_shake' && (v.startSec === undefined || tSec >= v.startSec) && (v.endSec === undefined || tSec <= v.endSec));
+  if (!sh) return [0, 0, 0];
+  const amp = sh.intensity ?? 0.025;
+  return [
+    Math.sin(tSec * 47.0) * amp,
+    Math.cos(tSec * 53.0) * amp * 0.8,
+    0,
+  ];
+}

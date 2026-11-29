@@ -55,7 +55,23 @@ try {
 
   const list = await rpc('tools/list');
   console.log('2. tools/list count:', list.tools.length, list.tools.map((t) => t.name));
-  if (list.tools.length !== 13) throw new Error(`Expected 13 tools, got ${list.tools.length}`);
+  if (list.tools.length !== 17) throw new Error(`Expected 17 tools, got ${list.tools.length}`);
+
+  const sfx = await callTool('studio3d_list_sfx');
+  console.log('2b. list_sfx count:', sfx.count);
+
+  const cg = await callTool('studio3d_create_gesture', {
+    spec: {
+      name: 'test_hand_raise',
+      duration: 1.5,
+      loop: true,
+      tracks: {
+        rightUpperArm: [{ t: 0, eulerDeg: [-25, -15, 45] }, { t: 0.75, eulerDeg: [-45, -20, 65] }],
+        rightLowerArm: [{ t: 0, eulerDeg: [0, 45, 0] }, { t: 0.75, eulerDeg: [0, 55, 0] }],
+      },
+    },
+  });
+  console.log('2c. create_gesture:', cg.id, cg.bytes, 'bytes');
 
   const st = await callTool('studio3d_status');
   console.log('3. status:', JSON.stringify(st.services), st.counts);
@@ -265,6 +281,10 @@ try {
   if (bd.qaSummary.passCount !== bd.qaSummary.total || bd.qaSummary.unauthorizedMouthFrames !== 0) {
     throw new Error(`Board QA failed: ${JSON.stringify(bd.qaSummary)}`);
   }
+
+  const rv = await callTool('studio3d_request_review', { slug: 'test-mcp-bal-promo' });
+  console.log('11. request_review HMAC:', { pass: rv.pass, blocking: rv.blocking, signature: rv.signature.slice(0, 16) + '...' });
+  if (!rv.pass) throw new Error(`Reviewer failed: ${JSON.stringify(rv)}`);
   console.log('ALL E2E MCP + T4 TESTS PASSED!');
 } finally {
   proc.kill();

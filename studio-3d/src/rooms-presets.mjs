@@ -8,7 +8,19 @@ export const LIVING_ROOM_RECIPE = {
   name: 'living_room',
   description: 'Salon familial chaleureux : canapé, table basse, fauteuil, meuble TV + écran plat, lampe arc, plantes, buffet.',
   size: [5.4, 4.6],
-  shell: { type: 'interior', wallColor: '#F0EAE1', floorColor: '#C9AA84', trimColor: '#7E6349', windowWall: 'east' },
+  height: 2.95,
+  shell: {
+    type: 'interior',
+    wallColor: '#F2ECE4',
+    accentColor: '#D6DFD8',
+    accentWall: 'north',
+    wallPattern: 'panels',
+    floorColor: '#C9AA84',
+    floorPattern: 'wood_planks',
+    trimColor: '#7E6349',
+    ceilingLight: 'pendant',
+    windowWall: 'east',
+  },
   items: [
     // North wall: TV media unit + TV + framed art + floor plant
     { id: 'media_unit', asset: 'low-media-unit-645e61', role: 'surface', againstWall: 'north', align: 'center', margin: 0.05 },
@@ -33,7 +45,19 @@ export const OFFICE_RECIPE = {
   name: 'office',
   description: 'Bureau moderne / cabinet : bureau + écran + clavier/souris + tasse, chaise ergonomique, fauteuil visiteur, bibliothèque, caisson, écran mural.',
   size: [4.8, 4.2],
-  shell: { type: 'interior', wallColor: '#E7E9EC', floorColor: '#C3A988', trimColor: '#6E5A46', windowWall: 'east' },
+  height: 2.75,
+  shell: {
+    type: 'interior',
+    wallColor: '#E8ECF0',
+    accentColor: '#CAD5E2',
+    accentWall: 'north',
+    wallPattern: 'stripes',
+    floorColor: '#B8B4AC',
+    floorPattern: 'carpet',
+    trimColor: '#5B6472',
+    ceilingLight: 'fluorescent',
+    windowWall: 'east',
+  },
   items: [
     // North wall: Bookcase + Meeting display + Plant
     { id: 'bookcase', asset: 'alcove-bookcase-83894d', againstWall: 'north', align: 'left', offset: 0.10, margin: 0.05 },
@@ -59,7 +83,18 @@ export const CORRIDOR_RECIPE = {
   name: 'corridor',
   description: 'Couloir de lycée / bâtiment : portes de classes, casiers métalliques, panneau d affichage, horloge, banc, poubelle.',
   size: [6.4, 2.8],
-  shell: { type: 'interior', wallColor: '#DCE3DA', floorColor: '#C7B89E', trimColor: '#7A644E', windowWall: 'east' },
+  height: 3.10,
+  shell: {
+    type: 'interior',
+    wallColor: '#E2E9E0',
+    accentColor: '#BACBB8',
+    wallPattern: 'wainscot',
+    floorColor: '#D4CCB8',
+    floorPattern: 'checker_tile',
+    trimColor: '#6B7268',
+    ceilingLight: 'fluorescent',
+    windowWall: 'east',
+  },
   items: [
     // North wall: Door 1 + Lockers 1 + Display board + Clock + Lockers 2 + Door 2
     { id: 'door', asset: 'school-door-set-2523aa', role: 'door', againstWall: 'north', align: 'left', offset: 0.20, margin: 0.01 },
@@ -79,7 +114,19 @@ export const CAFE_RECIPE = {
   name: 'cafe',
   description: 'Café / salon de thé chaleureux : comptoir service, machine espresso, vitrine pâtisserie, ardoise menu, 2 tables café, olivier en pot.',
   size: [5.6, 4.8],
-  shell: { type: 'interior', wallColor: '#F3E9DC', floorColor: '#B8926A', trimColor: '#6D4F36', windowWall: 'east' },
+  height: 3.15,
+  shell: {
+    type: 'interior',
+    wallColor: '#F5EAD9',
+    accentColor: '#DFC5A6',
+    accentWall: 'north',
+    wallPattern: 'wainscot',
+    floorColor: '#B8926A',
+    floorPattern: 'wood_planks',
+    trimColor: '#6D4F36',
+    ceilingLight: 'pendant',
+    windowWall: 'east',
+  },
   items: [
     // North wall: Service counter + Pastry display + Espresso + Menu board
     { id: 'counter', asset: 'service-counter-module-3072ff', role: 'surface', againstWall: 'north', align: 'left', offset: 0.45, margin: 0.35 },

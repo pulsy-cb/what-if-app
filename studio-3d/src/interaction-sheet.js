@@ -6,20 +6,15 @@ import {
   applySeatedOnChair,
   applyTalkingGestures,
   applyHeadLookAt,
+  applyIdleMicroMotion,
+  resolveArmTorsoSelfCollision,
 } from './vrm-actor.js';
 import { loadVrmaGestureLibrary, applyUpperBodyVrmaGesture } from './vrma-gestures.js';
+import { solveCalibratedInteraction, solveCalibratedHandover } from './interactions-helper.js';
 import {
-  BUILTIN_OBJECT_PROFILES,
-  SLOP_SMARTPHONE_PROFILE,
-  SLOP_KEYBOARD_PROFILE,
-  SLOP_CONTROLLER_PROFILE,
-  STANDARD_TIMING_WINDOW,
-  offsetTimingWindow,
   createSlopSmartphoneProp,
   createSlopKeyboardProp,
   createSlopControllerProp,
-  enforceAnatomicalPostureNaturalness,
-  solveHandover,
 } from '../vendor/kimodo-interaction.js';
 
 const RW = 560, RH = 440;
@@ -229,50 +224,23 @@ const PANELS = [
   {
     id: '01',
     title: '01. SMARTPHONE · call_ear',
-    cam: { pos: [0.58, 1.36, 0.72], target: [0.02, 1.24, 0.02], fov: 30 },
+    cam: { pos: [0.58, 1.42, 0.84], target: [0.02, 1.30, 0.02], fov: 32 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.phone);
       PROPS.phone.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: SLOP_SMARTPHONE_PROFILE,
-          mesh: PROPS.phone,
-          restPosition: new THREE.Vector3(0.24, 0.88, 0.32),
-          restQuaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)),
-        },
-        action: 'call_ear',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
-      return res;
+      return solveCalibratedInteraction(MAMAN, { action: 'call_ear', mesh: PROPS.phone });
     },
   },
   {
     id: '02',
     title: '02. SMARTPHONE · text_view',
-    cam: { pos: [0.52, 1.36, 0.85], target: [0.0, 1.15, 0.16], fov: 32 },
+    cam: { pos: [0.56, 1.42, 0.94], target: [0.0, 1.24, 0.14], fov: 34 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.phone);
       PROPS.phone.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: SLOP_SMARTPHONE_PROFILE,
-          mesh: PROPS.phone,
-          restPosition: new THREE.Vector3(0.22, 0.88, 0.32),
-          restQuaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)),
-        },
-        action: 'text_view',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
+      const res = solveCalibratedInteraction(MAMAN, { action: 'text_view', mesh: PROPS.phone });
       applyHeadLookAt(MAMAN, [PROPS.phone.position.x, PROPS.phone.position.y, PROPS.phone.position.z], 0.72);
       return res;
     },
@@ -280,101 +248,51 @@ const PANELS = [
   {
     id: '03',
     title: '03. SMARTPHONE · film_camera',
-    cam: { pos: [0.76, 1.38, 0.84], target: [0.04, 1.22, 0.18], fov: 34 },
+    cam: { pos: [0.76, 1.42, 0.88], target: [0.04, 1.26, 0.18], fov: 34 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.phone);
       PROPS.phone.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: SLOP_SMARTPHONE_PROFILE,
-          mesh: PROPS.phone,
-          restPosition: new THREE.Vector3(0.22, 0.88, 0.32),
-          restQuaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)),
-        },
-        action: 'film_camera',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
-      return res;
+      return solveCalibratedInteraction(MAMAN, { action: 'film_camera', mesh: PROPS.phone });
     },
   },
   {
     id: '04',
     title: '04. MUG · drink_handle',
-    cam: { pos: [0.46, 1.38, 0.68], target: [0.02, 1.24, 0.08], fov: 28 },
+    cam: { pos: [0.50, 1.42, 0.78], target: [0.02, 1.30, 0.08], fov: 30 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.mug);
       PROPS.mug.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: BUILTIN_OBJECT_PROFILES.mug,
-          mesh: PROPS.mug,
-          restPosition: new THREE.Vector3(0.18, 0.80, 0.34),
-          restQuaternion: new THREE.Quaternion(),
-        },
-        action: 'drink_handle',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
-      return res;
+      return solveCalibratedInteraction(MAMAN, { action: 'drink_handle', mesh: PROPS.mug });
     },
   },
   {
     id: '05',
     title: '05. MUG · carry_body',
-    cam: { pos: [0.58, 1.28, 0.90], target: [0.04, 1.06, 0.14], fov: 34 },
+    cam: { pos: [0.64, 1.34, 0.96], target: [-0.04, 1.12, 0.16], fov: 34 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.mug);
       PROPS.mug.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: BUILTIN_OBJECT_PROFILES.mug,
-          mesh: PROPS.mug,
-          restPosition: new THREE.Vector3(0.20, 0.80, 0.36),
-          restQuaternion: new THREE.Quaternion(),
-        },
-        action: 'carry_body',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
-      return res;
+      return solveCalibratedInteraction(MAMAN, { action: 'carry_body', mesh: PROPS.mug });
     },
   },
   {
     id: '06',
     title: '06. FEUILLE · pick_thin_pinch',
-    cam: { pos: [0.88, 1.38, 1.08], target: [0.04, 0.92, 0.32], fov: 36 },
+    cam: { pos: [0.88, 1.42, 1.12], target: [0.0, 0.98, 0.30], fov: 36 },
     run: () => {
       STAGE.desk.visible = true;
+      STAGE.desk.position.set(0, 0, 0.50);
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.sheet);
       PROPS.sheet.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, -0.02], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: BUILTIN_OBJECT_PROFILES.sheet,
-          mesh: PROPS.sheet,
-          restPosition: new THREE.Vector3(0.16, 0.754, 0.32),
-          restQuaternion: new THREE.Quaternion(),
-        },
+      const res = solveCalibratedInteraction(MAMAN, {
         action: 'pick_thin_pinch',
-        hand: 'right',
-        frame: 105,
-        timing,
+        mesh: PROPS.sheet,
+        restPos: new THREE.Vector3(-0.14, 0.754, 0.28),
       });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
       applyHeadLookAt(MAMAN, [PROPS.sheet.position.x, PROPS.sheet.position.y, PROPS.sheet.position.z], 0.65);
       return res;
     },
@@ -382,23 +300,13 @@ const PANELS = [
   {
     id: '07',
     title: '07. ÉCHANGE 2 PERSOS · solveHandover',
-    cam: { pos: [0.05, 1.46, 1.72], target: [0.0, 1.12, 0.0], fov: 38 },
+    cam: { pos: [0.05, 1.46, 1.72], target: [0.0, 1.16, 0.0], fov: 38 },
     run: () => {
       STAGE.scene.add(MAMAN.vrm.scene, LINA.vrm.scene, PROPS.sheet);
       PROPS.sheet.visible = true;
       setRelaxedStandingPose(MAMAN, [-0.46, 0, 0], Math.PI / 2, 0);
       setRelaxedStandingPose(LINA, [0.46, 0, 0], -Math.PI / 2, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = solveHandover(MAMAN.session, LINA.session, {
-        object: {
-          profile: BUILTIN_OBJECT_PROFILES.sheet,
-          mesh: PROPS.sheet,
-          restPosition: new THREE.Vector3(0, 1.05, 0.10),
-          restQuaternion: new THREE.Quaternion(),
-        },
-        frame: timing.transferFrame,
-        timing,
-      });
+      const res = solveCalibratedHandover(MAMAN, LINA, PROPS.sheet);
       applyHeadLookAt(MAMAN, [0.46, 1.40, 0], 0.7);
       applyHeadLookAt(LINA, [-0.46, 1.40, 0], 0.7);
       return res;
@@ -407,28 +315,20 @@ const PANELS = [
   {
     id: '08',
     title: '08. CLAVIER · type_discrete_keys',
-    cam: { pos: [0.95, 1.38, 1.05], target: [0.0, 0.94, 0.25], fov: 36 },
+    cam: { pos: [0.95, 1.42, 1.10], target: [0.0, 0.96, 0.28], fov: 36 },
     run: () => {
       STAGE.desk.visible = true;
+      STAGE.desk.position.set(0, 0, 0.62);
       STAGE.chair.visible = true;
-      STAGE.chair.position.set(0, 0, -0.04);
+      STAGE.chair.position.set(0, 0, -0.10);
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.keyboard);
       PROPS.keyboard.visible = true;
-      applySeatedOnChair(MAMAN, [0, 0, -0.04], 0, 0, { seatHeight: 0.45, forwardOffset: 0.04 });
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: SLOP_KEYBOARD_PROFILE,
-          mesh: PROPS.keyboard,
-          restPosition: new THREE.Vector3(0.0, 0.76, 0.36),
-          restQuaternion: new THREE.Quaternion(),
-        },
+      applySeatedOnChair(MAMAN, [0, 0, -0.10], 0, 0, { seatHeight: 0.45, forwardOffset: 0.04 });
+      const res = solveCalibratedInteraction(MAMAN, {
         action: 'type_discrete_keys',
-        hand: 'right',
-        frame: 105,
-        timing,
+        mesh: PROPS.keyboard,
+        restPos: new THREE.Vector3(0.0, 0.76, 0.36),
       });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
       applyHeadLookAt(MAMAN, [0.0, 0.95, 0.55], 0.55);
       return res;
     },
@@ -441,20 +341,7 @@ const PANELS = [
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.controller);
       PROPS.controller.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, 0], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: SLOP_CONTROLLER_PROFILE,
-          mesh: PROPS.controller,
-          restPosition: new THREE.Vector3(0, 0.85, 0.32),
-          restQuaternion: new THREE.Quaternion(),
-        },
-        action: 'play_two_hands',
-        hand: 'right',
-        frame: 105,
-        timing,
-      });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
+      const res = solveCalibratedInteraction(MAMAN, { action: 'play_two_hands', mesh: PROPS.controller });
       applyHeadLookAt(MAMAN, [PROPS.controller.position.x, PROPS.controller.position.y, PROPS.controller.position.z], 0.55);
       return res;
     },
@@ -462,26 +349,18 @@ const PANELS = [
   {
     id: '10',
     title: '10. BOUTON · press_button',
-    cam: { pos: [0.85, 1.36, 1.04], target: [0.04, 0.92, 0.30], fov: 36 },
+    cam: { pos: [0.85, 1.38, 1.06], target: [-0.02, 0.96, 0.28], fov: 36 },
     run: () => {
       STAGE.desk.visible = true;
+      STAGE.desk.position.set(0, 0, 0.50);
       STAGE.scene.add(MAMAN.vrm.scene, PROPS.button);
       PROPS.button.visible = true;
       setRelaxedStandingPose(MAMAN, [0, 0, -0.02], 0, 0);
-      const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-      const res = MAMAN.session.solve({
-        object: {
-          profile: BUILTIN_OBJECT_PROFILES.desk_button,
-          mesh: PROPS.button,
-          restPosition: new THREE.Vector3(0.14, 0.752, 0.34),
-          restQuaternion: new THREE.Quaternion(),
-        },
+      const res = solveCalibratedInteraction(MAMAN, {
         action: 'press_button',
-        hand: 'right',
-        frame: 105,
-        timing,
+        mesh: PROPS.button,
+        restPos: new THREE.Vector3(-0.14, 0.752, 0.28),
       });
-      enforceAnatomicalPostureNaturalness(MAMAN.session.host);
       applyHeadLookAt(MAMAN, [PROPS.button.position.x, PROPS.button.position.y, PROPS.button.position.z], 0.65);
       return res;
     },
@@ -494,7 +373,10 @@ const PANELS = [
       STAGE.scene.add(MAMAN.vrm.scene, LINA.vrm.scene);
       setRelaxedStandingPose(MAMAN, [-0.45, 0, 0], Math.PI / 2 - 0.22, 1.2);
       setRelaxedStandingPose(LINA, [0.45, 0, 0], -Math.PI / 2 + 0.22, 1.2);
+      applyIdleMicroMotion(MAMAN, 1.2, { listening: true, seed: 1 });
+      applyIdleMicroMotion(LINA, 1.2, { listening: false, seed: 2 });
       applyTalkingGestures(LINA, 1.4, 0.72);
+      resolveArmTorsoSelfCollision(LINA);
       const hM = getHeadWorld(MAMAN);
       const hL = getHeadWorld(LINA);
       applyHeadLookAt(LINA, [hM.x, hM.y, hM.z], 0.78);
