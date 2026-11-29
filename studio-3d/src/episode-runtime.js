@@ -241,6 +241,26 @@ function evaluateEpisodeAtFrame(frameIdx) {
         yaw = Math.atan2(ox - pos[0], oz - pos[2]);
       }
       setRelaxedStandingPose(actor, pos, yaw, tSec);
+
+      if (action === 'phone_stand' || action === 'film_camera' || action === 'call_ear' || action === 'text_view') {
+        rightArmBusy = true;
+        inst.scene.add(HAND_PHONE);
+        HAND_PHONE.visible = true;
+        const phoneAction = sp.phoneAction || (action === 'phone_stand' ? 'text_view' : action);
+        const resPhone = solveCalibratedInteraction(actor, {
+          action: phoneAction,
+          mesh: HAND_PHONE,
+          yaw,
+          basePos: [pos[0], 0, pos[2]],
+          hand: sp.hand || 'right',
+        });
+        window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
+      } else if (action === 'bend_inspect') {
+        const spn = actor.vrm.humanoid.getNormalizedBoneNode('spine');
+        const chs = actor.vrm.humanoid.getNormalizedBoneNode('chest');
+        if (spn) spn.rotation.x += 0.42;
+        if (chs) chs.rotation.x += 0.25;
+      }
     }
 
     // Optional upper-body binary .vrma gesture
@@ -274,7 +294,19 @@ function evaluateEpisodeAtFrame(frameIdx) {
     applyCharacterFx(actor, sp.charFx || [], tSec);
   }
 
-  // 5b. 3D scene VFX particles
+  // 5b. Optional 2-character handover prop
+  if (cut.handover && ACTORS[cut.handover.donor] && ACTORS[cut.handover.receiver]) {
+    if (!window.__HAND_ENVELOPE__) {
+      window.__HAND_ENVELOPE__ = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.015, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0xf5deb3, roughness: 0.85 })
+      );
+    }
+    inst.scene.add(window.__HAND_ENVELOPE__);
+    solveCalibratedHandover(ACTORS[cut.handover.donor], ACTORS[cut.handover.receiver], window.__HAND_ENVELOPE__);
+  }
+
+  // 5c. 3D scene VFX particles
   applySceneVfx3D(inst.scene, cut.vfx || [], tSec);
 
   // 6. Second pass: head lookAt + VRM update

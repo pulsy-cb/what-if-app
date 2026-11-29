@@ -179,6 +179,7 @@ export function buildRoomShell(W, D, H, {
   ceilingLight = 'pendant',
   sidewalkColor,
   roadColor,
+  waterColor,
   windowWall = 'east',
 } = {}) {
   const grp = new THREE.Group();
@@ -260,6 +261,24 @@ export function buildRoomShell(W, D, H, {
     ground.receiveShadow = true;
     grp.add(ground);
 
+    if (waterColor) {
+      const ocean = new THREE.Mesh(
+        new THREE.PlaneGeometry(54, 18),
+        new THREE.MeshStandardMaterial({ color: waterColor, roughness: 0.35, metalness: 0.08 })
+      );
+      ocean.rotation.x = -Math.PI / 2;
+      ocean.position.set(0, 0.005, -D / 2 - 9.0);
+      ocean.receiveShadow = true;
+      grp.add(ocean);
+
+      const foam = new THREE.Mesh(
+        new THREE.PlaneGeometry(54, 0.45),
+        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.78 })
+      );
+      foam.rotation.x = -Math.PI / 2;
+      foam.position.set(0, 0.008, -D / 2 + 0.15);
+      grp.add(foam);
+    }
     if (sidewalkColor) {
       const swD = D * 0.56;
       const sw = new THREE.Mesh(

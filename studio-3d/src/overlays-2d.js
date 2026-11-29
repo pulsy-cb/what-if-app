@@ -326,6 +326,73 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
     return;
   }
 
+  if (spec.type === 'story') {
+    const pop = easeOutBack((tSec - cutStartSec) / 0.25);
+    ctx.save();
+    ctx.fillStyle = 'rgba(8, 12, 22, 0.58)';
+    ctx.fillRect(0, 0, W, H);
+
+    const cardW = W * 0.78;
+    const cardH = H * 0.54;
+    const cx = W / 2, cy = H * 0.43;
+    ctx.translate(cx, cy);
+    ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 36;
+    ctx.fillStyle = '#0F172A';
+    roundRect(ctx, -cardW / 2 - 14, -cardH / 2 - 14, cardW + 28, cardH + 28, 48);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Sky/sea mini story scene inside phone frame
+    const grad = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2);
+    grad.addColorStop(0, '#60A5FA');
+    grad.addColorStop(0.58, '#BAE6FD');
+    grad.addColorStop(0.59, '#2563EB');
+    grad.addColorStop(1, '#1E3A8A');
+    ctx.fillStyle = grad;
+    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
+    ctx.fill();
+
+    // Story progress bar
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 24, cardW - 48, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 24, (cardW - 48) * 0.72, 8, 4);
+    ctx.fill();
+
+    // Story header
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(spec.author || 'LUCAS & NOAH · STORY EN DIRECT'), -cardW / 2 + 28, -cardH / 2 + 72);
+
+    // Stylized boat + two teens silhouette in the story frame
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.moveTo(-150, 95); ctx.lineTo(150, 95); ctx.lineTo(110, 155); ctx.lineTo(-110, 155);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath(); ctx.arc(-45, 45, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(45, 52, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-65, 68, 40, 32);
+    ctx.fillRect(27, 72, 36, 28);
+
+    // Alert banner
+    ctx.fillStyle = '#DC2626';
+    roundRect(ctx, -cardW / 2 + 32, cardH / 2 - 140, cardW - 64, 96, 20);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 36px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(spec.banner || 'COQUE PERCÉE EN MER !'), 0, cardH / 2 - 82);
+    ctx.restore();
+    return;
+  }
+
   if (spec.type === 'title_card') {
     const pop = easeOutBack((tSec - cutStartSec) / 0.30);
     ctx.save();

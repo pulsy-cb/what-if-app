@@ -203,13 +203,27 @@ export function solveCalibratedHandover(donor, receiver, mesh, restPos) {
   receiver.vrm.scene.updateMatrixWorld(true);
   const dPos = donor.vrm.scene.position;
   const rPos = receiver.vrm.scene.position;
-  const mid = dPos.clone().lerp(rPos, 0.5).add(new THREE.Vector3(0, 1.04, 0.08));
+  const mid = dPos.clone().lerp(rPos, 0.5).add(new THREE.Vector3(0, 1.14, 0.06));
   solveRightArmReach(donor, mid.clone().add(new THREE.Vector3(-0.04, 0, 0)), { elbowBendRad: 0.32 });
   solveRightArmReach(receiver, mid.clone().add(new THREE.Vector3(0.04, 0, 0)), { elbowBendRad: 0.32 });
+  donor.vrm.update(0);
+  receiver.vrm.update(0);
+  donor.vrm.scene.updateMatrixWorld(true);
+  receiver.vrm.scene.updateMatrixWorld(true);
+  const dHand = donor.vrm.humanoid?.getNormalizedBoneNode('rightHand');
+  const rHand = receiver.vrm.humanoid?.getNormalizedBoneNode('rightHand');
+  let propPos = mid;
+  if (dHand && rHand) {
+    const hDonor = new THREE.Vector3();
+    const hReceiver = new THREE.Vector3();
+    dHand.getWorldPosition(hDonor);
+    rHand.getWorldPosition(hReceiver);
+    propPos = hDonor.lerp(hReceiver, 0.5);
+  }
   if (mesh) {
     mesh.visible = true;
-    mesh.position.copy(mid);
-    mesh.rotation.set(0.15, 0, 0);
+    mesh.position.copy(propPos);
+    mesh.rotation.set(0.12, 0, 0);
   }
   return { feasible: true, state: res.feasible ? 'calibrated_handover' : 'fallback_handover' };
 }

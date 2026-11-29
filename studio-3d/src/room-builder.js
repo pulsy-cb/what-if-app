@@ -103,6 +103,13 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
     scene.add(p3);
     nightLights.push({ light: p3, target: 1.05 });
   }
+  const stLamp = refs.porch_lamp || refs.lamp_l;
+  if (stLamp) {
+    const p4 = new THREE.PointLight(0xffcf88, 0, 9.0, 1.25);
+    p4.position.set(stLamp.position.x, stLamp.position.y + 3.2, stLamp.position.z + 0.4);
+    scene.add(p4);
+    nightLights.push({ light: p4, target: 3.2 });
+  }
 
   const byId = Object.fromEntries(roomData.items.map((it) => [it.id, it]));
   return { scene, hemi, key, rim, fill, shell, refs, byId, occluders, nightLights, lampGlowMeshes, data: roomData };
