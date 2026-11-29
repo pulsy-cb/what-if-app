@@ -426,6 +426,27 @@ def main(
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
     dest_dir.mkdir(parents=True, exist_ok=True)
 
+    if mode == "interaction-sheet":
+        dest_i = repo_root / "data" / "demos-nouveau-style" / "phase4-calibration-interactions"
+        dest_i.mkdir(parents=True, exist_ok=True)
+        z = _zip_bundle(studio_dir, chars_dir, ["interaction-sheet.html", "dist/interaction-sheet.js"])
+        print(f"Uploading interaction-sheet bundle ({len(z)/1e6:.2f} MB) to Modal T4...", flush=True)
+        res = render_sheets_remote.remote(
+            z,
+            "interaction-sheet.html",
+            [("01-planche-calibration-interactions-vrm.png", "() => window.renderInteractionCalibrationSheet()")],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        if res.get("qa_summary"):
+            print("INTERACTION REPORT:", json.dumps(res["qa_summary"], indent=2))
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        for fname, b in res["files"].items():
+            (dest_i / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_i / fname)
+        return
+
     if mode == "room-inspect":
         if not episode_dir:
             raise ValueError("--episode-dir is required for mode=room-inspect")
