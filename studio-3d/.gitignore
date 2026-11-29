@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.wav
+*.mp4
+*.png
+polyfork/*.mjs
+polyfork/scenes_compiled.json

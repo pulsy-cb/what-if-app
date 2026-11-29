@@ -1,0 +1,13 @@
+# Isolated 3D Studio compose file — NEVER conflicts with what-if-app-studio-1 (port 3000)
+name: what-if-3d-vrm-studio
+services:
+  studio-3d:
+    image: node:24-slim
+    working_dir: /app/studio-3d
+    command: ["npx", "http-server", ".", "-a", "127.0.0.1", "-p", "3105", "-c-1"]
+    ports:
+      - "127.0.0.1:3105:3105"
+    volumes:
+      - .:/app/studio-3d
+      - ../../../data/characters:/app/studio-3d/characters:ro
+    restart: unless-stopped

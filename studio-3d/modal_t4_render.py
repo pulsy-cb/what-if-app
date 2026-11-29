@@ -1,0 +1,432 @@
+"""Modal GPU T4 WebGL2 Renderer for What If 3D Studio (Polyfork 2.5D Medium + VRM + Rapier3D).
+
+Usage:
+    modal run modal_t4_render.py --mode probe
+    modal run modal_t4_render.py --mode preview-chars
+    modal run modal_t4_render.py --mode sheets
+    modal run modal_t4_render.py --mode video --frames 540 --fps 30
+"""
+
+from __future__ import annotations
+
+import base64
+import functools
+import http.server
+import io
+import json
+import os
+import pathlib
+import shutil
+import socketserver
+import subprocess
+import tempfile
+import threading
+import time
+import zipfile
+from typing import Any
+
+import modal
+
+APP_NAME = "whatif-3d-render-t4"
+app = modal.App(APP_NAME)
+
+CHROMIUM_LIBS = (
+    "ca-certificates",
+    "curl",
+    "ffmpeg",
+    "fonts-dejavu-core",
+    "fonts-liberation",
+    "libasound2",
+    "libatk-bridge2.0-0",
+    "libatk1.0-0",
+    "libcairo2",
+    "libcups2",
+    "libdbus-1-3",
+    "libdrm2",
+    "libegl1",
+    "libgbm1",
+    "libgl1",
+    "libgles2",
+    "libglvnd0",
+    "libnspr4",
+    "libnss3",
+    "libpango-1.0-0",
+    "libvulkan1",
+    "libx11-6",
+    "libx11-xcb1",
+    "libxcb-dri3-0",
+    "libxcb1",
+    "libxcomposite1",
+    "libxdamage1",
+    "libxext6",
+    "libxfixes3",
+    "libxkbcommon0",
+    "libxrandr2",
+    "libxshmfence1",
+    "mesa-vulkan-drivers",
+)
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install(*CHROMIUM_LIBS)
+    .pip_install("playwright==1.51.0")
+    .run_commands("playwright install chromium")
+)
+
+
+def _start_static_server(root_dir: str) -> tuple[socketserver.TCPServer, int]:
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+        def guess_type(self, path: str) -> str:
+            if path.endswith(".mjs") or path.endswith(".js"):
+                return "application/javascript; charset=utf-8"
+            if path.endswith(".vrm") or path.endswith(".glb"):
+                return "model/gltf-binary"
+            if path.endswith(".json"):
+                return "application/json; charset=utf-8"
+            return super().guess_type(path)
+
+    handler = functools.partial(QuietHandler, directory=root_dir)
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    return httpd, port
+
+
+def _launch_gpu_browser(p: Any) -> tuple[Any, str, list[str]]:
+    """Try hardware NVIDIA EGL/Vulkan flags on Modal T4 and verify UNMASKED_RENDERER_WEBGL."""
+    candidates = [
+        [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--use-gl=angle",
+            "--use-angle=gl-egl",
+            "--ignore-gpu-blocklist",
+            "--enable-webgl",
+            "--hide-scrollbars",
+        ],
+        [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--use-gl=angle",
+            "--use-angle=vulkan",
+            "--enable-features=Vulkan",
+            "--ignore-gpu-blocklist",
+            "--enable-webgl",
+            "--hide-scrollbars",
+        ],
+        [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--use-gl=egl",
+            "--ignore-gpu-blocklist",
+            "--enable-webgl",
+            "--hide-scrollbars",
+        ],
+    ]
+
+    probe_js = """() => {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (!gl) return 'NO_WEBGL';
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const rend = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      const vend = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+      return `${vend} | ${rend}`;
+    }"""
+
+    last_browser = None
+    last_info = "UNKNOWN"
+    last_args: list[str] = []
+
+    for args in candidates:
+        browser = None
+        try:
+            browser = p.chromium.launch(headless=True, args=args)
+            page = browser.new_page()
+            page.set_content("<html><body></body></html>")
+            info = page.evaluate(probe_js)
+            page.close()
+            print(f"[T4 probe] args={args[3:6]} -> {info}", flush=True)
+            if any(tok in info.upper() for tok in ("NVIDIA", "TESLA", "T4", "VULKAN")):
+                if "SWIFTSHADER" not in info.upper() and "LLVMPIPE" not in info.upper():
+                    return browser, info, args
+            if last_browser is not None:
+                last_browser.close()
+            last_browser, last_info, last_args = browser, info, args
+        except Exception as exc:
+            print(f"[T4 probe] args={args[3:6]} failed: {exc}", flush=True)
+            if browser is not None:
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+
+    if last_browser is not None:
+        return last_browser, last_info, last_args
+    raise RuntimeError("Could not launch Chromium with any WebGL2 configuration")
+
+
+@app.function(image=image, gpu="T4", timeout=600, scaledown_window=180)
+def probe_gpu() -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    smi = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+        text=True,
+    ).strip()
+    with sync_playwright() as p:
+        browser, info, args = _launch_gpu_browser(p)
+        browser.close()
+    return {"nvidia_smi": smi, "webgl_renderer": info, "args": args}
+
+
+@app.function(image=image, gpu="T4", timeout=600, scaledown_window=180)
+def render_sheets_remote(
+    bundle_zip: bytes,
+    entry_html: str,
+    sheet_calls: list[tuple[str, str]],
+) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    t0 = time.time()
+    tmp = tempfile.mkdtemp(prefix="studio3d_")
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle_zip), "r") as zf:
+            zf.extractall(tmp)
+        httpd, port = _start_static_server(tmp)
+        try:
+            with sync_playwright() as p:
+                browser, webgl_info, _ = _launch_gpu_browser(p)
+                try:
+                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.on("console", lambda m: print(f"[browser:{m.type}] {m.text}", flush=True) if m.type in ("error", "warning") else None)
+
+                    page.goto(f"http://127.0.0.1:{port}/{entry_html}", wait_until="networkidle", timeout=90000)
+                    page.wait_for_function("() => window.__READY__ === true || window.__INIT_ERR__", timeout=90000)
+                    init_err = page.evaluate("() => window.__INIT_ERR__ || null")
+                    if init_err:
+                        raise RuntimeError(f"Page init error: {init_err}")
+
+                    out_files: dict[str, bytes] = {}
+                    qa_summary = page.evaluate("() => window.__QA_SUMMARY__ || null")
+                    char_meta = page.evaluate("() => window.__CHAR_META__ || null")
+
+                    for filename, js_expr in sheet_calls:
+                        t_s = time.time()
+                        data_url = page.evaluate(js_expr)
+                        png_bytes = base64.b64decode(data_url.split(",", 1)[1])
+                        out_files[filename] = png_bytes
+                        print(f"[T4 sheet] {filename} ({len(png_bytes)//1024} KB) in {time.time()-t_s:.2f}s", flush=True)
+
+                    if qa_summary is None:
+                        qa_summary = page.evaluate("() => window.__QA_SUMMARY__ || null")
+
+                    return {
+                        "files": out_files,
+                        "webgl_renderer": webgl_info,
+                        "elapsed_s": round(time.time() - t0, 2),
+                        "qa_summary": qa_summary,
+                        "char_meta": char_meta,
+                        "errors": errors,
+                    }
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@app.function(image=image, gpu="T4", timeout=600, scaledown_window=180)
+def render_video_remote(
+    bundle_zip: bytes,
+    entry_html: str,
+    total_frames: int = 540,
+    fps: int = 30,
+    audio_wav: bytes | None = None,
+) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    t0 = time.time()
+    tmp = tempfile.mkdtemp(prefix="studio3d_vid_")
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle_zip), "r") as zf:
+            zf.extractall(tmp)
+        audio_path = None
+        if audio_wav:
+            audio_path = os.path.join(tmp, "audio.wav")
+            with open(audio_path, "wb") as af:
+                af.write(audio_wav)
+        out_mp4 = os.path.join(tmp, "out.mp4")
+
+        httpd, port = _start_static_server(tmp)
+        try:
+            with sync_playwright() as p:
+                browser, webgl_info, _ = _launch_gpu_browser(p)
+                try:
+                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{port}/{entry_html}", wait_until="networkidle", timeout=90000)
+                    page.wait_for_function("() => window.__READY__ === true || window.__INIT_ERR__", timeout=90000)
+                    init_err = page.evaluate("() => window.__INIT_ERR__ || null")
+                    if init_err:
+                        raise RuntimeError(f"Page init error: {init_err}")
+
+                    ff_cmd = [
+                        "ffmpeg",
+                        "-y",
+                        "-f", "image2pipe",
+                        "-vcodec", "mjpeg",
+                        "-r", str(fps),
+                        "-i", "-",
+                    ]
+                    if audio_path:
+                        ff_cmd += ["-i", audio_path, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+                    ff_cmd += [
+                        "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p",
+                        "-crf", "18",
+                        "-preset", "fast",
+                        out_mp4,
+                    ]
+                    ff = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                    assert ff.stdin is not None
+
+                    t_render = time.time()
+                    for idx in range(total_frames):
+                        data_url = page.evaluate(
+                            "(i) => { window.renderVideoFrame(i); return document.getElementById('out').toDataURL('image/jpeg', 0.94); }",
+                            idx,
+                        )
+                        jpg = base64.b64decode(data_url.split(",", 1)[1])
+                        ff.stdin.write(jpg)
+                        if (idx + 1) % 100 == 0 or idx == total_frames - 1:
+                            el = time.time() - t_render
+                            print(f"[T4 video] Frame {idx+1}/{total_frames} ({el:.1f}s, {(idx+1)/max(el,0.01):.1f} fps)", flush=True)
+
+                    ff.stdin.close()
+                    ff.wait(timeout=120)
+                    stderr_bytes = ff.stderr.read() if ff.stderr else b""
+                    if ff.returncode != 0:
+                        raise RuntimeError(f"ffmpeg failed: {stderr_bytes.decode('utf-8', 'ignore')[-800:]}")
+
+                    render_sec = time.time() - t_render
+                    mp4_bytes = pathlib.Path(out_mp4).read_bytes()
+                    return {
+                        "mp4": mp4_bytes,
+                        "webgl_renderer": webgl_info,
+                        "render_s": round(render_sec, 2),
+                        "total_s": round(time.time() - t0, 2),
+                        "fps_achieved": round(total_frames / max(render_sec, 0.01), 2),
+                        "errors": errors,
+                    }
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _zip_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, extra_files: list[str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        for rel in extra_files:
+            p = studio_dir / rel
+            if p.is_file():
+                zf.write(p, rel)
+        if chars_dir.is_dir():
+            for vrm in sorted(chars_dir.glob("*.vrm")):
+                zf.write(vrm, f"characters/{vrm.name}")
+            cat = chars_dir / "catalog.json"
+            if cat.is_file():
+                zf.write(cat, "characters/catalog.json")
+    return buf.getvalue()
+
+
+@app.local_entrypoint()
+def main(
+    mode: str = "probe",
+    frames: int = 540,
+    fps: int = 30,
+    audio: str = "",
+) -> None:
+    studio_dir = pathlib.Path(__file__).resolve().parent
+    repo_root = studio_dir.parents[2]  # /home/azy/Musique/2d/what-if-app
+    chars_dir = repo_root / "data" / "characters"
+    dest_dir = repo_root / "data" / "demos-nouveau-style" / "phase2-vrm-polyfork-t4"
+    art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if mode == "probe":
+        res = probe_gpu.remote()
+        print("GPU PROBE RESULT:", json.dumps(res, indent=2))
+        return
+
+    if mode == "preview-chars":
+        z = _zip_bundle(studio_dir, chars_dir, ["preview-chars.html", "dist/preview-chars.js"])
+        print(f"Uploading preview bundle ({len(z)/1e6:.2f} MB) to Modal T4...")
+        res = render_sheets_remote.remote(
+            z,
+            "preview-chars.html",
+            [("00-catalogue-personnages-vrm.png", "() => window.renderCharactersCatalog()")],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        if res.get("char_meta"):
+            print("CHAR_META:", json.dumps(res["char_meta"], indent=2))
+        for fname, b in res["files"].items():
+            (dest_dir / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_dir / fname)
+        return
+
+    if mode == "sheets":
+        z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
+        print(f"Uploading studio bundle ({len(z)/1e6:.2f} MB) to Modal T4...")
+        res = render_sheets_remote.remote(
+            z,
+            "index.html",
+            [
+                ("01-integration-vrm-decor-25d-medium.png", "() => window.renderIntegrationSheet()"),
+                ("02-planche-montage-10-plans-qa.png", "() => window.renderMontageQaSheet()"),
+            ],
+        )
+        print("WebGL renderer:", res["webgl_renderer"], "| elapsed:", res["elapsed_s"], "s")
+        if res.get("qa_summary"):
+            print("QA SUMMARY:", json.dumps(res["qa_summary"], indent=2))
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        for fname, b in res["files"].items():
+            (dest_dir / fname).write_bytes(b)
+            (art_dir / fname).write_bytes(b)
+            print("Saved:", dest_dir / fname)
+        return
+
+    if mode == "video":
+        z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
+        audio_bytes = pathlib.Path(audio).read_bytes() if audio and pathlib.Path(audio).is_file() else None
+        print(f"Uploading video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({frames} frames @ {fps}fps)...")
+        res = render_video_remote.remote(z, "index.html", frames, fps, audio_bytes)
+        print(
+            f"WebGL renderer: {res['webgl_renderer']} | render: {res['render_s']}s ({res['fps_achieved']} fps) | total: {res['total_s']}s"
+        )
+        if res.get("errors"):
+            print("PAGE ERRORS:", res["errors"])
+        out_name = "03-demo-phase2-vrm-polyfork-t4-9x16.mp4"
+        (dest_dir / out_name).write_bytes(res["mp4"])
+        (art_dir / out_name).write_bytes(res["mp4"])
+        print("Saved:", dest_dir / out_name)
+        return
+
+    raise ValueError(f"Unknown mode: {mode}")
