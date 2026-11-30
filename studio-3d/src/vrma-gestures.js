@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { MIXAMO_TO_VRM } from '../vendor/kimodo-interaction.js';
+import { computeBeatEnvelope } from './motion-curves.js';
+
+export { computeBeatEnvelope };
 
 const UPPER_BODY_BONES = new Set([
   'spine', 'chest', 'upperChest', 'neck', 'head',
@@ -133,16 +136,34 @@ function getGestureClipEntry(actor, gestureName, entryAsset, { skipRightArm = fa
   return entry;
 }
 
+function slerpWithOvershoot(qFrom, qTo, t) {
+  if (t <= 1.0) {
+    return qFrom.clone().slerp(qTo, Math.max(0, t));
+  }
+  const qDelta = qFrom.clone().invert().multiply(qTo);
+  if (qDelta.w < 0) {
+    qDelta.set(-qDelta.x, -qDelta.y, -qDelta.z, -qDelta.w);
+  }
+  if (Math.abs(qDelta.w) >= 0.999999) {
+    return qTo.clone();
+  }
+  const halfAngle = Math.acos(Math.min(1, Math.max(-1, qDelta.w)));
+  const sinHalf = Math.sqrt(Math.max(1e-12, 1 - qDelta.w * qDelta.w));
+  const axis = new THREE.Vector3(qDelta.x / sinHalf, qDelta.y / sinHalf, qDelta.z / sinHalf).normalize();
+  const angle = 2 * halfAngle * t;
+  return qFrom.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
+}
+
 /**
  * Deterministically apply a binary .vrma (or Mixamo .glb) gesture at `localTimeSec`
- * with smooth quaternion slerp crossfade from the current base pose.
+ * with snappy anticipation/overshoot quaternion slerp crossfade from the current base pose.
  */
 export function applyVrmaGesture(
   actor,
   gestureName,
   vrmAsset,
   localTimeSec,
-  { loop = true, weight = 1.0, skipRightArm = false, fullBody = false, blendInSec = 0.14 } = {}
+  { loop = true, weight = 1.0, skipRightArm = false, fullBody = false, blendInSec = 0.14, overshoot = 0.14 } = {}
 ) {
   if (!vrmAsset || weight <= 0.001) return;
   const entry = getGestureClipEntry(actor, gestureName, vrmAsset, { skipRightArm, fullBody });
@@ -162,11 +183,11 @@ export function applyVrmaGesture(
   action.setEffectiveWeight(1.0);
   mixer.setTime(t);
 
-  const ramp = blendInSec > 0 ? Math.min(1, Math.max(0, localTimeSec / blendInSec)) : 1;
-  const effW = Math.max(0, Math.min(1, weight * ramp));
-  if (effW < 0.999) {
+  const ramp = computeBeatEnvelope(localTimeSec, blendInSec, { overshoot });
+  const effW = Math.max(0, weight * ramp);
+  if (Math.abs(effW - 1.0) > 0.001) {
     for (const s of baseSnap) {
-      s.node.quaternion.copy(s.q).slerp(s.node.quaternion, effW);
+      s.node.quaternion.copy(slerpWithOvershoot(s.q, s.node.quaternion, effW));
       if (s.p && fullBody) {
         s.node.position.lerpVectors(s.p, s.node.position, effW);
       }

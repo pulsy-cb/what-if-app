@@ -441,7 +441,7 @@ def _zip_inspect_bundle(studio_dir: pathlib.Path, episode_dir: pathlib.Path) -> 
 @app.local_entrypoint()
 def main(
     mode: str = "probe",
-    frames: int = 540,
+    frames: int = 0,
     fps: int = 30,
     audio: str = "",
     episode_dir: str = "",
@@ -677,12 +677,13 @@ def main(
         return
 
     if mode == "jalon2-video":
+        v_frames = frames if frames > 0 else 540
         dest_j2 = repo_root / "data" / "demos-nouveau-style" / "phase2-jalon2-storytime-t4"
         dest_j2.mkdir(parents=True, exist_ok=True)
         z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
         audio_bytes = pathlib.Path(audio).read_bytes() if audio and pathlib.Path(audio).is_file() else None
-        print(f"Uploading Jalon 2 video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({frames} frames @ {fps}fps)...")
-        res = render_video_remote.remote(z, "index.html", frames, fps, audio_bytes)
+        print(f"Uploading Jalon 2 video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({v_frames} frames @ {fps}fps)...")
+        res = render_video_remote.remote(z, "index.html", v_frames, fps, audio_bytes)
         print(
             f"WebGL renderer: {res['webgl_renderer']} | render: {res['render_s']}s ({res['fps_achieved']} fps) | total: {res['total_s']}s"
         )
@@ -717,10 +718,11 @@ def main(
         return
 
     if mode == "video":
+        v_frames = frames if frames > 0 else 540
         z = _zip_bundle(studio_dir, chars_dir, ["index.html", "dist/bundle.js", "polyfork/scenes_compiled.json"])
         audio_bytes = pathlib.Path(audio).read_bytes() if audio and pathlib.Path(audio).is_file() else None
-        print(f"Uploading video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({frames} frames @ {fps}fps)...")
-        res = render_video_remote.remote(z, "index.html", frames, fps, audio_bytes)
+        print(f"Uploading video bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({v_frames} frames @ {fps}fps)...")
+        res = render_video_remote.remote(z, "index.html", v_frames, fps, audio_bytes)
         print(
             f"WebGL renderer: {res['webgl_renderer']} | render: {res['render_s']}s ({res['fps_achieved']} fps) | total: {res['total_s']}s"
         )

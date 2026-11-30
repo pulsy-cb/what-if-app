@@ -73,6 +73,10 @@ export function normalizeAspect(raw: unknown): '16:9' | '9:16' | null {
   return null;
 }
 
+function isSkipRenderEnabled(): boolean {
+  return /^(1|true|yes|on)$/i.test(String(process.env.WHATIF_SKIP_RENDER ?? '').trim());
+}
+
 /**
  * Keep episode.json.aspect, PROJECT.md, and src/studio.config.ts (width/height/aspect) in lockstep
  * so 16:9 (1920x1080) and 9:16 (1080x1920) are always respected across Remotion, stills, board and master.
@@ -1811,6 +1815,14 @@ const runStep: Tool = {
     const enforceAuthVerdict = ctx.requireAuthoritativeReview !== false;
     const roleSep = ctx.roleSeparationEnforced !== false;
     let renderSnapshot: VerifiedRenderSnapshot | null = null;
+
+    if (input.step === 'render' && isSkipRenderEnabled()) {
+      return {
+        ok: true,
+        summary: 'render skipped (WHATIF_SKIP_RENDER=1 — preview-only mode). Stills, board, and review are ready to inspect directly in the Studio UI.',
+        data: { skipped: true, step: 'render', reason: 'WHATIF_SKIP_RENDER=1' },
+      };
+    }
 
     try {
     // Before rendering the video, verify layout checks, authoritative HMAC verdict, auto-SFX rebinding, and prepare an immutable zero-TOCTOU staging snapshot

@@ -6,6 +6,7 @@ import { shotWords } from './shot-words.js';
 import { stageShots } from './staging.js';
 import { shellTools } from './shell.js';
 import { whatifTools } from './whatif.js';
+import { studio3dTools } from './studio3d.js';
 
 export type OpenAIishToolSchema = {
   type: 'function';
@@ -59,6 +60,9 @@ export class ToolRegistry {
 }
 
 export function defaultRegistry(): ToolRegistry {
+  if ((process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d') {
+    return new ToolRegistry([...studio3dTools, ...fsTools.filter((t) => t.name === 'view_image')]);
+  }
   return new ToolRegistry([...fsTools, planShots, shotWords, stageShots, ...shellTools, ...whatifTools]);
 }
 
@@ -67,3 +71,4 @@ export { fsTools } from './fs.js';
 export { planShots } from './plan-shots.js';
 export { shellTools } from './shell.js';
 export { whatifTools } from './whatif.js';
+export { studio3dTools } from './studio3d.js';

@@ -4,7 +4,7 @@ description: >-
   End-to-end 2.5D/3D Storytime video production (9:16 or 16:9, FR/EN) using live Polyfork 3,673+ free .mjs sets (2.5D Medium 1.85px outline), reusable room library (interior + exterior), VRoid :8787 VRM 1.0 characters (distinct faces/morphs, native MToon outline), Rapier3D physics, A* NavMesh, animated Kimodo interactions, 35+ binary .vrma + Mixamo animations, word-synced actor/camera beats, auto-SFX + voice ducking, and Modal GPU T4 rendering.
 ---
 
-# What If 3D Studio (`whatif-studio-3d`) — Agent Playbook (20 MCP Tools)
+# What If 3D Studio (`whatif-studio-3d`) — Agent Playbook (24 MCP Tools, 2D-Parity Pipeline)
 
 ## 1. MCP Server Registration (Isolated from 2D `whatif-studio` on port 3000)
 
@@ -23,31 +23,47 @@ description: >-
 }
 ```
 
-## 2. Production Workflow (2D-Parity Nervous Pacing)
+## 2. Production Workflow (Exact 6-Phase 2D-Parity Pipeline)
 
+Follow the exact same 6 phases as 2D `whatif-studio` (`create -> plan_shots -> episode_pin -> DIRECTOR.md -> stage_shots -> modular edit_shot -> board + reviewer -> Modal T4 master`):
+
+### Phase 1 — Status, Episode & Audio (`studio3d_status` + `studio3d_create_episode`)
 1. **`studio3d_status`** — verify `:8787` VRoid API, `:8005` Nouveau API, Modal CLI, and cached assets.
-2. **Rooms & Sets (`studio3d_list_rooms` / `studio3d_search_polyfork` / `studio3d_inspect_room` / `studio3d_save_room`)**:
-   - Check `studio3d_list_rooms` (`classroom`, `bedroom`, `living_room`, `office`, `corridor`, `cafe`, `street` + `data/rooms-3d/`).
-   - Search **3,673+ Polyfork `.mjs` assets** via `studio3d_search_polyfork`, build declarative rooms (`againstWall`, `nextTo`, `inFrontOf`, `onSurfaceOf`, `shell.type: "interior" | "exterior"`), inspect 4-view PNG via **`studio3d_inspect_room`**, and save via **`studio3d_save_room`**.
-3. **Cast & Distinct Faces (`studio3d_vroid_catalog` / `studio3d_list_characters` / `studio3d_create_character` / `studio3d_create_character_variant`)**:
-   - Always call **`studio3d_vroid_catalog`** (`faceSets`, `iris`, `eyebrow`, `eyelash`, `eyeline`, `mouth`, `face_skin`, `morphs`, `hairSets`, `clothingSets`) before creating characters so every character has a distinct `face` + `morphs` (never cloned faces!).
-4. **Episode, Audio & Word Timings (`studio3d_create_episode` / `studio3d_shot_words`)**:
-   - Create `data/episodes-3d/<slug>/` from `videoId`, `fromProject`, or `script`.
-   - Call **`studio3d_shot_words`** to get exact `[i@sec|f<frame>]` word indices for cuts and `beats`.
-5. **Staging Cards (`studio3d_stage_shots`)**:
-   - Plan every cut BEFORE writing `episode_3d.json`: concrete `does` verbs, varied `cam` (`establishing|wide|medium|close|ots|deep|pov`) & `angle` (`level|low|high`), and `beatsCount >= 1` on every cut `> 3.0s`.
-6. **Compile Episode Rooms (`studio3d_compile_rooms`)** — compiles rooms with Rapier3D + A* NavMesh + Smart Sockets and builds `dist/episode-runtime.js`.
-7. **Direct Episode (`studio3d_write_episode`)** — write declarative `episode_3d.json`:
-   - **Actor `beats`** (`actors[].beats: [{ atWord | atLocalSec | atSec, action, gesture, gestureFullBody, emotion, lookAt, walkTo, handL, handR, eyes, holdPropId, release }]`): chain reactions on exact words!
-   - **Camera `beats` & Presets** (`camera: { cam, on, angle, move, tilt, beats: [{ atWord | atSec, cut, durSec, cam, on, angle, tilt, shake }] }`) or explicit `{ from, to }`.
-   - **35+ `.vrma` Gestures & Mixamo External** (`studio3d_list_gestures`, `studio3d_create_gesture`, or drop `.vrma`/`.glb` in `studio-3d/gestures/external/`).
-   - **19 Emotions**: `neutral`, `happy`, `laugh`, `smug`, `cool`, `determined`, `shock`, `scared`, `terrified`, `worried`, `sad`, `cry`, `angry`, `furious`, `disgust`, `shy`, `oops`, `dizzy`, `tired`.
-   - **Postures & Duo**: `stand`, `seat`, `floor`, `lie`, `kneel`, `crouch`, `walk_navmesh`, `walk_line`, `walk_to`, `cut.duo: { a, b, action: 'handshake'|'hug'|'push'|'whisper' }`, animated `cut.handover`.
-   - **VFX & Overlays**: `charFx` (physical decals + clean 2D screen-space `shock_excl`, `sweat_drop`, `anger_vein`, `gloom_shadow`, `dizzy`, `focus`, `thought`), `vfx` (`burst`, `speed_lines`, `impact_flash`, `dramatic_vignette`, `whip_blur`, `camera_shake`), `overlays` (`notif`, `chat`, `story`, `title_card`, `stamp`, `tag` with animated counter), `look` (`vibrant|drama|memory|tension|revelation|nightmare|rewind`), automatic DOF on `close`/`ots`/`deep`.
-   - **Strict Dialogue-Only Lip-Sync**: `dialogueSpans` ONLY for explicit spoken lines (`speaker === actor.id`).
-8. **QA Board + Motion Strips on Modal T4 (`studio3d_render_board`)** — renders `out/board.png` + `out/motion_strips.png` (4-frame strips for cuts `>= 2.0s`).
-9. **Independent Reviewer (`studio3d_request_review`)** — checks the current board and requires a successful vision review from a configured Gemini or OpenAI provider before the master. Configure a stable server-side `WHATIF_3D_REVIEW_SECRET` and the corresponding provider key. The signed verdict binds the board, mix and render inputs.
-10. **Auto-SFX + Ducking + `-14 LUFS` Master (`studio3d_render_video`)** — renders the reviewed episode from an isolated snapshot into `out/<slug>-final.mp4`. Use `preview: true` for `out/<slug>-preview.mp4`. The preview accepts a frame limit.
+2. **`studio3d_create_episode`** — create `data/episodes-3d/<slug>/` from `videoId` (`prepareVoice: true`), `fromProject`, or `script`.
+
+### Phase 2 — Direct the Cut & Pin Locks (`studio3d_plan_shots` + `studio3d_episode_pin` + `studio3d_shot_words`)
+1. **`studio3d_shot_words`** — read exact `[i@sec|f<frame>]` word indices.
+2. **`studio3d_plan_shots`** — direct the word-anchored cut (`fromWord`, `room`, `cam`, `angle`, `move`, `look`, `vfx`, `mood`, `time`, `defaultRoom`) BEFORE writing `DIRECTOR.md` or shots. Builds `plan.json` + modular `shots/C01..CN.json` skeletons and checks 9:16/16:9 rhythm (`>= 12 cuts/min` in 9:16). Use `append: true` for long episodes.
+3. **`studio3d_episode_pin`** — lock language (`fr`/`en`), POV (`first`/`third`), narrator gender, `DIRECTOR.md`/staging readiness, resolved cast outfits/previews, and exact `[word@sec]` timings per planned cut.
+
+### Phase 3 — Rooms (Kit-first), Cast (Distinct + Previews), `DIRECTOR.md` & Staging Cards
+1. **Rooms & Sets — Kit-first (`studio3d_list_rooms` / `studio3d_list_kits` / `studio3d_get_kit` / `studio3d_search_polyfork` / `studio3d_inspect_room` / `studio3d_save_room`)**:
+   - Check `studio3d_list_rooms` (`classroom`, `bedroom`, `living_room`, `office`, `corridor`, `cafe`, `street` + `data/rooms-3d/`) first.
+   - If you need a new environment (neighborhood, waterfront, restaurant, hospital, school, etc.), **ALWAYS check `studio3d_list_kits` + `studio3d_get_kit` FIRST** to adapt one of the 58+ ready-made Polyfork kits (`japanese-suburban-city-street-baa482`, `neighborhood-pathways-kit-a992cf`, `coast-and-boardwalk-d883fd`, `nyc-city-kit-fbca88`, etc.) before assembling isolated props via `studio3d_search_polyfork`. Inspect 4-view PNG via **`studio3d_inspect_room`** and save via **`studio3d_save_room`**.
+2. **Cast & Distinct Faces/Outfits (`studio3d_vroid_catalog` / `studio3d_list_characters` / `studio3d_create_character` / `studio3d_create_character_variant`)**:
+   - Always call **`studio3d_vroid_catalog`** (`faceSets`, `iris`, `eyebrow`, `eyelash`, `eyeline`, `mouth`, `face_skin`, `morphs`, `hairSets`, `clothingSets`, `tops`, `bottoms`) before creating characters so every character has a distinct `face` + `morphs` **AND a distinct outfit/silhouette** (avoid sharing `clothingSet` or `resolvedState.outfit.activeSlots.tops` across characters unless `allowSharedUniform: true`).
+   - Use top-level `recipe.makeup` (`preset: 'natural'|'kawaii'|'glam'|'gothic'|'sunkissed'`, `blush`, `lipstick`, `eyeshadow`, `freckles`, `beautyMark`) when appropriate; it is baked directly onto the VRM face texture.
+   - Visually inspect the downloaded `previewFullPath` / `previewPortraitPath` returned by `studio3d_create_character`.
+3. **`studio3d_write_director`** — write `data/episodes-3d/<slug>/DIRECTOR.md` (`>= 200` chars) defining rooms/kits, cast silhouettes/makeup, lighting mood, and pacing (mandatory before `studio3d_edit_shot`).
+4. **`studio3d_stage_shots`** — plan every cut's concrete `does` verbs, varied `cam` (`establishing|wide|medium|close|ots|deep|pov`) & `angle` (`level|low|high`), and `beatsCount >= 1` on every cut `> 2.0s`.
+5. **`studio3d_compile_rooms`** — compiles rooms with Rapier3D + A* NavMesh + Smart Sockets and builds `dist/episode-runtime.js`.
+
+### Phase 4 — Modular Shot Authoring (`studio3d_edit_shot` per cut `C01..CN`)
+Author each cut individually with **`studio3d_edit_shot({ slug, id: "C01", cut: { ... } })`** (merges into `shots/C01.json` + `episode_3d.json` and validates atomically; `studio3d_write_episode` remains available for full-file writes and syncs `shots/*.json`):
+- **Actor `beats`** (`actors[].beats: [{ atWord | atLocalSec | atSec, action, gesture, gestureFullBody, emotion, lookAt, walkTo, handL, handR, eyes, holdPropId, release }]`): chain reactions on exact words with automatic anticipation + overshoot + `beatRecoil`! Vary `yaw` (3/4 or `faceActor`) rather than keeping everyone front-facing.
+- **Camera `beats` & Presets** (`camera: { cam, on, over, side, angle, move, handheld, tilt, beats: [{ atWord | atSec, cut, durSec, cam, on, over, angle, move, tilt, shake }] }`) or explicit `{ from, to }`. `move` supports `push` (38% push-in), `pull`, `pan`, `whip`, `snap` (0.20s back-out punch-in), and `still`; `cut.foreground` supports `'doorframe' | 'plant' | 'shoulder' | 'none'`; vary height (`low`/`level`/`high`).
+- **35+ `.vrma` Gestures & Mixamo External** (`studio3d_list_gestures`, `studio3d_create_gesture`, or drop `.vrma`/`.glb` in `studio-3d/gestures/external/`).
+- **Emotions**: `neutral`, `happy`, `laugh`, `smug`, `cool`, `determined`, `shock`, `scared`, `terrified`, `worried`, `sad`, `cry`, `angry`, `furious`, `disgust`, `shy`, `oops`, `dizzy`, `tired`, `cat_smile`, `playful`, `wink_l`, `wink_r`.
+- **Postures & Duo**: `stand`, `seat`, `floor`, `lie`, `kneel`, `crouch`, `walk_navmesh`, `walk_line`, `walk_to`, `cut.duo: { a, b, action: 'handshake'|'hug'|'push'|'whisper' }`, animated `cut.handover`.
+- **VFX & Overlays**: `charFx` (physical decals + clean 2D screen-space `shock_excl`, `sweat_drop`, `anger_vein`, `gloom_shadow`, `dizzy`, `focus`, `thought`), `vfx` (`burst`, `speed_lines`, `impact_flash`, `dramatic_vignette`, `whip_blur`, `camera_shake`), `overlays` (`notif`, `chat`, `story`, `title_card`, `stamp`, `tag` with animated counter), `look` (`vibrant|drama|memory|tension|revelation|nightmare|rewind`), automatic DOF on `close`/`ots`/`deep`, and 2D-style karaoke subtitles (semantic gold/red/green word highlight).
+- **Strict Dialogue-Only Lip-Sync**: `dialogueSpans` ONLY for explicit spoken lines (`speaker === actor.id`).
+
+### Phase 5 — QA Board on Modal GPU T4 & Mandatory Independent Reviewer
+1. **`studio3d_render_board`** — **Modal GPU T4 is the default render engine** (do not use slow local CPU SwiftShader for boards or full videos). Renders `out/board.png` + `out/motion_strips.png` (4-frame strips for cuts `>= 2.0s`).
+2. **`studio3d_request_review`** — checks the current board and requires a successful vision review from a configured Gemini or OpenAI provider before the master. Configure a stable server-side `WHATIF_3D_REVIEW_SECRET` and the corresponding provider key. The signed verdict binds the board, mix and render inputs. If rejected, fix **ONLY** the flagged cuts via `studio3d_edit_shot`, re-render `studio3d_render_board`, and re-review.
+
+### Phase 6 — Auto-SFX + Ducking + `-14 LUFS` Master on Modal GPU T4
+- **`studio3d_render_video`** (`modal run modal_t4_render.py --mode episode-preview --episode-dir ...`) — renders the reviewed episode from an isolated snapshot into `out/<slug>-final.mp4` (`-14 LUFS`). Use `preview: true` for `out/<slug>-preview.mp4` (`--frames 0` auto-computes from `episode_3d.json`).
 
 ### Local playback and paths
 

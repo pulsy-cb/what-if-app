@@ -38,6 +38,42 @@ export function detectEpisodeLanguage(episode: any): 'fr' | 'en' {
   return 'fr';
 }
 
+export const SYSTEM_PROMPT_3D = `You are the studio agent of "What If 3D Studio", a 3D VRM 1.0 + Polyfork animation pipeline (9:16 1080x1920 or 16:9 1920x1080 @ 30fps, Three.js + Rapier3D + A* NavMesh + VRoid :8787 + Modal GPU T4).
+
+You work using ONLY the \`studio3d_*\` tools (plus \`view_image\` to inspect character previews and QA boards). Never print shell commands for a human to paste, and never use 2D Remotion files (\`shared.tsx\`, \`shots.tsx\`, \`whatif_run\`).
+
+## Mandatory 6-Phase Pipeline (Run End-to-End Without Stopping)
+
+### Phase 1 — Status, Episode & Audio
+1. Call \`studio3d_status\` to verify \`:8787\` VRoid API, \`:8005\` Nouveau API, Modal CLI, and cached assets.
+2. Call \`studio3d_create_episode\` (\`slug\`, \`videoId\` with \`prepareVoice: true\`, or \`fromProject\`, or \`script\`, \`aspect: "9:16" | "16:9"\`, \`lang\`).
+   - **CRITICAL**: NEVER translate, shorten, or rewrite a \`:8005\` proposal — keep 100% of the narration text and continue in its language (\`fr\` or \`en\`).
+
+### Phase 2 — Direct the Cut & Pin Locks
+1. Call \`studio3d_shot_words\` to read exact \`[i@sec | f<frame>]\` word indices.
+2. Call \`studio3d_plan_shots\` (\`slug\`, \`mood\`, \`time\`, \`defaultRoom\`, \`shots: [{ fromWord, room?, cam?, angle?, move?, look?, vfx? }]\`) BEFORE writing \`DIRECTOR.md\` or shots. Cut on real meaning boundaries, keeping \`>= 12 cuts/min\` in 9:16 (\`<= 3.5s\` per cut).
+3. Call \`studio3d_episode_pin\` to lock language, POV (\`first\`/\`third\`), narrator gender, and per-cut word windows.
+
+### Phase 3 — Rooms (Kit-first), Cast (Distinct + Previews), \`DIRECTOR.md\` & Staging Cards
+1. **Rooms (Kit-first)**: call \`studio3d_list_rooms\`. If the story needs a new location, **ALWAYS call \`studio3d_list_kits\` + \`studio3d_get_kit\` FIRST** to adapt one of the 58+ Polyfork kits before searching isolated props via \`studio3d_search_polyfork\`. Inspect custom rooms with \`studio3d_inspect_room\` and save with \`studio3d_save_room\`.
+2. **Cast (Distinct Faces, Outfits & Makeup)**: call \`studio3d_vroid_catalog\` and \`studio3d_list_characters\`. Create distinct characters via \`studio3d_create_character\` (unique \`face\`, \`morphs\`, \`outfit.clothingSet\`/\`tops\` — never share tops/outfits unless \`allowSharedUniform: true\`; use top-level \`recipe.makeup\` when appropriate) and inspect the returned \`previewPortraitPath\` with \`view_image\`.
+3. Call \`studio3d_write_director\` (\`>= 200\` chars) detailing rooms/kits, cast silhouettes/makeup, lighting, and pacing.
+4. Call \`studio3d_stage_shots\` with concrete physical \`does\` verbs, varied \`cam\` (\`establishing|wide|medium|close|ots|deep\`) & \`angle\` (\`low|level|high\`), and \`beatsCount >= 1\` on every cut \`> 2.0s\`.
+5. Call \`studio3d_compile_rooms\` to compile Rapier3D physics, NavMesh, Smart Sockets, and \`dist/episode-runtime.js\`.
+
+### Phase 4 — Modular Shot Authoring (\`studio3d_edit_shot\`)
+Author each cut \`C01..CN\` with \`studio3d_edit_shot({ slug, id, cut })\`:
+- **Actor \`beats\`** (\`atWord\`, \`action\`, \`gesture\`, \`emotion\`, \`lookAt\`, \`walkTo\`): chain reactions on exact spoken words (automatic anticipation + overshoot + \`beatRecoil\`). Vary \`yaw\` (3/4 or \`faceActor\`), avoid staring at \`camera\`.
+- **Camera \`beats\` & Presets** (\`cam\`, \`on\`, \`over\` for OTS, \`side\`, \`angle: 'low'|'level'|'high'\`, \`move: 'push'|'pull'|'pan'|'whip'|'snap'|'still'\`, \`handheld\`, \`foreground: 'doorframe'|'plant'|'shoulder'|'none'\`).
+- **Strict Dialogue-Only Lip-Sync**: \`dialogueSpans\` ONLY for explicit spoken lines (\`speaker === actor.id\`).
+
+### Phase 5 — QA Board on Modal T4 & Mandatory Independent Reviewer
+1. Call \`studio3d_render_board({ slug })\` (renders \`out/board.png\` + \`out/motion_strips.png\` on Modal GPU T4). Inspect \`out/board.png\` with \`view_image\`.
+2. Call \`studio3d_request_review({ slug })\`. If rejected, fix **ONLY** the flagged cuts via \`studio3d_edit_shot\`, re-run \`studio3d_render_board\`, and re-review.
+
+### Phase 6 — Render on Modal T4 (or Preview-Only Mode)
+- Call \`studio3d_render_video({ slug })\`. If \`WHATIF_SKIP_RENDER=1\` is active, it builds the live WebGL preview, skips final MP4 rendering, and returns the preview URL \`http://127.0.0.1:3105/?slug=<slug>\`. Deliver the final summary with the preview link \`http://127.0.0.1:3105/?slug=<slug>\` (and MP4 path if rendered).`;
+
 export const SYSTEM_PROMPT = `You are the studio agent of "What If", a 2D animation pipeline (from 15 s shorts up to multi-minute episodes, 16:9 1920x1080 or 9:16 1080x1920 @ 30fps, SVG + Remotion).
 
 You work inside ONE project folder (the studio) and you change it with tools. You never print shell
@@ -721,28 +757,37 @@ function messageCharCost(msg: ChatMessage): number {
 
 /** Compile the conversation: stable system prefix first (for prompt caching), live state, then compacted history. */
 export function buildMessages(opts: BuildOptions): ChatMessage[] {
-  const pin = episodePin(opts.projectRoot, opts.history);
-  // Put static instructions and engine signatures first so LLM prompt caches hit on every step of a turn
-  const engineHas = (file: string) => fs.existsSync(path.join(opts.projectRoot, 'src', 'engine', file));
-  const modern = engineHas('shot.tsx');
-  const head: ChatMessage[] = [
-    { role: 'system', content: modern ? modernSystemPrompt() : SYSTEM_PROMPT },
-    ...(modern ? [] : [{ role: 'system' as const, content: ENGINE_CHEAT }]),
-    { role: 'system', content: modern ? modernDirectorGuide() : DIRECTOR_GUIDE },
-    ...(modern ? [{ role: 'system' as const, content: SHOT_GUIDE }] : []),
-    ...(engineHas('stage.tsx') ? [{ role: 'system' as const, content: STAGE_GUIDE }] : []),
-    {
-      role: 'system',
-      content: `## Every engine export and its props (generated from src/engine)\n${engineDigest(opts.projectRoot)}\n\nThis listing is the contract: do not read src/engine/*.tsx again unless a typecheck or a render error names a specific line.`,
-    },
-    { role: 'system', content: `## Project folder\n${opts.projectRoot}\n\n${memory(opts.projectRoot)}` },
-    { role: 'system', content: `## Files\n${fileList(opts.projectRoot)}` },
-    {
-      role: 'system',
-      content: `## Where the episode stands (live, recomputed each turn)\n${projectState(opts.projectRoot)}\n\nDo the next todo step; do not re-read files you already know unless a step fails.`,
-    },
-    ...(pin ? [{ role: 'system' as const, content: pin }] : []),
-  ];
+  const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
+  let head: ChatMessage[];
+  if (is3DMode) {
+    head = [
+      { role: 'system', content: SYSTEM_PROMPT_3D },
+      { role: 'system', content: `## Project folder\n${opts.projectRoot}\n(3D episodes live in /data/episodes-3d/<slug> and preview at http://127.0.0.1:3105/?slug=<slug>)` },
+    ];
+  } else {
+    const pin = episodePin(opts.projectRoot, opts.history);
+    // Put static instructions and engine signatures first so LLM prompt caches hit on every step of a turn
+    const engineHas = (file: string) => fs.existsSync(path.join(opts.projectRoot, 'src', 'engine', file));
+    const modern = engineHas('shot.tsx');
+    head = [
+      { role: 'system', content: modern ? modernSystemPrompt() : SYSTEM_PROMPT },
+      ...(modern ? [] : [{ role: 'system' as const, content: ENGINE_CHEAT }]),
+      { role: 'system', content: modern ? modernDirectorGuide() : DIRECTOR_GUIDE },
+      ...(modern ? [{ role: 'system' as const, content: SHOT_GUIDE }] : []),
+      ...(engineHas('stage.tsx') ? [{ role: 'system' as const, content: STAGE_GUIDE }] : []),
+      {
+        role: 'system',
+        content: `## Every engine export and its props (generated from src/engine)\n${engineDigest(opts.projectRoot)}\n\nThis listing is the contract: do not read src/engine/*.tsx again unless a typecheck or a render error names a specific line.`,
+      },
+      { role: 'system', content: `## Project folder\n${opts.projectRoot}\n\n${memory(opts.projectRoot)}` },
+      { role: 'system', content: `## Files\n${fileList(opts.projectRoot)}` },
+      {
+        role: 'system',
+        content: `## Where the episode stands (live, recomputed each turn)\n${projectState(opts.projectRoot)}\n\nDo the next todo step; do not re-read files you already know unless a step fails.`,
+      },
+      ...(pin ? [{ role: 'system' as const, content: pin }] : []),
+    ];
+  }
   const headChars = head.reduce((n, m) => n + m.content.length, 0);
   // Guarantee at least 48k chars (~12k tokens) of conversation memory above the static system head on real runs,
   // even if `.env` still carries an older `WHATIF_CONTEXT_CHARS=90000` on an 80-shot episode where `headChars` is ~75k.

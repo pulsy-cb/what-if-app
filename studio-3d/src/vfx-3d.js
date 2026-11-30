@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { getHandheldDriftOffset } from './motion-curves.js';
+
+export { getHandheldDriftOffset };
 
 function hash01(i, salt = 1) {
   const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453123;
@@ -224,4 +227,44 @@ export function getCameraShakeOffset(vfxList = [], tSec = 0, extraShake = null) 
     (Math.cos(tSec * 53.0) + Math.cos(tSec * 97.0) * 0.45) * eff * 0.8,
     0,
   ];
+}
+
+/**
+ * Soft-blurred 2.5D foreground depth silhouette with horizontal parallax driven by `u`.
+ * Supports: 'doorframe' | 'plant' | 'shoulder' | 'none'.
+ */
+export function drawForegroundDepth2D(ctx, kind, u = 0, W = 1080, H = 1920) {
+  if (!kind || kind === 'none') return;
+  if (!['doorframe', 'plant', 'shoulder'].includes(kind)) return;
+
+  const shift = (u - 0.5) * W * 0.045;
+  ctx.save();
+  try {
+    if ('filter' in ctx) ctx.filter = 'blur(14px)';
+    if (kind === 'doorframe') {
+      ctx.fillStyle = 'rgba(12, 14, 22, 0.34)';
+      const w = W * 0.085;
+      ctx.fillRect(-20 - shift, -20, w + 20, H + 40);
+    } else if (kind === 'plant') {
+      ctx.fillStyle = 'rgba(16, 28, 20, 0.32)';
+      const bx = W * 0.96 - shift;
+      const by = H * 0.86;
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.translate(bx, by - i * H * 0.04);
+        ctx.rotate(-0.45 - i * 0.22);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, W * 0.14, W * 0.045, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (kind === 'shoulder') {
+      ctx.fillStyle = 'rgba(14, 16, 26, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(W * 0.06 - shift, H * 0.92, W * 0.26, H * 0.18, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } finally {
+    ctx.restore();
+  }
 }

@@ -7,6 +7,8 @@ export const STUDIO_DIR = path.resolve(SRC_DIR, '..');
 export const POLYFORK_DIR = path.join(STUDIO_DIR, 'polyfork');
 export const CATALOG_PATH = path.join(POLYFORK_DIR, 'catalog.json');
 const POLYFORK_BASE = 'https://polyfork.dev';
+const POLYFORK_HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WhatIfStudio3D/1.0)' };
+const KITS_CACHE_PATH = path.join(POLYFORK_DIR, 'kits-cache.json');
 
 function readCatalog() {
   try {
@@ -49,7 +51,10 @@ export async function searchPolyforkLive({
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 12000);
-    const resp = await fetch(`${POLYFORK_BASE}/api/assets?${params.toString()}`, { signal: ctrl.signal });
+    const resp = await fetch(`${POLYFORK_BASE}/api/assets?${params.toString()}`, {
+      headers: POLYFORK_HEADERS,
+      signal: ctrl.signal,
+    });
     clearTimeout(timer);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
@@ -202,4 +207,92 @@ export function writeEpisodeFactoriesFile(assetIds = [], outPath = path.join(SRC
   ].join('\n');
   fs.writeFileSync(outPath, content, 'utf8');
   return outPath;
+}
+
+/**
+ * List ready-made Polyfork kits (58+ coherent scenes: neighborhoods, waterfronts, cafes, schools, cities).
+ */
+export async function listPolyforkKits({ query = '', limit = 40 } = {}) {
+  const lim = Math.min(100, Math.max(1, Number(limit || 40)));
+  let kits = [];
+  let source = 'live_polyfork_kits_api';
+  let fallbackReason = null;
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    const resp = await fetch(`${POLYFORK_BASE}/api/kits`, { headers: POLYFORK_HEADERS, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    kits = Array.isArray(data?.kits) ? data.kits : [];
+    fs.mkdirSync(POLYFORK_DIR, { recursive: true });
+    fs.writeFileSync(KITS_CACHE_PATH, JSON.stringify({ kits }, null, 2));
+  } catch (err) {
+    source = 'local_kits_cache_fallback';
+    fallbackReason = String(err?.message || err);
+    try {
+      const cached = JSON.parse(fs.readFileSync(KITS_CACHE_PATH, 'utf8'));
+      kits = Array.isArray(cached?.kits) ? cached.kits : [];
+    } catch {
+      kits = [];
+    }
+  }
+
+  const q = String(query || '').toLowerCase().trim();
+  const filtered = kits
+    .filter((k) => !q || `${k.id || ''} ${k.title || ''}`.toLowerCase().includes(q))
+    .slice(0, lim)
+    .map((k) => ({
+      id: k.id,
+      title: k.title,
+      status: k.status,
+      parts_published: k.parts_published ?? 0,
+      page: k.page || `${POLYFORK_BASE}/kit/${k.id}`,
+      hasTerrain: !!k.terrain,
+      placementsCount: k.composition?.placements ?? null,
+    }));
+
+  return {
+    source,
+    ...(fallbackReason ? { fallbackReason } : {}),
+    total: kits.length,
+    shown: filtered.length,
+    kits: filtered,
+  };
+}
+
+/**
+ * Inspect all parts, terrain, and composition metadata of a specific Polyfork kit.
+ */
+export async function getPolyforkKit(kitId) {
+  const id = String(kitId || '').trim();
+  if (!id) throw new Error('kitId is required');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  const resp = await fetch(`${POLYFORK_BASE}/api/kits/${encodeURIComponent(id)}`, {
+    headers: POLYFORK_HEADERS,
+    signal: ctrl.signal,
+  });
+  clearTimeout(timer);
+  if (!resp.ok) throw new Error(`Polyfork kit fetch failed for "${id}": HTTP ${resp.status}`);
+  const d = await resp.json();
+  const parts = (Array.isArray(d.parts) ? d.parts : []).map((p) => ({
+    id: p.id,
+    title: p.title,
+    class: p.class,
+    size_m: p.size_m || null,
+    free: p.free !== false,
+    localCached: isLocalCached(p.id),
+  }));
+  return {
+    ok: true,
+    id: d.id || id,
+    title: d.title || id,
+    status: d.status || null,
+    composition: d.composition || null,
+    terrain: d.terrain || null,
+    partsCount: parts.length,
+    parts,
+  };
 }

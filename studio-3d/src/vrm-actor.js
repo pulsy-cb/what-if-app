@@ -12,6 +12,7 @@ import {
   applyStudioWalkingGait,
   enforceAnatomicalPostureNaturalness,
 } from '../vendor/kimodo-interaction.js';
+import { evaluateBeatRecoilOffsets } from './motion-curves.js';
 
 /**
  * Inject protective sphere colliders onto torso/head/arms so VRM hair & skirts
@@ -78,10 +79,18 @@ export async function loadVrmActor(url, id, label = id, { outlineMode = 'native'
   let hasNativeOutline = false;
   vrm.scene.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.castShadow = true;
-    obj.receiveShadow = true;
-    obj.frustumCulled = false;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const objName = obj.name || '';
+    const isHair =
+      /(hair|bang|fringe|ponytail|braid|ahoge|cheveu)/i.test(objName) ||
+      mats.some((m) => /(hair|bang|fringe)/i.test(m?.name || ''));
+    const isFace =
+      /(face|eye|brow|lash|mouth|iris|sclera|highlight|head_skin)/i.test(objName) ||
+      mats.some((m) => /(face|eye|brow|mouth|iris)/i.test(m?.name || ''));
+
+    obj.castShadow = !isHair;
+    obj.receiveShadow = !isFace;
+    obj.frustumCulled = false;
     for (const m of mats) {
       if (!m) continue;
       if ('outlineWidthMode' in m) {
@@ -98,7 +107,7 @@ export async function loadVrmActor(url, id, label = id, { outlineMode = 'native'
         }
       }
       if (m.isMToonMaterial && m.shadeToonyFactor !== undefined) {
-        m.shadingShiftFactor = Math.max(m.shadingShiftFactor ?? 0, 0.04);
+        m.shadingShiftFactor = Math.max(m.shadingShiftFactor ?? 0, isFace ? 0.14 : 0.04);
         if (m.parametricRimLiftFactor !== undefined) {
           m.parametricRimLiftFactor = Math.max(m.parametricRimLiftFactor ?? 0, 0.18);
           m.parametricRimFresnelPowerFactor = Math.min(m.parametricRimFresnelPowerFactor ?? 5.0, 3.2);
@@ -362,28 +371,34 @@ export function applyIdleMicroMotion(
   const lS = h.getNormalizedBoneNode('leftShoulder');
   const rS = h.getNormalizedBoneNode('rightShoulder');
 
-  const breath = Math.sin(t * 2.1) * 0.015 * k;
+  const breath = Math.sin(t * 2.1) * 0.020 * k;
   if (spine) spine.rotation.x += breath;
   if (chest) {
     chest.rotation.x += breath * 0.85;
-    chest.rotation.y += Math.sin(t * 0.85) * 0.018 * k;
+    chest.rotation.y += Math.sin(t * 0.85) * 0.024 * k;
   }
-  if (lS) lS.rotation.z -= breath * 0.6;
-  if (rS) rS.rotation.z += breath * 0.6;
+  if (lS) lS.rotation.z -= breath * 0.65;
+  if (rS) rS.rotation.z += breath * 0.65;
 
   if (!isSeated && hips) {
-    hips.rotation.z += Math.sin(t * 0.72) * 0.018 * k;
-    hips.rotation.y += Math.sin(t * 0.48) * 0.022 * k;
+    hips.rotation.z += Math.sin(t * 0.72) * 0.024 * k;
+    hips.rotation.y += Math.sin(t * 0.48) * 0.030 * k;
   }
   if (head) {
-    head.rotation.z += Math.sin(t * 1.05 + 0.6) * 0.020 * k;
+    head.rotation.z += Math.sin(t * 1.05 + 0.6) * 0.027 * k;
     if (listening) {
-      const nod = Math.max(0, Math.sin(t * 2.4)) * 0.035 * k;
+      const nod = Math.max(0, Math.sin(t * 2.4)) * 0.042 * k;
       head.rotation.x += nod;
     }
   }
 
   if (!skipHands) {
+    const lLA = h.getNormalizedBoneNode('leftLowerArm');
+    const rLA = h.getNormalizedBoneNode('rightLowerArm');
+    const sway = Math.sin(t * 1.45) * 0.032 * k;
+    if (lLA) lLA.rotation.y -= sway;
+    if (rLA) rLA.rotation.y += sway;
+
     const fingers = ['Index', 'Middle', 'Ring', 'Little'];
     for (const side of ['left', 'right']) {
       const sgn = side === 'left' ? -1 : 1;
@@ -396,6 +411,35 @@ export function applyIdleMicroMotion(
       }
     }
   }
+}
+
+/**
+ * Deterministic anticipation + overshoot + damped settle recoil on beat transitions.
+ */
+export function applyBeatRecoil(actor, beatAgeSec, { intensity = 1.0, isSeated = false, direction = 1 } = {}) {
+  const off = evaluateBeatRecoilOffsets(beatAgeSec, { intensity, isSeated, direction });
+  if (
+    off.hipY === 0 &&
+    off.spineX === 0 &&
+    off.chestX === 0 &&
+    off.chestY === 0 &&
+    off.headX === 0
+  ) {
+    return;
+  }
+  const h = actor.vrm.humanoid;
+  const hips = h.getNormalizedBoneNode('hips');
+  const spine = h.getNormalizedBoneNode('spine');
+  const chest = h.getNormalizedBoneNode('chest');
+  const head = h.getNormalizedBoneNode('head');
+
+  if (hips && off.hipY !== 0) hips.position.y += off.hipY;
+  if (spine) spine.rotation.x += off.spineX;
+  if (chest) {
+    chest.rotation.x += off.chestX;
+    chest.rotation.y += off.chestY;
+  }
+  if (head) head.rotation.x += off.headX;
 }
 
 /**

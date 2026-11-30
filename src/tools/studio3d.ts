@@ -1,0 +1,547 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Artifact, JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
+
+type PendingReq = {
+  resolve: (val: any) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+};
+
+class Studio3DMcpClient {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buffer = '';
+  private nextId = 1;
+  private pending = new Map<number, PendingReq>();
+  private initPromise: Promise<void> | null = null;
+
+  private resolveServerPath(): string {
+    const candidates = [
+      process.env.STUDIO3D_MCP_SERVER || '',
+      '/app/studio-3d/mcp/server.mjs',
+      path.resolve(process.cwd(), 'studio-3d/mcp/server.mjs'),
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    throw new Error(`studio-3d/mcp/server.mjs not found (tried: ${candidates.join(', ')})`);
+  }
+
+  private ensureStarted(): Promise<void> {
+    if (this.child && !this.child.killed && this.initPromise) return this.initPromise;
+
+    const serverPath = this.resolveServerPath();
+    const studioDir = path.resolve(path.dirname(serverPath), '..');
+    const repoRoot = process.env.WHATIF_3D_REPO_ROOT || path.resolve(studioDir, '..');
+
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      WHATIF_3D_REPO_ROOT: repoRoot,
+      STUDIO3D_EPISODES_DIR: process.env.STUDIO3D_EPISODES_DIR || '/data/episodes-3d',
+      STUDIO3D_CHARS_DIR: process.env.STUDIO3D_CHARS_DIR || '/data/characters',
+      STUDIO3D_ROOMS_DIR: process.env.STUDIO3D_ROOMS_DIR || '/data/rooms-3d',
+    };
+    if (!childEnv.MODAL_TOKEN_ID?.trim()) delete childEnv.MODAL_TOKEN_ID;
+    if (!childEnv.MODAL_TOKEN_SECRET?.trim()) delete childEnv.MODAL_TOKEN_SECRET;
+    if (fs.existsSync('/home/node/.modal.toml') && !fs.existsSync(path.join(childEnv.HOME || '', '.modal.toml'))) {
+      childEnv.HOME = '/home/node';
+    }
+
+    const child = spawn('node', [serverPath], {
+      cwd: studioDir,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: childEnv,
+    });
+    this.child = child;
+    this.buffer = '';
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      this.buffer += chunk;
+      let idx: number;
+      while ((idx = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, idx).trim();
+        this.buffer = this.buffer.slice(idx + 1);
+        if (!line) continue;
+        let msg: any;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.id !== undefined && this.pending.has(msg.id)) {
+          const req = this.pending.get(msg.id)!;
+          this.pending.delete(msg.id);
+          clearTimeout(req.timer);
+          if (msg.error) {
+            req.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+          } else {
+            req.resolve(msg.result);
+          }
+        }
+      }
+    });
+
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', () => {
+      /* ignore non-fatal stderr logs */
+    });
+
+    child.on('exit', () => {
+      for (const [, req] of this.pending) {
+        clearTimeout(req.timer);
+        req.reject(new Error('studio-3d MCP server exited unexpectedly'));
+      }
+      this.pending.clear();
+      if (this.child === child) {
+        this.child = null;
+        this.initPromise = null;
+      }
+    });
+
+    this.initPromise = this.sendRpc('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'whatif-orchestrator', version: '1.0.0' },
+    }, 15_000).then(() => undefined);
+
+    return this.initPromise;
+  }
+
+  private sendRpc(method: string, params: unknown, timeoutMs: number): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.child || this.child.killed) {
+        return reject(new Error('studio-3d MCP child is not running'));
+      }
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`studio-3d MCP timeout after ${Math.round(timeoutMs / 1000)}s on ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      const line = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+      this.child.stdin.write(line);
+    });
+  }
+
+  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 900_000): Promise<any> {
+    await this.ensureStarted();
+    return this.sendRpc('tools/call', { name, arguments: args }, timeoutMs);
+  }
+}
+
+const mcpClient = new Studio3DMcpClient();
+
+function makeTool(
+  name: string,
+  description: string,
+  schema: JsonSchema,
+  { timeoutMs = 300_000, mutating = true }: { timeoutMs?: number; mutating?: boolean } = {},
+): Tool {
+  return {
+    name,
+    description,
+    schema,
+    policy: 'auto',
+    mutating,
+    async run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+      const res = await mcpClient.callTool(name, args ?? {}, timeoutMs);
+      const rawText = Array.isArray(res?.content)
+        ? res.content.map((c: any) => String(c?.text ?? '')).filter(Boolean).join('\n')
+        : JSON.stringify(res ?? {});
+      if (res?.isError) {
+        return { ok: false, summary: rawText.slice(0, 12_000) };
+      }
+      let parsed: any = undefined;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = rawText;
+      }
+
+      const artifacts: Artifact[] = [];
+      const mirroredPaths: string[] = [];
+      if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
+        const imgKeys = ['board_path', 'motion_strips_path', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'imagePath'];
+        for (const k of imgKeys) {
+          const srcPath = parsed[k];
+          if (typeof srcPath !== 'string' || !srcPath) continue;
+          const ext = path.extname(srcPath).toLowerCase();
+          if (ext !== '.png' && ext !== '.jpg' && ext !== '.jpeg') continue;
+          try {
+            if (!fs.existsSync(srcPath)) continue;
+            const rel = `out/3d/${path.basename(srcPath)}`;
+            const destPath = path.join(ctx.projectRoot, rel);
+            fs.mkdirSync(path.dirname(destPath), { recursive: true });
+            fs.copyFileSync(srcPath, destPath);
+            const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
+            artifacts.push({ kind: 'image', path: rel, mime });
+            mirroredPaths.push(rel);
+          } catch {
+            /* ignore non-fatal mirror failure */
+          }
+        }
+      }
+
+      const suffix = mirroredPaths.length
+        ? `\n[mirrored for view_image: ${mirroredPaths.join(', ')}]`
+        : '';
+      const baseSummary = rawText.length > 11_800 ? rawText.slice(0, 11_700) + '\n...[truncated]' : rawText;
+      return {
+        ok: true,
+        summary: baseSummary + suffix,
+        data: parsed,
+        ...(artifacts.length ? { artifacts } : {}),
+      };
+    },
+  };
+}
+
+export const studio3dTools: Tool[] = [
+  makeTool(
+    'studio3d_status',
+    'Check health of the 3D Studio stack: VRoid Character API (:8787), Nouveau TTS/ASR API (:8005), Modal GPU T4 CLI, cached VRM characters, .vrma gestures, and Polyfork rooms.',
+    { type: 'object', properties: {}, additionalProperties: false },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_list_kits',
+    'Browse the 58+ ready-made Polyfork scene kits (neighborhoods, waterfronts, cafes, schools, hospitals, cities). ALWAYS check kits BEFORE building a custom room from isolated props.',
+    {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter (e.g. "street", "coast", "cafe", "school", "village").' },
+        limit: { type: 'integer', description: 'Max results (default 40).' },
+      },
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_get_kit',
+    'Inspect all buildings, tiles, props, terrain, and composition metadata of a Polyfork kit so you can adapt a coherent ready-made environment.',
+    {
+      type: 'object',
+      properties: {
+        kitId: { type: 'string', description: 'Kit ID from studio3d_list_kits (e.g. "japanese-suburban-city-street-baa482", "coast-and-boardwalk-d883fd").' },
+      },
+      required: ['kitId'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_search_polyfork',
+    'Search the LIVE polyfork.dev catalog (3,673+ free .mjs 3D assets, sizes, pivots, kits) with automatic local cache fallback.',
+    {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Keyword to match title, id, class, or kit.' },
+        assetClass: { type: 'string', description: 'Optional class filter (prop, building, vehicle).' },
+        kit: { type: 'string', description: 'Optional kit filter.' },
+        freeOnly: { type: 'boolean', description: 'Only return free assets (default true).' },
+        limit: { type: 'integer', description: 'Max results (default 25).' },
+      },
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_list_rooms',
+    'List all ready-to-use audited 3D rooms in data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + custom rooms).',
+    { type: 'object', properties: {}, additionalProperties: false },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_save_room',
+    'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions), and save a custom room recipe into data/rooms-3d/<name>.json.',
+    {
+      type: 'object',
+      properties: {
+        recipe: { type: 'object', description: 'Declarative Polyfork room recipe ({ name, description, size, shell, items }).' },
+      },
+      required: ['recipe'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 120_000 },
+  ),
+  makeTool(
+    'studio3d_inspect_room',
+    'Render a 4-view orthographic+perspective PNG inspection sheet of any compiled room on Modal GPU T4.',
+    {
+      type: 'object',
+      properties: {
+        room: { type: 'string', description: 'Room name (e.g. "classroom", "cafe", or custom name).' },
+        slug: { type: 'string', description: 'Optional episode slug if inspecting an episode room.' },
+      },
+      required: ['room'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 300_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_vroid_catalog',
+    'Query the local VRoid Character Studio catalog (:8787/api/catalog) to browse faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs, hairSets, clothingSets, tops, bottoms, shoes, and skin/hair swatches.',
+    {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Optional category filter (faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs, hairSets, clothingSets, tops, bottoms, shoes, glasses, hat).' },
+        gender: { type: 'string', description: 'Optional gender filter ("female", "male", "unisex").' },
+        q: { type: 'string', description: 'Optional FR/EN keyword search.' },
+        limit: { type: 'integer', description: 'Max items (default 25).' },
+      },
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_list_characters',
+    'List all available VRM 1.0 characters in data/characters/catalog.json.',
+    { type: 'object', properties: {}, additionalProperties: false },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_create_character',
+    'Generate a custom VRM 1.0 character via :8787 with distinct face/morphs, outfit, and optional top-level makeup, download .vrm + previews, and register in catalog.json.',
+    {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Clean snake_case/kebab-case character id.' },
+        label: { type: 'string', description: 'Human-readable label.' },
+        description: { type: 'string', description: 'Short appearance summary.' },
+        recipe: { type: 'object', description: 'JSON recipe for POST :8787/api/characters (gender, proportions, skin, face, hair, outfit, morphs, style, top-level makeup).' },
+      },
+      required: ['id', 'recipe'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 180_000 },
+  ),
+  makeTool(
+    'studio3d_create_character_variant',
+    'Create an outfit, hairstyle, makeup, or morphology variant of an existing :8787 character.',
+    {
+      type: 'object',
+      properties: {
+        baseId: { type: 'string', description: 'Existing character id in catalog.json.' },
+        variantId: { type: 'string', description: 'New variant id.' },
+        label: { type: 'string', description: 'Variant label.' },
+        patch: { type: 'object', description: 'Partial recipe patch (outfit, hair, top-level makeup, face, proportions, morphs).' },
+      },
+      required: ['baseId', 'variantId', 'patch'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 180_000 },
+  ),
+  makeTool(
+    'studio3d_list_gestures',
+    'List all available binary .vrma and Mixamo gestures in studio-3d/gestures/.',
+    { type: 'object', properties: {}, additionalProperties: false },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_create_gesture',
+    'Author and save a new binary .vrma upper-body gesture clip from keyframes.',
+    {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Gesture name (e.g. "wave_goodbye").' },
+        duration: { type: 'number', description: 'Loop duration in seconds (default 1.8).' },
+        keyframes: { type: 'array', description: 'Array of { t, bones: { boneName: [rx, ry, rz] } }.', items: { type: 'object' } },
+      },
+      required: ['name', 'keyframes'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_list_sfx',
+    'List available storytime SFX clips.',
+    { type: 'object', properties: {}, additionalProperties: false },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_create_episode',
+    'Create a 3D episode workspace in data/episodes-3d/<slug>/ from a :8005 videoId (with prepareVoice: true), fromProject, or a standalone script.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Clean episode slug.' },
+        videoId: { type: 'string', description: 'Optional :8005 video ID.' },
+        prepareVoice: { type: 'boolean', description: 'Run TTS + ASR automatically if needed (default false).' },
+        fromProject: { type: 'string', description: 'Optional existing 2D project slug.' },
+        maxSec: { type: 'number', description: 'Optional duration cap in seconds.' },
+        title: { type: 'string', description: 'Episode title.' },
+        aspect: { type: 'string', enum: ['9:16', '16:9'], description: 'Aspect ratio (default 9:16).' },
+        lang: { type: 'string', enum: ['fr', 'en'], description: 'Narration language.' },
+        script: { type: 'string', description: 'Optional standalone narration text.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 300_000 },
+  ),
+  makeTool(
+    'studio3d_shot_words',
+    'Return indexed spoken words ([i@sec | f<frame>]) across the episode or within a time window.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        startSec: { type: 'number', description: 'Optional start time in seconds.' },
+        endSec: { type: 'number', description: 'Optional end time in seconds.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_plan_shots',
+    'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam, angle, move, look, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        mood: { type: 'string', description: 'Atmosphere mood: horror | tension | warm | quirky | mystery.' },
+        time: { type: 'string', description: 'Time of day: day | dusk | night.' },
+        defaultRoom: { type: 'string', description: 'Default room name for cuts.' },
+        title: { type: 'string', description: 'Optional episode title.' },
+        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
+        dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
+        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
+        append: { type: 'boolean', description: 'Append window to existing plan.json.' },
+        finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
+      },
+      required: ['slug', 'shots'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_episode_pin',
+    'Mirrors 2D whatif_episode_pin: return language/POV/narrator locks, DIRECTOR.md/staging readiness, resolved cast outfits/previews, and exact [word@sec] timings per planned cut.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_write_director',
+    'Write data/episodes-3d/<slug>/DIRECTOR.md (>= 200 chars) defining rooms/kits, cast silhouettes/makeup, lighting mood, and pacing before authoring shots.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        content: { type: 'string', description: 'Markdown content (>= 200 chars).' },
+      },
+      required: ['slug', 'content'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 20_000 },
+  ),
+  makeTool(
+    'studio3d_stage_shots',
+    'Validate staging cards BEFORE editing shots: concrete physical action verbs, varied cam/angle, and beatsCount >= 1 on cuts > 2.0s.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam, angle, durationSec, beatsCount, people: [{ who, does }] }].', items: { type: 'object' } },
+      },
+      required: ['slug', 'cards'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_compile_rooms',
+    'Compile Polyfork rooms + mesh-exact Rapier3D physics + A* NavMesh + Smart Sockets into scenes_compiled.json and build dist/episode-runtime.js.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        rooms: { type: 'array', description: 'Array of preset names or custom Polyfork room recipe objects.', items: {} },
+        frames: { type: 'integer', description: 'Physics simulation frames (default 270).' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 180_000 },
+  ),
+  makeTool(
+    'studio3d_edit_shot',
+    'Mirrors 2D whatif_edit_shot: update a single modular cut in shots/<id>.json, reassemble episode_3d.json, and validate atomically (requires DIRECTOR.md >= 200 chars).',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
+        cut: { type: 'object', description: 'Cut definition (actors, beats, camera, vfx, overlays, handover, duo, etc.).' },
+      },
+      required: ['slug', 'id', 'cut'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_write_episode',
+    'Validate and save a complete episode_3d.json (also syncs modular shots/*.json and episode_meta.json).',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        episode: { type: 'object', description: 'Complete declarative episode_3d.json object.' },
+      },
+      required: ['slug', 'episode'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_render_board',
+    'Bundle the 3D episode and render its QA Contact Sheet (out/board.png) + motion_strips.png on Modal GPU T4.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 300_000 },
+  ),
+  makeTool(
+    'studio3d_request_review',
+    'Run the Independent Reviewer (structural audits + LLM Vision review on board.png & motion_strips.png) and sign the HMAC verdict.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 120_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_render_video',
+    'Render the reviewed 3D episode on Modal GPU T4 with auto-SFX + -14 LUFS mastering into out/<slug>-final.mp4 (or skipped if WHATIF_SKIP_RENDER=1).',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        preview: { type: 'boolean', description: 'Render fast unreviewed preview MP4.' },
+        frames: { type: 'integer', description: 'Optional frame limit for preview.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 900_000 },
+  ),
+];

@@ -152,8 +152,34 @@ export function drawSmartphoneChatInsert(ctx, tSec, W, H) {
   ctx.restore();
 }
 
+const SUB_CREAM = '#F6EFE3';
+const SUB_GOLD = '#FFE27A';
+const SUB_DANGER = '#FF5A4A';
+const SUB_POSITIVE = '#5BE08A';
+
+const DANGER_WORDS = new Set([
+  'gifle', 'giflé', 'giflée', 'mort', 'morte', 'morts', 'sang', 'mensonge', 'trahi', 'trahie', 'trahison',
+  'police', 'prison', 'piégé', 'piégée', 'cancer', 'horreur', 'effondre', 'effondré', 'choc', 'terreur',
+  'panique', 'arme', 'couteau', 'voleur', 'volé', 'faux', 'danger', 'urgence', 'urgences', 'cardiaque',
+  'dead', 'slapped', 'slap', 'blood', 'lied', 'betrayed', 'arrested', 'trapped', 'screamed', 'murder',
+  'stolen', 'guilty', 'danger', 'panic', 'horror', 'terror', 'secret',
+]);
+
+const POSITIVE_WORDS = new Set([
+  'millions', 'million', 'sauvé', 'sauvée', 'gagné', 'libre', 'vérité', 'innocent', 'innocente', 'merci', 'sourire',
+  'saved', 'truth', 'free', 'innocent', 'won', 'smile',
+]);
+
+export function semanticSubtitleStyle(word) {
+  const clean = String(word || '').toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}%€$]+$/gu, '');
+  if (/[€$%]|\b\d{2,}\b/.test(word)) return { color: SUB_GOLD, scale: 1.14 };
+  if (DANGER_WORDS.has(clean)) return { color: SUB_DANGER, scale: 1.13 };
+  if (POSITIVE_WORDS.has(clean)) return { color: SUB_POSITIVE, scale: 1.11 };
+  return { color: SUB_GOLD, scale: 1.08 };
+}
+
 /**
- * Crisp 1-2 word French subtitles synced directly to Deepgram `words.json`
+ * Crisp 1-2 word 2D-style karaoke subtitles synced directly to Deepgram `words.json`
  */
 export function drawSyncedSubtitles(ctx, words, tSec, W, H, isDialogue = false) {
   if (!words || !words.length) return;
@@ -166,31 +192,99 @@ export function drawSyncedSubtitles(ctx, words, tSec, W, H, isDialogue = false) 
   }
   if (activeIdx < 0) return;
 
-  // Pair into 2-word chunks (clean Storytime pacing)
-  const chunkStart = Math.floor(activeIdx / 2) * 2;
-  const chunk = words.slice(chunkStart, Math.min(words.length, chunkStart + 2));
-  const text = chunk.map((x) => `${x.w}${x.p || ''}`).join(' ').toUpperCase();
+  // Build 1-2 word cues: keep long (>=10 chars) or sentence-ending words punchy
+  const formatWord = (w) => (w.p && !String(w.w).endsWith(w.p) ? `${w.w}${w.p}` : String(w.w));
+  const cur = words[activeIdx];
+  const curText = formatWord(cur);
+  let chunk;
+  if (curText.length >= 10 || /[.!?]$/.test(curText)) {
+    chunk = [cur];
+  } else {
+    const chunkStart = Math.floor(activeIdx / 2) * 2;
+    const candidate = words.slice(chunkStart, Math.min(words.length, chunkStart + 2));
+    const firstText = formatWord(candidate[0]);
+    if (candidate.length === 2 && (firstText.length >= 10 || /[.!?]$/.test(firstText))) {
+      chunk = activeIdx === chunkStart ? [candidate[0]] : [candidate[1]];
+    } else {
+      chunk = candidate;
+    }
+  }
+
+  const isPortrait = H > W;
+  const baseFs = Math.round((isPortrait ? 0.036 : 0.05) * H * (isPortrait ? 1.6 : 1));
+  const items = chunk.map((w) => {
+    const text = formatWord(w);
+    const active = tSec >= w.s && tSec <= w.e + 0.06;
+    const sem = active ? semanticSubtitleStyle(text) : null;
+    return {
+      text,
+      active,
+      color: sem ? sem.color : (isDialogue ? SUB_GOLD : SUB_CREAM),
+      scale: sem ? sem.scale : 1.0,
+    };
+  });
 
   ctx.save();
-  ctx.font = '900 66px sans-serif';
+  const fontFamily = "'Noto Serif', 'Liberation Serif', Georgia, serif";
+  let fs = baseFs;
+  const usableWidth = W * 0.86;
+  const measureTotal = (fontSize) => {
+    ctx.font = `700 ${fontSize}px ${fontFamily}`;
+    const gap = Math.round(fontSize * 0.28);
+    let total = 0;
+    const widths = items.map((it) => {
+      const w = ctx.measureText(it.text).width * it.scale;
+      total += w;
+      return w;
+    });
+    total += Math.max(0, items.length - 1) * gap;
+    return { total, widths, gap };
+  };
+
+  let measured = measureTotal(fs);
+  if (measured.total > usableWidth && measured.total > 0) {
+    fs = Math.max(20, Math.floor(fs * (usableWidth / measured.total)));
+    measured = measureTotal(fs);
+  }
+
+  const cueStart = chunk[0].s;
+  const pop = Math.max(0, Math.min(1, (tSec - cueStart) / 0.10));
+  const y = (isPortrait ? H * 0.72 : H * 0.80) + (1 - pop) * 7;
+
+  ctx.globalAlpha = pop;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const y = H * 0.85;
-
-  // Dark pill backdrop + bold stroke for high readability
-  const metrics = ctx.measureText(text);
-  const bw = Math.min(W - 80, metrics.width + 64);
-  ctx.fillStyle = 'rgba(10, 14, 24, 0.62)';
-  roundRect(ctx, W / 2 - bw / 2, y - 54, bw, 108, 26);
-  ctx.fill();
-
-  ctx.lineWidth = 12;
-  ctx.strokeStyle = '#0B0F19';
   ctx.lineJoin = 'round';
-  ctx.strokeText(text, W / 2, y);
+  ctx.font = `700 ${fs}px ${fontFamily}`;
 
-  ctx.fillStyle = isDialogue ? '#FDE047' : '#FFFFFF';
-  ctx.fillText(text, W / 2, y);
+  let curX = W / 2 - measured.total / 2;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const w = measured.widths[i];
+    const cx = curX + w / 2;
+
+    ctx.save();
+    ctx.translate(cx, y);
+    ctx.scale(it.scale, it.scale);
+
+    // Deep drop shadow + soft active glow
+    ctx.shadowColor = it.active ? 'rgba(255, 226, 122, 0.35)' : 'rgba(9, 12, 22, 0.96)';
+    ctx.shadowBlur = Math.max(12, Math.round(fs * 0.24));
+    ctx.shadowOffsetY = Math.max(3, Math.round(fs * 0.06));
+
+    ctx.lineWidth = Math.max(4, Math.round(fs * 0.09));
+    ctx.strokeStyle = 'rgba(10, 12, 22, 0.88)';
+    ctx.strokeText(it.text, 0, 0);
+
+    ctx.shadowColor = 'rgba(9, 12, 22, 0.96)';
+    ctx.shadowBlur = Math.max(4, Math.round(fs * 0.08));
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = it.color;
+    ctx.fillText(it.text, 0, 0);
+
+    ctx.restore();
+    curX += w + measured.gap;
+  }
   ctx.restore();
 }
 

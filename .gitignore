@@ -12,5 +12,6 @@ __pycache__/
 
 # captures de revue : locales, jamais commitées (règle 2026-09-18)
 docs/screenshots/
+studio-3d/polyfork/kits-cache.json
 .DS_Store
 **/.DS_Store

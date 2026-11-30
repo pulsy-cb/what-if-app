@@ -14,16 +14,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { searchPolyforkLive } from '../src/polyfork-registry.mjs';
+import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
+import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot } from '../src/workflow-2d-parity.mjs';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
 import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
 const execFileAsync = promisify(execFile);
 
-const REVIEWS_3D_DIR = path.join(REPO_ROOT, 'data', '.reviews-3d');
+const REVIEWS_3D_DIR = process.env.STUDIO3D_REVIEWS_DIR || path.join(process.env.WHATIF_DATA || path.join(REPO_ROOT, 'data'), '.reviews-3d');
 const PROJECTS_2D_DIR = path.join(REPO_ROOT, 'data', 'projects');
 const POLYFORK_CATALOG_PATH = path.join(STUDIO_DIR, 'polyfork', 'catalog.json');
 const REVIEW_HMAC_SECRET = process.env.WHATIF_3D_REVIEW_SECRET;
@@ -187,6 +188,32 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_list_kits',
+    description:
+      'Browse the 58+ ready-made Polyfork scene kits (neighborhoods, waterfronts, cafes, schools, hospitals, cities). ALWAYS check kits BEFORE building a custom room from isolated props.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter (e.g. "street", "coast", "cafe", "school", "village").' },
+        limit: { type: 'integer', description: 'Max results (default 40).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_get_kit',
+    description:
+      'Inspect all buildings, tiles, props, terrain, and composition metadata of a Polyfork kit so you can adapt a coherent ready-made environment.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kitId: { type: 'string', description: 'Kit ID from studio3d_list_kits (e.g. "japanese-suburban-city-street-baa482", "coast-and-boardwalk-d883fd").' },
+      },
+      required: ['kitId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_list_rooms',
     description:
       'List all ready-to-use audited 3D rooms in the shared library data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + any agent-saved custom rooms).',
@@ -254,7 +281,8 @@ const TOOLS = [
         description: { type: 'string', description: 'Short character appearance summary.' },
         recipe: {
           type: 'object',
-          description: 'JSON body forwarded to POST http://127.0.0.1:8787/api/characters (gender, hair, outfit, colors, etc.).',
+          description:
+            'JSON body forwarded to POST http://127.0.0.1:8787/api/characters (gender, proportions, skin, face, hair, outfit, morphs, style, and top-level makeup: { preset: "none"|"natural"|"kawaii"|"glam"|"gothic"|"sunkissed", blush, lipstick, eyeshadow, freckles, beautyMark, eyebrowTint, eyelashTint, eyelineTint }).',
         },
       },
       required: ['id', 'recipe'],
@@ -273,7 +301,7 @@ const TOOLS = [
         label: { type: 'string', description: 'Human-readable variant label.' },
         patch: {
           type: 'object',
-          description: 'Partial recipe patch (outfit, hair, face makeup, proportions: {heightScale, bodyWidth/genderWeight}, morphs).',
+          description: 'Partial recipe patch (outfit, hair, top-level makeup, face, proportions: {heightScale, bodyWidth/genderWeight}, morphs).',
         },
       },
       required: ['baseId', 'variantId', 'patch'],
@@ -375,6 +403,74 @@ const TOOLS = [
         frames: { type: 'integer', description: 'Physics simulation frames (default 270).' },
       },
       required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_plan_shots',
+    description:
+      'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam, angle, move, look, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        mood: { type: 'string', description: 'Atmosphere mood: horror | tension | warm | quirky | mystery.' },
+        time: { type: 'string', description: 'Time of day: day | dusk | night.' },
+        defaultRoom: { type: 'string', description: 'Default room name for cuts.' },
+        title: { type: 'string', description: 'Optional episode title.' },
+        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
+        dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
+        shots: {
+          type: 'array',
+          description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].',
+          items: { type: 'object' },
+        },
+        append: { type: 'boolean', description: 'Append window to existing plan.json (default false).' },
+        finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
+      },
+      required: ['slug', 'shots'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_episode_pin',
+    description:
+      'Mirrors 2D whatif_episode_pin: return language/POV/narrator locks, DIRECTOR.md/staging readiness, resolved cast outfits/previews, and exact [word@sec] timings per planned cut.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_write_director',
+    description:
+      'Write data/episodes-3d/<slug>/DIRECTOR.md (>= 200 chars) defining rooms/kits, cast silhouettes/makeup, lighting mood, and pacing before authoring shots.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        content: { type: 'string', description: 'Markdown content (>= 200 chars).' },
+      },
+      required: ['slug', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_edit_shot',
+    description:
+      'Mirrors 2D whatif_edit_shot: update a single modular cut in shots/<id>.json, reassemble episode_3d.json, and validate atomically (requires DIRECTOR.md >= 200 chars).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
+        cut: { type: 'object', description: 'Cut definition (actors, beats, camera, vfx, overlays, handover, duo, etc.).' },
+      },
+      required: ['slug', 'id', 'cut'],
       additionalProperties: false,
     },
   },
@@ -485,6 +581,15 @@ async function handleTool(name, args = {}) {
       ...live,
       availableRooms: availRooms,
     };
+  }
+
+  if (name === 'studio3d_list_kits') {
+    const kits = await listPolyforkKits({ query: args.query, limit: args.limit || 40 });
+    return { ok: true, ...kits };
+  }
+
+  if (name === 'studio3d_get_kit') {
+    return await getPolyforkKit(args.kitId);
   }
 
   if (name === 'studio3d_list_rooms') {
@@ -621,6 +726,34 @@ async function handleTool(name, args = {}) {
 
     const catPath = path.join(CHARS_DIR, 'catalog.json');
     const cat = readJsonSafe(catPath, { version: '1.0.0', characters: [] });
+
+    const resolvedTop = created.resolvedState?.outfit?.activeSlots?.tops || null;
+    const resolvedSet = created.resolvedState?.outfit?.clothingSet || recipe.outfit?.clothingSet || null;
+    for (const other of (cat.characters || [])) {
+      if (other.id === id) continue;
+      const otherTop = other.resolvedState?.outfit?.activeSlots?.tops || null;
+      const otherSet = other.resolvedState?.outfit?.clothingSet || other.recipe?.outfit?.clothingSet || null;
+      if ((resolvedTop && otherTop && resolvedTop === otherTop) || (resolvedSet && otherSet && resolvedSet === otherSet)) {
+        faceWarnings.push(`CLONED_OUTFIT: shares "${resolvedTop || resolvedSet}" with existing character "${other.id}" — vary clothingSet/tops so cast members look distinct.`);
+        break;
+      }
+    }
+
+    const previewsDir = path.join(CHARS_DIR, 'previews');
+    let previewFullPath = null;
+    let previewPortraitPath = null;
+    try {
+      fs.mkdirSync(previewsDir, { recursive: true });
+      const rawFull = created.urls?.previewFull || `/api/characters/${charId}/preview_full.png`;
+      const rawPort = created.urls?.previewPortrait || `/api/characters/${charId}/preview_portrait.png`;
+      const fullBuf = await fetchBuffer(rawFull.startsWith('http') ? rawFull : `${VROID_API}${rawFull}`, 30000);
+      previewFullPath = path.join(previewsDir, `${id}_full.png`);
+      fs.writeFileSync(previewFullPath, fullBuf);
+      const portBuf = await fetchBuffer(rawPort.startsWith('http') ? rawPort : `${VROID_API}${rawPort}`, 30000);
+      previewPortraitPath = path.join(previewsDir, `${id}_portrait.png`);
+      fs.writeFileSync(previewPortraitPath, portBuf);
+    } catch {}
+
     const entry = {
       id,
       file: fileName,
@@ -629,6 +762,9 @@ async function handleTool(name, args = {}) {
       sourceCharId: charId,
       source: `${VROID_API}/api/characters/${charId}`,
       recipe,
+      resolvedState: created.resolvedState || null,
+      previewFullPath,
+      previewPortraitPath,
       description: args.description || `Generated via :8787 (${charId}), native MToon outline.`,
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== id), entry];
@@ -640,6 +776,9 @@ async function handleTool(name, args = {}) {
       bytes: buf.length,
       path: destPath,
       sourceCharId: charId,
+      previewFullPath,
+      previewPortraitPath,
+      resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
       faceCustomizationWarnings: faceWarnings,
       apiResponse: created,
     };
@@ -811,8 +950,8 @@ async function handleTool(name, args = {}) {
           issues.push(`${c.id}: consecutive identical cam+angle (${c.cam}/${c.angle || 'level'}) in same room "${c.room}"`);
         }
       }
-      if ((c.durationSec || 0) > 3.0 && (c.beatsCount || 0) < 1) {
-        issues.push(`${c.id}: duration ${c.durationSec}s > 3.0s requires beatsCount >= 1`);
+      if ((c.durationSec || 0) > 2.0 && (c.beatsCount || 0) < 1) {
+        issues.push(`${c.id}: duration ${c.durationSec}s > 2.0s requires beatsCount >= 1`);
       }
       for (const p of (c.people || [])) {
         totalPeopleSlots++;
@@ -823,6 +962,10 @@ async function handleTool(name, args = {}) {
         const key = `${p.who || 'actor'}::${d.toLowerCase()}`;
         doesCount.set(key, (doesCount.get(key) || 0) + 1);
       }
+    }
+
+    if (cards.length >= 4 && cards.every((c) => (c.angle || 'level') === 'level')) {
+      issues.push('Flat camera height: vary angle across cuts (low / high / level) instead of keeping every cut at level');
     }
 
     if (totalPeopleSlots >= 6) {
@@ -951,6 +1094,49 @@ async function handleTool(name, args = {}) {
     return { ...JSON.parse(stdout.trim()), bundlePath, previewPath: `/preview/${slug}/` };
   }
 
+  if (name === 'studio3d_plan_shots') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    return planEpisodeShots(epDir, args);
+  }
+
+  if (name === 'studio3d_episode_pin') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    return buildEpisodePin(epDir, { charsDir: CHARS_DIR });
+  }
+
+  if (name === 'studio3d_write_director') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    return writeDirectorDoc(epDir, args.content);
+  }
+
+  if (name === 'studio3d_edit_shot') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    const scenesPath = path.join(epDir, 'scenes_compiled.json');
+    if (!fs.existsSync(scenesPath)) {
+      throw new Error('scenes_compiled.json missing — call studio3d_compile_rooms first');
+    }
+    const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
+    const words = readJsonSafe(path.join(epDir, 'words.json'), []);
+    const epMeta = readJsonSafe(path.join(epDir, 'episode_meta.json'), null)
+      || readJsonSafe(path.join(epDir, 'episode_3d.json'), {});
+    const castIds = new Set();
+    for (const c of (epMeta?.cast || [])) {
+      if (!c.id || !c.vrmFile) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
+      const vp = resolveInside(CHARS_DIR, c.vrmFile);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
+      castIds.add(c.id);
+    }
+    return editEpisodeShot(epDir, { id: args.id, cut: args.cut, scenes, words, castIds });
+  }
+
   if (name === 'studio3d_write_episode') {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
@@ -979,6 +1165,16 @@ async function handleTool(name, args = {}) {
     const finalEp = { ...ep, slug, outlineMode: ep.outlineMode || 'native' };
     const epPath = path.join(epDir, 'episode_3d.json');
     fs.writeFileSync(epPath, JSON.stringify(finalEp, null, 2));
+
+    // Sync modular shots/*.json and episode_meta.json
+    const shotsDir = path.join(epDir, 'shots');
+    fs.mkdirSync(shotsDir, { recursive: true });
+    for (const c of (finalEp.cuts || [])) {
+      if (c.id) fs.writeFileSync(path.join(shotsDir, `${c.id}.json`), JSON.stringify(c, null, 2));
+    }
+    const { cuts: _cuts, ...metaOnly } = finalEp;
+    fs.writeFileSync(path.join(epDir, 'episode_meta.json'), JSON.stringify(metaOnly, null, 2));
+
     return {
       ok: true,
       episodePath: epPath,
@@ -1077,6 +1273,8 @@ async function handleTool(name, args = {}) {
     const actorStaticStand = new Map();
     let totalActorSlots = 0;
     let cameraStareSlots = 0;
+    let flatFrontYawSlots = 0;
+    const explicitCamHeights = [];
 
     for (let i = 0; i < cuts.length; i++) {
       const c = cuts[i];
@@ -1087,8 +1285,12 @@ async function handleTool(name, args = {}) {
       const hasWalk = actors.some((a) => ['walk_navmesh', 'walk_line', 'walk_to'].includes(a.action));
       const hasDuoAnim = !!(c.handover || c.duo);
 
-      if (dur > 3.0 && actors.length > 0 && !c.overlay && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
+      if (dur > 2.2 && actors.length > 0 && !c.overlay && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
         blocking.push(`STATIC_LONG_CUT (${c.id}): ${dur.toFixed(2)}s cut with actors has no actor beats, no camera beats, no walk, and no duo/handover`);
+      }
+
+      if (Number.isFinite(c.camera?.from?.pos?.[1])) {
+        explicitCamHeights.push(c.camera.from.pos[1]);
       }
 
       for (const a of actors) {
@@ -1097,6 +1299,9 @@ async function handleTool(name, args = {}) {
         const act = a.action || 'stand';
         if (act === 'stand' && !a.gesture && !(Array.isArray(a.beats) && a.beats.length)) {
           actorStaticStand.set(a.id, (actorStaticStand.get(a.id) || 0) + 1);
+        }
+        if (act === 'stand' && !a.faceActor && Math.abs(a.yaw ?? 0) < 0.08) {
+          flatFrontYawSlots++;
         }
         if (a.lookAt === 'camera') cameraStareSlots++;
       }
@@ -1109,6 +1314,12 @@ async function handleTool(name, args = {}) {
           const dist = Math.hypot(fp1[0] - fp0[0], fp1[1] - fp0[1], fp1[2] - fp0[2]);
           if (dist < 0.35 && Math.abs((c.camera?.from?.fov || 40) - (prev.camera?.from?.fov || 40)) < 4) {
             warnings.push(`DUPLICATE_FRAMING (${prev.id} -> ${c.id}): consecutive cuts in "${c.room}" have nearly identical camera (${dist.toFixed(2)}m apart)`);
+          }
+        } else if (c.room === prev.room && !fp1 && !fp0 && c.camera?.cam && prev.camera?.cam) {
+          const sig1 = `${c.camera.cam}|${c.camera.angle || 'level'}|${c.camera.side || 'right'}|${c.camera.on || ''}`;
+          const sig0 = `${prev.camera.cam}|${prev.camera.angle || 'level'}|${prev.camera.side || 'right'}|${prev.camera.on || ''}`;
+          if (sig1 === sig0) {
+            warnings.push(`DUPLICATE_FRAMING (${prev.id} -> ${c.id}): consecutive preset cuts in "${c.room}" share identical cam/angle/side/on (${sig1})`);
           }
         }
       }
@@ -1123,11 +1334,21 @@ async function handleTool(name, args = {}) {
     if (totalActorSlots >= 4 && cameraStareSlots / totalActorSlots > 0.35) {
       warnings.push(`CAMERA_STARE_OVERUSE: ${cameraStareSlots}/${totalActorSlots} actor slots (>35%) stare directly at 'camera'`);
     }
+    if (cuts.length >= 4 && explicitCamHeights.length >= 4) {
+      const hSpan = Math.max(...explicitCamHeights) - Math.min(...explicitCamHeights);
+      if (hSpan < 0.20) {
+        warnings.push(`FLAT_CAMERA_HEIGHT: explicit camera heights span only ${hSpan.toFixed(2)}m across ${explicitCamHeights.length} cuts — vary low/eye/high angles`);
+      }
+    }
+    if (totalActorSlots >= 4 && flatFrontYawSlots / totalActorSlots > 0.60) {
+      warnings.push(`FLAT_FRONT_YAW: ${flatFrontYawSlots}/${totalActorSlots} actor slots (>60%) stand straight front-facing (yaw~0) — use 3/4 or faceActor`);
+    }
 
-    // Check cloned faces in cast catalog
+    // Check cloned faces & outfits in cast catalog
     const castCat = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
     const catByFile = new Map((castCat.characters || []).map((x) => [x.file, x]));
     const faceSigs = new Map();
+    const outfitSigs = new Map();
     for (const c of (ep.cast || [])) {
       const entry = catByFile.get(c.vrmFile);
       const faceSet = entry?.recipe?.face?.faceSet;
@@ -1138,6 +1359,16 @@ async function handleTool(name, args = {}) {
           warnings.push(`CLONED_FACES: "${c.id}" and "${faceSigs.get(sig)}" share identical faceSet & morphs`);
         } else {
           faceSigs.set(sig, c.id);
+        }
+      }
+      if (ep.allowSharedUniform !== true) {
+        const top = entry?.resolvedState?.outfit?.activeSlots?.tops || entry?.recipe?.outfit?.clothingSet;
+        if (top) {
+          if (outfitSigs.has(top)) {
+            warnings.push(`CLONED_OUTFIT: "${c.id}" and "${outfitSigs.get(top)}" share identical top/outfit (${top}) — vary clothingSet/tops or set allowSharedUniform: true`);
+          } else {
+            outfitSigs.set(top, c.id);
+          }
         }
       }
     }
@@ -1155,8 +1386,13 @@ async function handleTool(name, args = {}) {
       warnings.push(...parsed.warnings.map((x) => `VISION: ${x}`));
       if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
     }
+    const parseVisionJson = (raw) => {
+      const cleaned = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+      return JSON.parse(cleaned);
+    };
     const geminiKey = process.env.GEMINI_API_KEY || '';
-    const openaiKey = process.env.OPENAI_API_KEY || '';
+    const openaiKey = process.env.WHATIF_REVIEW_API_KEY || process.env.OPENAI_API_KEY || '';
+    const openaiBase = (process.env.WHATIF_REVIEW_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
 
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
@@ -1177,10 +1413,10 @@ async function handleTool(name, args = {}) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
           },
-          45000
+          90000
         );
         const rawTxt = gResp?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        recordVisionReview(JSON.parse(rawTxt));
+        recordVisionReview(parseVisionJson(rawTxt));
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
@@ -1197,7 +1433,7 @@ async function handleTool(name, args = {}) {
           content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}` } });
         }
         const oResp = await fetchJson(
-          'https://api.openai.com/v1/chat/completions',
+          `${openaiBase}/chat/completions`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openaiKey}` },
@@ -1207,10 +1443,10 @@ async function handleTool(name, args = {}) {
               messages: [{ role: 'user', content }],
             }),
           },
-          45000
+          90000
         );
         const rawTxt = oResp?.choices?.[0]?.message?.content || '';
-        recordVisionReview(JSON.parse(rawTxt));
+        recordVisionReview(parseVisionJson(rawTxt));
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
@@ -1251,6 +1487,18 @@ async function handleTool(name, args = {}) {
     const epDir = path.join(EPISODES_DIR, slug);
     const input = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
     if (input?.slug !== slug) throw new Error('Save this episode with studio3d_write_episode first');
+    const skipRender = /^(1|true|yes|on)$/i.test(
+      String(process.env.WHATIF_SKIP_RENDER || process.env.WHATIF_3D_SKIP_RENDER || '').trim()
+    );
+    if (skipRender && !preview) {
+      await buildEpisode(epDir);
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'WHATIF_SKIP_RENDER is active (preview-only mode)',
+        previewUrl: `http://127.0.0.1:3105/?slug=${slug}`,
+      };
+    }
     if (preview) await buildEpisode(epDir);
     const snapshot = createRenderSnapshot(epDir);
     try {

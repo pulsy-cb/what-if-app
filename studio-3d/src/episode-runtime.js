@@ -14,6 +14,7 @@ import {
   applyTalkingGestures,
   applyHeadLookAt,
   applyIdleMicroMotion,
+  applyBeatRecoil,
   resolveArmTorsoSelfCollision,
   applyBodyMorphology,
   applyBoneOffsets,
@@ -37,7 +38,13 @@ import {
 import { createFacialTrack } from './facial-driver.js';
 import { drawOverlays2D, drawSyncedSubtitles } from './overlays-2d.js';
 import { applyCharacterFx, drawCharacterFx2D } from './char-fx.js';
-import { applySceneVfx3D, drawPostVfx2D, getCameraShakeOffset } from './vfx-3d.js';
+import {
+  applySceneVfx3D,
+  drawPostVfx2D,
+  getCameraShakeOffset,
+  getHandheldDriftOffset,
+  drawForegroundDepth2D,
+} from './vfx-3d.js';
 import {
   analyzeShot,
   createSlopSmartphoneProp,
@@ -154,6 +161,8 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
   let gestureStart = cutStartSec;
   let emotionSinceSec = cutStartSec;
   let prevEmotion = baseSp.emotion;
+  let lastBeatSec = null;
+  let beatIndex = 0;
 
   const beats = Array.isArray(baseSp.beats) ? baseSp.beats : [];
   const sorted = beats
@@ -162,6 +171,8 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
 
   for (const { b, t } of sorted) {
     if (tSec + 1e-4 < t) break;
+    lastBeatSec = t;
+    beatIndex++;
     if (['action', 'phoneAction', 'holdPropId', 'seatItem', 'walkTo'].some((key) => Object.hasOwn(b, key))) actionStart = t;
     if (Object.hasOwn(b, 'gesture')) gestureStart = t;
     if (b.emotion && b.emotion !== prevEmotion) {
@@ -178,6 +189,8 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
     actionLocalT: Math.max(0, tSec - actionStart),
     gestureLocalT: Math.max(0, tSec - gestureStart),
     emotionSinceSec,
+    lastBeatSec,
+    beatIndex,
   };
 }
 
@@ -187,6 +200,8 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
       from: camSpec.from,
       to: camSpec.to || camSpec.from,
       tilt: camSpec.tilt ?? 0,
+      moveCurve: camSpec.move === 'snap' ? 'snap' : camSpec.move === 'whip' ? 'whip' : 'smooth',
+      targetActorId: null,
     };
   }
   const preset = camSpec.cam || 'medium';
@@ -202,44 +217,110 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
     targetActor.vrm.scene.updateMatrixWorld(true);
     const head = getHeadWorld(targetActor);
     const feet = targetActor.vrm.scene.position.clone();
-    anchor = preset === 'close' ? head.clone().add(new THREE.Vector3(0, -0.05, 0)) : feet.clone().lerp(head, 0.72);
+    anchor = preset === 'close' ? head.clone().add(new THREE.Vector3(0, -0.02, 0)) : feet.clone().lerp(head, 0.72);
     fwd = getForwardWorld(targetActor);
   }
 
-  let dist = 1.85;
-  let fov = 40;
-  if (preset === 'establishing') { dist = 4.6; fov = 46; }
-  else if (preset === 'wide') { dist = 3.2; fov = 44; }
-  else if (preset === 'medium') { dist = 1.95; fov = 38; }
-  else if (preset === 'close') { dist = 1.05; fov = 34; }
-  else if (preset === 'deep') { dist = 2.45; fov = 44; }
-  else if (preset === 'ots') { dist = 1.65; fov = 36; }
+  let dist = 1.75;
+  let fov = 37;
+  if (preset === 'establishing') { dist = 4.2; fov = 46; }
+  else if (preset === 'wide') { dist = 2.95; fov = 43; }
+  else if (preset === 'medium') { dist = 1.75; fov = 37; }
+  else if (preset === 'close') { dist = 0.92; fov = 32; }
+  else if (preset === 'deep') { dist = 2.25; fov = 44; }
+  else if (preset === 'ots') { dist = 1.48; fov = 35; }
 
   let yOff = 0.04;
-  if (angle === 'low') yOff = -0.45;
-  else if (angle === 'high') yOff = 0.65;
+  if (angle === 'low') yOff = -0.58;
+  else if (angle === 'high') yOff = 0.78;
 
   const sideSign = camSpec.side === 'left' ? -1 : 1;
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
-  const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * 0.22 * sideSign));
-  const basePos = anchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
+
+  // Rule-of-thirds / lead room offset so subject is off-center looking into the frame
+  if (targetActor && (preset === 'medium' || preset === 'wide' || preset === 'close')) {
+    anchor.add(right.clone().multiplyScalar(dist * 0.07 * -sideSign));
+  }
+
+  const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * 0.24 * sideSign));
+  let basePos = anchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
+
+  // Real 3D OTS framing: place camera just behind the interlocutor's shoulder
+  let isOtsBehindOver = false;
+  if (preset === 'ots' && targetActor) {
+    const overSpec = camSpec.over
+      ? activeSpecs.find((s) => s.id === camSpec.over)
+      : activeSpecs.find((s) => s.id !== onId);
+    const overActor = overSpec && ACTORS[overSpec.id] ? ACTORS[overSpec.id] : null;
+    if (overActor) {
+      overActor.vrm.scene.updateMatrixWorld(true);
+      const overHead = getHeadWorld(overActor);
+      const overDir = overHead.clone().sub(anchor);
+      overDir.y = 0;
+      if (overDir.lengthSq() > 0.04) {
+        overDir.normalize();
+        const overRight = new THREE.Vector3(-overDir.z, 0, overDir.x).normalize();
+        basePos = overHead
+          .clone()
+          .add(overDir.multiplyScalar(0.55))
+          .add(overRight.multiplyScalar(0.28 * sideSign))
+          .add(new THREE.Vector3(0, yOff * 0.45, 0));
+        isOtsBehindOver = true;
+      }
+    }
+  }
+
   const toPos = basePos.clone();
+  let toFov = fov;
+  let moveCurve = 'smooth';
 
   if (move === 'push') {
-    toPos.lerp(anchor, 0.14);
+    if (isOtsBehindOver) {
+      toPos.lerp(anchor, 0.14).add(right.clone().multiplyScalar(0.10 * sideSign));
+      toFov = fov - 6;
+    } else {
+      toPos.lerp(anchor, 0.38);
+      toFov = fov - 4;
+    }
   } else if (move === 'pull') {
-    toPos.add(baseDir.clone().multiplyScalar(0.18));
+    toPos.add(baseDir.clone().multiplyScalar(0.42));
+    toFov = fov + 4;
   } else if (move === 'pan') {
-    toPos.add(right.clone().multiplyScalar(0.28 * sideSign));
+    toPos.add(right.clone().multiplyScalar(0.65 * sideSign));
   } else if (move === 'whip') {
-    basePos.add(right.clone().multiplyScalar(0.85 * sideSign));
+    basePos.add(right.clone().multiplyScalar(1.25 * sideSign));
+    moveCurve = 'whip';
+  } else if (move === 'snap') {
+    if (isOtsBehindOver) {
+      toPos.lerp(anchor, 0.14).add(right.clone().multiplyScalar(0.10 * sideSign));
+      toFov = fov - 6;
+    } else {
+      toPos.lerp(anchor, 0.32);
+      toFov = fov - 5;
+    }
+    moveCurve = 'snap';
   }
 
   return {
     from: { pos: [basePos.x, basePos.y, basePos.z], target: [anchor.x, anchor.y, anchor.z], fov },
-    to: { pos: [toPos.x, toPos.y, toPos.z], target: [anchor.x, anchor.y, anchor.z], fov },
+    to: { pos: [toPos.x, toPos.y, toPos.z], target: [anchor.x, anchor.y, anchor.z], fov: toFov },
     tilt: camSpec.tilt ?? 0,
+    moveCurve,
+    targetActorId: targetActor?.id || null,
   };
+}
+
+function evalMoveProgress(u, localT, moveCurve) {
+  if (moveCurve === 'snap') {
+    const raw = Math.max(0, Math.min(1, localT / 0.20));
+    const r = raw - 1;
+    return 1 + 2.1 * r * r * r + 1.1 * r * r;
+  }
+  if (moveCurve === 'whip') {
+    const raw = Math.max(0, Math.min(1, localT / 0.28));
+    return 1 - Math.pow(1 - raw, 3);
+  }
+  return u * u * (3 - 2 * u);
 }
 
 function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
@@ -252,11 +333,15 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
   let prevCamSpec = camRoot;
   let beatBlendU = 1;
   let beatShake = null;
+  let activeStartSec = cut.startSec;
+  let prevStartSec = cut.startSec;
 
   for (const { b, t } of beats) {
     if (tSec + 1e-4 < t) break;
     prevCamSpec = activeCamSpec;
+    prevStartSec = activeStartSec;
     activeCamSpec = { ...camRoot, ...b };
+    activeStartSec = t;
     if (b.cut) {
       beatBlendU = 1;
     } else {
@@ -272,45 +357,70 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
   const epCur = resolvePresetCameraEndpoints(activeCamSpec, inst, activeSpecs);
   const epPrev = resolvePresetCameraEndpoints(prevCamSpec, inst, activeSpecs);
 
-  const s = u * u * (3 - 2 * u);
-  const interpEp = (ep) => ({
-    fov: ep.from.fov + (ep.to.fov - ep.from.fov) * s,
-    pos: [
-      ep.from.pos[0] + (ep.to.pos[0] - ep.from.pos[0]) * s,
-      ep.from.pos[1] + (ep.to.pos[1] - ep.from.pos[1]) * s,
-      ep.from.pos[2] + (ep.to.pos[2] - ep.from.pos[2]) * s,
-    ],
-    target: [
-      ep.from.target[0] + (ep.to.target[0] - ep.from.target[0]) * s,
-      ep.from.target[1] + (ep.to.target[1] - ep.from.target[1]) * s,
-      ep.from.target[2] + (ep.to.target[2] - ep.from.target[2]) * s,
-    ],
-    tilt: ep.tilt ?? 0,
-  });
+  const interpEp = (ep, localT) => {
+    const s = evalMoveProgress(u, localT, ep.moveCurve);
+    return {
+      fov: ep.from.fov + (ep.to.fov - ep.from.fov) * s,
+      pos: [
+        ep.from.pos[0] + (ep.to.pos[0] - ep.from.pos[0]) * s,
+        ep.from.pos[1] + (ep.to.pos[1] - ep.from.pos[1]) * s,
+        ep.from.pos[2] + (ep.to.pos[2] - ep.from.pos[2]) * s,
+      ],
+      target: [
+        ep.from.target[0] + (ep.to.target[0] - ep.from.target[0]) * s,
+        ep.from.target[1] + (ep.to.target[1] - ep.from.target[1]) * s,
+        ep.from.target[2] + (ep.to.target[2] - ep.from.target[2]) * s,
+      ],
+      tilt: ep.tilt ?? 0,
+    };
+  };
 
-  const cA = interpEp(epPrev);
-  const cB = interpEp(epCur);
+  const cA = interpEp(epPrev, Math.max(0, tSec - prevStartSec));
+  const cB = interpEp(epCur, Math.max(0, tSec - activeStartSec));
   const b = beatBlendU;
 
   const [sx, sy, sz] = getCameraShakeOffset(cut.vfx, tSec, beatShake);
+  const useHandheld =
+    activeCamSpec.handheld !== false &&
+    (activeCamSpec.handheld === true || activeCamSpec.cam === 'close' || activeCamSpec.cam === 'ots');
+  const [hx, hy, hRoll] = useHandheld
+    ? getHandheldDriftOffset(tSec, typeof activeCamSpec.handheld === 'number' ? activeCamSpec.handheld : 1.0)
+    : [0, 0, 0];
+
   camera.fov = cA.fov + (cB.fov - cA.fov) * b;
   camera.aspect = RW / RH;
   camera.updateProjectionMatrix();
   camera.position.set(
-    cA.pos[0] + (cB.pos[0] - cA.pos[0]) * b + sx,
-    cA.pos[1] + (cB.pos[1] - cA.pos[1]) * b + sy,
+    cA.pos[0] + (cB.pos[0] - cA.pos[0]) * b + sx + hx,
+    cA.pos[1] + (cB.pos[1] - cA.pos[1]) * b + sy + hy,
     cA.pos[2] + (cB.pos[2] - cA.pos[2]) * b + sz
   );
-  camera.lookAt(
+  const lookTarget = new THREE.Vector3(
     cA.target[0] + (cB.target[0] - cA.target[0]) * b,
     cA.target[1] + (cB.target[1] - cA.target[1]) * b,
     cA.target[2] + (cB.target[2] - cA.target[2]) * b
   );
-  const tiltDeg = cA.tilt + (cB.tilt - cA.tilt) * b;
+  camera.lookAt(lookTarget);
+
+  const tiltDeg = cA.tilt + (cB.tilt - cA.tilt) * b + hRoll;
   if (Math.abs(tiltDeg) > 0.01) {
     camera.rotateZ(THREE.MathUtils.degToRad(tiltDeg));
   }
   camera.updateMatrixWorld(true);
+
+  // Headroom safety guard for preset cameras: keep top of head inside frame
+  if (!activeCamSpec.from && epCur.targetActorId && ACTORS[epCur.targetActorId]) {
+    const headTop = getHeadWorld(ACTORS[epCur.targetActorId]).add(new THREE.Vector3(0, 0.20, 0));
+    const ndc = headTop.project(camera);
+    if (ndc.y > 0.84) {
+      lookTarget.y += (ndc.y - 0.80) * 0.35;
+      camera.lookAt(lookTarget);
+      if (Math.abs(tiltDeg) > 0.01) {
+        camera.rotateZ(THREE.MathUtils.degToRad(tiltDeg));
+      }
+      camera.updateMatrixWorld(true);
+    }
+  }
   return activeCamSpec;
 }
 
@@ -419,7 +529,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   ]);
 
   for (let ai = 0; ai < activeActors.length; ai++) {
-    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec } = activeActors[ai];
+    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec, lastBeatSec, beatIndex } = activeActors[ai];
     const action = sp.action || 'stand';
     let rightArmBusy = !!(sp.report || sp.heldPiece);
     let isSeated = false;
@@ -575,6 +685,14 @@ function evaluateEpisodeAtFrame(frameIdx) {
       skipHands: rightArmBusy || !!sp.handL || !!sp.handR,
     });
 
+    if (lastBeatSec !== null && tSec - lastBeatSec <= 0.38) {
+      applyBeatRecoil(actor, tSec - lastBeatSec, {
+        intensity: sp.beatRecoil ?? 1.0,
+        isSeated,
+        direction: beatIndex % 2 === 0 ? 1 : -1,
+      });
+    }
+
     if (sp.handL) applyHandPreset(actor, 'left', sp.handL);
     if (sp.handR) applyHandPreset(actor, 'right', sp.handR);
 
@@ -699,7 +817,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
   }
 
   for (let ai = 0; ai < activeActors.length; ai++) {
-    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec } = activeActors[ai];
+    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec, lastBeatSec, beatIndex } = activeActors[ai];
     const action = sp.action || 'stand';
     const pos = sp.pos || [0, 0, 0];
     const yaw = sp.yaw ?? 0;
@@ -801,6 +919,9 @@ function renderFrameToOutCanvas(frameIdx) {
   octx.clearRect(0, 0, MW, MH);
   octx.drawImage(glCanvas, 0, 0, MW, MH);
 
+  const fgKind = cut.foreground ?? (camType === 'deep' ? 'doorframe' : 'none');
+  drawForegroundDepth2D(octx, fgKind, preU, MW, MH);
+
   // Screen-space 2D character accents (eliminates hair clipping)
   drawCharacterFx2D(octx, activeActors, camera, tSec, MW, MH);
 
@@ -866,6 +987,12 @@ window.renderEpisodeBoard = function () {
         minCharacterHeightFrac: 0.14,
         minFacingDot: -0.35,
       });
+      const headTop = getHeadWorld(ACTORS[cut.subject]).add(new THREE.Vector3(0, 0.18, 0));
+      const ndc = headTop.project(camera);
+      if (ndc.y > 0.94 || ndc.y < -0.95) {
+        qa.issues.push({ code: 'HEAD_CROPPED', severity: 'error' });
+        qa.ok = false;
+      }
     }
     qaResults.push({
       id: cut.id,

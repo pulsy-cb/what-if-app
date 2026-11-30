@@ -3,36 +3,41 @@ import { naturalBlinks } from '../vendor/text-to-vrma/facialPerformance.js';
 const ALL_PRESETS = [
   'happy', 'angry', 'sad', 'relaxed', 'surprised', 'neutral',
   'star_eyes', 'cat_smile',
-  'blink', 'aa', 'ih', 'ou', 'ee', 'oh',
+  'blink', 'blinkLeft', 'blinkRight', 'aa', 'ih', 'ou', 'ee', 'oh',
   'lookUp', 'lookDown', 'lookLeft', 'lookRight',
 ];
 
-const EMOTION_RECIPES = {
+export const EMOTION_RECIPES = {
   neutral: { neutral: 0.0 },
-  happy: { happy: 0.78 },
-  happy_star: { happy: 0.35, surprised: 0.10 },
-  laugh: { happy: 0.96, aa: 0.25 },
-  smile: { happy: 0.45 },
-  smug: { happy: 0.34, relaxed: 0.38 },
-  cool: { relaxed: 0.58, happy: 0.18 },
-  determined: { angry: 0.48, relaxed: 0.12 },
-  angry: { angry: 0.85 },
-  furious: { angry: 1.0, surprised: 0.22 },
-  annoyed: { angry: 0.52, sad: 0.16 },
-  disgust: { angry: 0.48, sad: 0.32 },
-  sad: { sad: 0.78 },
-  cry: { sad: 0.98, blink: 0.35 },
-  surprised: { surprised: 0.88 },
-  shock: { surprised: 0.92 },
-  scared: { sad: 0.42, surprised: 0.48 },
-  terrified: { sad: 0.55, surprised: 0.88 },
-  fear: { sad: 0.45, surprised: 0.38 },
-  worried: { sad: 0.44, angry: 0.18 },
-  shy: { happy: 0.26, sad: 0.18, relaxed: 0.22 },
-  oops: { surprised: 0.42, happy: 0.22 },
-  dizzy: { surprised: 0.28, sad: 0.26, relaxed: 0.30 },
-  tired: { relaxed: 0.65, sad: 0.28, blink: 0.32 },
-  relaxed: { relaxed: 0.62 },
+  happy: { happy: 0.92 },
+  happy_star: { happy: 0.55, surprised: 0.18 },
+  laugh: { happy: 0.96 },
+  smile: { happy: 0.65 },
+  smug: { happy: 0.52, relaxed: 0.45 },
+  cool: { relaxed: 0.68, happy: 0.28 },
+  determined: { angry: 0.68, relaxed: 0.14 },
+  angry: { angry: 0.96 },
+  furious: { angry: 1.0, surprised: 0.32 },
+  annoyed: { angry: 0.68, sad: 0.22 },
+  disgust: { angry: 0.68, sad: 0.46 },
+  sad: { sad: 0.90 },
+  cry: { sad: 1.0, blink: 0.38 },
+  surprised: { surprised: 0.96 },
+  shock: { surprised: 1.0 },
+  scared: { sad: 0.55, surprised: 0.72 },
+  terrified: { sad: 0.65, surprised: 0.96 },
+  fear: { sad: 0.58, surprised: 0.58 },
+  worried: { sad: 0.68, angry: 0.28 },
+  shy: { happy: 0.42, sad: 0.28, relaxed: 0.25 },
+  oops: { surprised: 0.62, happy: 0.30 },
+  dizzy: { surprised: 0.42, sad: 0.36, relaxed: 0.34 },
+  tired: { relaxed: 0.72, sad: 0.38, blink: 0.34 },
+  relaxed: { relaxed: 0.68 },
+  cat_smile: { cat_smile: 0.95 },
+  playful: { cat_smile: 0.85, happy: 0.25 },
+  wink_l: { blinkLeft: 1.0, happy: 0.45 },
+  wink_r: { blinkRight: 1.0, happy: 0.45 },
+  wink: { blinkLeft: 1.0, happy: 0.45 },
 };
 
 function smoothstep(edge0, edge1, x) {
@@ -131,7 +136,10 @@ export function createFacialTrack({
 
   const blinkKeys = naturalBlinks(duration, {
     seed,
-    suppressAt: (t) => (emotionAt(t).surprised || 0) > 0.45,
+    suppressAt: (t) => {
+      const e = emotionAt(t);
+      return (e.surprised || 0) > 0.45 || (e.blinkLeft || 0) > 0.3 || (e.blinkRight || 0) > 0.3;
+    },
   });
 
   const { mouthTracks, mySpans } = buildStrictDialogueLipSync(words, dialogueSpans, actorId);
@@ -152,9 +160,9 @@ export function createFacialTrack({
       let swapBlink = 0;
       if (overrideEmotion && overrideEmotion.emotion) {
         const dt = Math.max(0, tSec - (overrideEmotion.sinceSec ?? tSec));
-        const ramp = smoothstep(0, 0.10, dt);
-        if (dt >= 0 && dt < 0.10) {
-          swapBlink = Math.sin((dt / 0.10) * Math.PI) * 0.75;
+        const ramp = smoothstep(0, 0.07, dt);
+        if (dt >= 0 && dt < 0.07) {
+          swapBlink = Math.sin((dt / 0.07) * Math.PI) * 0.75;
         }
         const ovRecipe = EMOTION_RECIPES[overrideEmotion.emotion] || { [overrideEmotion.emotion]: 0.8 };
         const ovInt = overrideEmotion.intensity ?? 1.0;
@@ -170,7 +178,8 @@ export function createFacialTrack({
         try { em.setValue(k, Math.min(1, v)); } catch {}
       }
 
-      const blinkW = Math.max(evalKeys(blinkKeys, tSec), swapBlink, emo.blink || 0);
+      const isWinking = (emo.blinkLeft || 0) > 0.3 || (emo.blinkRight || 0) > 0.3;
+      const blinkW = isWinking ? 0 : Math.max(evalKeys(blinkKeys, tSec), swapBlink, emo.blink || 0);
       if (blinkW > 0.001) {
         try { em.setValue('blink', Math.min(1, blinkW)); } catch {}
       }
