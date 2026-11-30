@@ -14,6 +14,6 @@ services:
       - "127.0.0.1:3105:3105"
     volumes:
       - .:/app/studio-3d
-      - ../../../data/characters:/app/data/characters:ro
-      - ../../../data/episodes-3d:/app/data/episodes-3d
+      - ${STUDIO3D_HOST_DATA_DIR:-../data}/characters:/app/data/characters:ro
+      - ${STUDIO3D_HOST_DATA_DIR:-../data}/episodes-3d:/app/data/episodes-3d
     restart: unless-stopped

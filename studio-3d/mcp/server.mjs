@@ -4,33 +4,30 @@
  *
  * Strictly isolated from the 2D `whatif-studio` container (port 3000):
  *   - Uses local VRoid Character Studio API (http://127.0.0.1:8787)
- *   - Uses local Nouveau :8005 API (http://127.0.0.1:8005) via existing pipeline/nouveau_client.py
+ *   - Uses the configured Nouveau API and the existing 2D source and voice pipeline
  *   - Compiles Polyfork .mjs sets + Rapier3D physics + A* NavMesh + Smart Sockets
  *   - Renders QA boards & -14 LUFS mastered videos on Modal GPU T4 (modal_t4_render.py)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { searchPolyforkLive } from '../src/polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
+import { buildEpisode } from '../build-episode.mjs';
+import { validateEpisodeTimeline } from '../validate-episode.mjs';
+import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
+import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
 const execFileAsync = promisify(execFile);
 
-const MCP_DIR = path.dirname(fileURLToPath(import.meta.url));
-const STUDIO_DIR = path.resolve(MCP_DIR, '..');
-const WORKTREE_ROOT = path.resolve(STUDIO_DIR, '..');
-const REPO_ROOT = path.resolve(WORKTREE_ROOT, '..', '..'); // /home/azy/Musique/2d/what-if-app
-const CHARS_DIR = path.join(REPO_ROOT, 'data', 'characters');
-const EPISODES_DIR = path.join(REPO_ROOT, 'data', 'episodes-3d');
-const ROOMS_LIB_DIR = path.join(REPO_ROOT, 'data', 'rooms-3d');
 const REVIEWS_3D_DIR = path.join(REPO_ROOT, 'data', '.reviews-3d');
 const PROJECTS_2D_DIR = path.join(REPO_ROOT, 'data', 'projects');
-const GESTURES_DIR = path.join(STUDIO_DIR, 'gestures');
 const POLYFORK_CATALOG_PATH = path.join(STUDIO_DIR, 'polyfork', 'catalog.json');
-const REVIEW_HMAC_SECRET = process.env.WHATIF_3D_REVIEW_SECRET || 'whatif-studio-3d-hmac-key-v1';
+const REVIEW_HMAC_SECRET = process.env.WHATIF_3D_REVIEW_SECRET;
+const PYTHON = process.env.WHATIF_3D_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 const VROID_API = (process.env.VROID_STUDIO_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 const NOUVEAU_API = (process.env.WHATIF_NOUVEAU_URL || 'http://127.0.0.1:8005').replace(/\/$/, '');
@@ -96,19 +93,56 @@ function getLocalFactoryIds() {
 }
 
 function computeEpisodeArtifactHash(epDir) {
-  const h = crypto.createHash('sha256');
-  for (const rel of ['episode_3d.json', 'scenes_compiled.json', path.join('out', 'board.png'), path.join('out', 'motion_strips.png')]) {
+  const files = new Map();
+  for (const rel of ['out/board.png', 'out/motion_strips.png', 'out/qa_summary.json', 'out/review-audio.wav']) {
     const fp = path.join(epDir, rel);
-    if (fs.existsSync(fp)) {
-      h.update(rel);
-      h.update(fs.readFileSync(fp));
-    }
+    if (fs.existsSync(fp)) files.set(rel, fp);
   }
-  return h.digest('hex');
+  return hashRenderFiles(files);
 }
 
 function signReviewVerdict(payload) {
+  if (!REVIEW_HMAC_SECRET) throw new Error('Set WHATIF_3D_REVIEW_SECRET before reviewing or rendering a master');
   return crypto.createHmac('sha256', REVIEW_HMAC_SECRET).update(JSON.stringify(payload)).digest('hex');
+}
+
+async function mixEpisodeAudio(epDir) {
+  if (!fs.existsSync(path.join(epDir, 'audio.wav'))) return null;
+  const { stdout } = await execFileAsync(
+    PYTHON,
+    [path.join(STUDIO_DIR, 'src', 'mix-episode-audio.py'), '--episode-dir', epDir, '--repo-root', REPO_ROOT],
+    { cwd: STUDIO_DIR, timeout: 120000 },
+  );
+  return JSON.parse(stdout.trim());
+}
+
+async function prepareNouveauVoice(slug, videoId, epDir, lang, aspect) {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'whatif-3d-source-'));
+  try {
+    const sourceDir = path.join(project, 'src', 'episodes', slug);
+    fs.mkdirSync(sourceDir, { recursive: true });
+    const sourcePath = path.join(sourceDir, 'episode.json');
+    fs.writeFileSync(sourcePath, JSON.stringify({ slug, lang, aspect, source: { videoId } }));
+    const options = {
+      cwd: project,
+      env: { ...process.env, WHATIF_NOUVEAU_URL: NOUVEAU_API, PYTHONIOENCODING: 'utf-8' },
+      timeout: 1200000,
+      maxBuffer: 5 * 1024 * 1024,
+    };
+    const pipelineDir = path.join(STUDIO_DIR, '..', 'pipeline');
+    await execFileAsync(PYTHON, [path.join(pipelineDir, 'source_import.py'), slug, '--video', videoId, '--apply'], options);
+    const { stdout } = await execFileAsync(PYTHON, [path.join(pipelineDir, 'voice_fish.py'), slug, '--video', videoId], options);
+    const line = stdout.split(/\r?\n/).findLast((text) => text.startsWith('RESULT_JSON:'));
+    const voice = line && JSON.parse(line.slice('RESULT_JSON:'.length));
+    if (!voice?.ok || !(voice.duration > 0)) throw new Error('2D pipeline did not provide aligned narration');
+    const sourceEpisode = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
+    const words = JSON.parse(fs.readFileSync(path.join(sourceDir, 'words.json'), 'utf8'));
+    const audioPath = path.join(epDir, 'audio.wav');
+    fs.copyFileSync(path.join(project, 'public', slug, 'voice.wav'), audioPath);
+    return { sourceEpisode, words, audioPath, durationSec: voice.duration };
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 }
 
 function deepMerge(base, patch) {
@@ -317,7 +351,8 @@ const TOOLS = [
         aspect: { type: 'string', enum: ['9:16', '16:9'], description: 'Aspect ratio (default "9:16").' },
         fromProject: { type: 'string', description: 'Import words.json & voice.wav from data/projects/<fromProject>.' },
         maxSec: { type: 'number', description: 'Optional trim duration in seconds when importing audio/words.' },
-        videoId: { type: 'string', description: 'Optional :8005 video ID to fetch proposal/audio/words via Nouveau API.' },
+        videoId: { type: 'string', description: 'Optional :8005 video ID.' },
+        prepareVoice: { type: 'boolean', description: 'With videoId, import the selected proposal and prepare aligned audio through the 2D pipeline.' },
         script: { type: 'string', description: 'Standalone script text (when not importing fromProject/videoId).' },
       },
       required: ['slug'],
@@ -391,8 +426,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        frames: { type: 'integer', description: 'Optional frame count override (0 = auto from durationSec * fps).' },
-        force: { type: 'boolean', description: 'Bypass Reviewer/QA gate if true (default false).' },
+        frames: { type: 'integer', description: 'Preview frame limit (0 = full duration).' },
+        preview: { type: 'boolean', description: 'Export a working preview separate from the reviewed master.' },
       },
       required: ['slug'],
       additionalProperties: false,
@@ -501,7 +536,7 @@ async function handleTool(name, args = {}) {
       { cwd: STUDIO_DIR, timeout: 120000 }
     );
     const compiled = JSON.parse(compOut.trim());
-    await execFileAsync('npm', ['run', 'build:inspector'], { cwd: STUDIO_DIR, timeout: 60000 });
+    await buildEpisode(inspectDir, { inspector: true });
     const { stdout: modOut } = await execFileAsync(
       'modal',
       ['run', 'modal_t4_render.py', '--mode', 'room-inspect', '--episode-dir', inspectDir, '--room-name', rName],
@@ -813,56 +848,84 @@ async function handleTool(name, args = {}) {
     let audioPath = null;
     let durationSec = 18.0;
     let lang = args.lang || 'fr';
+    let title = args.title;
+    let aspect = args.aspect;
     let script = args.script || '';
+    let source = null;
 
     if (args.fromProject) {
-      const projRoot = path.join(PROJECTS_2D_DIR, args.fromProject);
-      const srcWords = path.join(projRoot, 'src', 'episodes', args.fromProject, 'words.json');
-      const srcAudio = path.join(projRoot, 'public', args.fromProject, 'voice.wav');
-      if (!fs.existsSync(srcWords)) throw new Error(`words.json not found in ${srcWords}`);
+      const projectSlug = String(args.fromProject).trim().toLowerCase();
+      if (!CLEAN_SLUG_RE.test(projectSlug)) throw new Error(`Invalid 2D project slug: ${projectSlug}`);
+      const projectRoots = [
+        path.join(PROJECTS_2D_DIR, projectSlug),
+        path.join(REPO_ROOT, 'data', projectSlug, 'projet'),
+      ];
+      const episodeIn = (root) => path.join(root, 'src', 'episodes', projectSlug);
+      const projRoot = projectRoots.find((root) => fs.existsSync(path.join(episodeIn(root), 'words.json')));
+      if (!projRoot) throw new Error(`words.json not found for 2D project "${projectSlug}"`);
+      const sourceEpisodeDir = episodeIn(projRoot);
+      const srcWords = path.join(sourceEpisodeDir, 'words.json');
+      const srcAudio = path.join(projRoot, 'public', projectSlug, 'voice.wav');
+      if (!fs.existsSync(srcAudio)) throw new Error(`voice.wav not found in ${srcAudio}`);
+      const sourceEpisode = readJsonSafe(path.join(sourceEpisodeDir, 'episode.json'), {});
+      const timeline = readJsonSafe(path.join(sourceEpisodeDir, 'timeline.json'), {});
+      source = sourceEpisode.source || null;
+      const timelineDuration = timeline.fps > 0 && timeline.total > 0 ? timeline.total / timeline.fps : null;
       const allWords = JSON.parse(fs.readFileSync(srcWords, 'utf8'));
-      const maxSec = args.maxSec ? Number(args.maxSec) : Infinity;
-      words = allWords.filter((w) => w.s < maxSec);
-      durationSec = Number.isFinite(maxSec) ? maxSec : (words.length ? +(words[words.length - 1].e + 0.3).toFixed(2) : 18.0);
+      const maxSec = args.maxSec == null ? Infinity : Number(args.maxSec);
+      if (args.maxSec != null && (!Number.isFinite(maxSec) || maxSec <= 0)) {
+        throw new Error('maxSec must be a positive finite number');
+      }
+      const sourceDuration = timelineDuration ?? (allWords.length ? allWords.at(-1).e + 0.3 : 18.0);
+      durationSec = Math.min(maxSec, sourceDuration);
+      words = allWords.filter((w) => w.s < durationSec).map((w) => ({ ...w, e: Math.min(w.e, durationSec) }));
+      lang = args.lang || sourceEpisode.lang || lang;
+      title ||= timeline.title;
+      aspect ||= sourceEpisode.aspect;
       fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify(words, null, 2));
 
-      if (fs.existsSync(srcAudio)) {
-        audioPath = path.join(epDir, 'audio.wav');
-        if (Number.isFinite(maxSec)) {
-          await execFileAsync('ffmpeg', ['-y', '-v', 'error', '-i', srcAudio, '-t', String(maxSec), '-c:a', 'pcm_s16le', audioPath]);
-        } else {
-          fs.copyFileSync(srcAudio, audioPath);
-        }
+      audioPath = path.join(epDir, 'audio.wav');
+      if (maxSec < sourceDuration) {
+        await execFileAsync('ffmpeg', ['-y', '-v', 'error', '-i', srcAudio, '-t', String(maxSec), '-c:a', 'pcm_s16le', audioPath]);
+      } else {
+        fs.copyFileSync(srcAudio, audioPath);
       }
-      script = words.map((w) => `${w.w}${w.p || ''}`).join(' ');
+      script = sourceEpisode.script || words.map((w) => `${w.w}${w.p || ''}`).join(' ');
+      if (timelineDuration) fs.copyFileSync(path.join(sourceEpisodeDir, 'timeline.json'), path.join(epDir, 'source_timeline.json'));
     } else if (args.videoId) {
-      const pyCode = `
-import json, sys
-sys.path.insert(0, ${JSON.stringify(path.join(WORKTREE_ROOT, 'pipeline'))})
-from nouveau_client import Nouveau
-nv = Nouveau(${JSON.stringify(NOUVEAU_API)})
-vid = nv.video(${JSON.stringify(args.videoId)})
-print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
-`;
-      const { stdout } = await execFileAsync('python3', ['-c', pyCode], { timeout: 30000 });
-      const info = JSON.parse(stdout.trim());
+      const video = await fetchJson(`${NOUVEAU_API}/api/videos/${encodeURIComponent(args.videoId)}`);
+      const info = { ok: true, title: video.title, video };
       fs.writeFileSync(path.join(epDir, 'source_nouveau.json'), JSON.stringify(info, null, 2));
-      script = info.video?.translation_text || info.video?.proposal || script;
-      fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify([], null, 2));
+      title ||= video.title;
+      if (args.prepareVoice) {
+        const prepared = await prepareNouveauVoice(slug, args.videoId, epDir, lang, aspect || '9:16');
+        const sourceEpisode = prepared.sourceEpisode;
+        source = sourceEpisode.source || null;
+        lang = sourceEpisode.lang || lang;
+        script = sourceEpisode.script || script;
+        words = prepared.words;
+        audioPath = prepared.audioPath;
+        durationSec = prepared.durationSec;
+      } else {
+        script = video.translation_text || video.proposal || script;
+      }
+      fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify(words, null, 2));
     } else {
       fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify([], null, 2));
     }
 
     const meta = {
       slug,
-      title: args.title || slug,
+      title: title || slug,
       lang,
-      aspect: args.aspect || '9:16',
+      aspect: aspect || '9:16',
       durationSec,
       wordCount: words.length,
       hasAudio: !!audioPath,
       videoId: args.videoId || null,
       fromProject: args.fromProject || null,
+      script,
+      source,
     };
     fs.writeFileSync(path.join(epDir, 'meta.json'), JSON.stringify(meta, null, 2));
     return {
@@ -884,8 +947,8 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     const cliArgs = [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', epDir];
     if (args.frames) cliArgs.push('--frames', String(args.frames));
     const { stdout } = await execFileAsync('node', cliArgs, { cwd: STUDIO_DIR, timeout: 120000 });
-    await execFileAsync('npm', ['run', 'build:episode'], { cwd: STUDIO_DIR, timeout: 60000 });
-    return JSON.parse(stdout.trim());
+    const bundlePath = await buildEpisode(epDir);
+    return { ...JSON.parse(stdout.trim()), bundlePath, previewPath: `/preview/${slug}/` };
   }
 
   if (name === 'studio3d_write_episode') {
@@ -903,39 +966,16 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     const castIds = new Set();
     for (const c of (ep.cast || [])) {
       if (!c.id || !c.vrmFile) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
-      const vp = path.join(CHARS_DIR, c.vrmFile);
-      if (!fs.existsSync(vp)) throw new Error(`VRM file not found: ${c.vrmFile}`);
+      const vp = resolveInside(CHARS_DIR, c.vrmFile);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
+      if (castIds.has(c.id)) throw new Error(`Duplicate cast id: ${c.id}`);
       castIds.add(c.id);
     }
     for (const sp of (ep.dialogueSpans || [])) {
       if (!castIds.has(sp.speaker)) throw new Error(`dialogueSpan speaker "${sp.speaker}" not in cast`);
     }
-    const gestureExists = (gName) => {
-      if (!gName) return true;
-      const clean = String(gName).replace(/^\/+/, '');
-      const candidates = [
-        path.join(GESTURES_DIR, `${clean}.vrma`),
-        path.join(GESTURES_DIR, 'external', `${clean}.vrma`),
-        path.join(GESTURES_DIR, 'external', `${clean}.glb`),
-        path.join(GESTURES_DIR, clean),
-      ];
-      return candidates.some((p) => fs.existsSync(p));
-    };
-
-    for (const cut of (ep.cuts || [])) {
-      if (!scenes[cut.room]) throw new Error(`Cut ${cut.id} references unknown room "${cut.room}"`);
-      for (const a of (cut.actors || [])) {
-        if (!castIds.has(a.id)) throw new Error(`Cut ${cut.id} references unknown actor "${a.id}"`);
-        if (a.gesture && !gestureExists(a.gesture)) {
-          throw new Error(`Cut ${cut.id} references unknown gesture "${a.gesture}"`);
-        }
-        for (const b of (a.beats || [])) {
-          if (b.gesture && !gestureExists(b.gesture)) {
-            throw new Error(`Cut ${cut.id} beat references unknown gesture "${b.gesture}"`);
-          }
-        }
-      }
-    }
+    const words = readJsonSafe(path.join(epDir, 'words.json'), []);
+    validateEpisodeTimeline(ep, scenes, words, castIds);
     const finalEp = { ...ep, slug, outlineMode: ep.outlineMode || 'native' };
     const epPath = path.join(epDir, 'episode_3d.json');
     fs.writeFileSync(epPath, JSON.stringify(finalEp, null, 2));
@@ -955,24 +995,38 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     if (!fs.existsSync(path.join(epDir, 'episode_3d.json'))) {
       throw new Error('episode_3d.json missing — call studio3d_write_episode first');
     }
-    if (!fs.existsSync(path.join(STUDIO_DIR, 'dist', 'episode-runtime.js'))) {
-      await execFileAsync('npm', ['run', 'build:episode'], { cwd: STUDIO_DIR, timeout: 60000 });
+    await buildEpisode(epDir);
+    const snapshot = createRenderSnapshot(epDir);
+    try {
+      const mix = await mixEpisodeAudio(snapshot.root);
+      const { stdout } = await execFileAsync(
+        'modal',
+        ['run', 'modal_t4_render.py', '--mode', 'episode-board', '--episode-dir', snapshot.root],
+        { cwd: STUDIO_DIR, timeout: 300000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (hashRenderFiles(episodeRenderFiles(epDir)) !== snapshot.hash) throw new Error('Render inputs changed while making the board');
+      const from = path.join(snapshot.root, 'out');
+      const out = path.join(epDir, 'out');
+      fs.mkdirSync(out, { recursive: true });
+      const qa = { ...JSON.parse(fs.readFileSync(path.join(from, 'qa_summary.json'), 'utf8')), inputHash: snapshot.hash };
+      qa.board_path = path.join(out, 'board.png');
+      const msPath = path.join(out, 'motion_strips.png');
+      fs.copyFileSync(path.join(from, 'board.png'), qa.board_path);
+      if (fs.existsSync(path.join(from, 'motion_strips.png'))) {
+        fs.copyFileSync(path.join(from, 'motion_strips.png'), msPath);
+        qa.motion_strips_path = msPath;
+      } else {
+        fs.rmSync(msPath, { force: true });
+      }
+      const reviewedAudio = path.join(out, 'review-audio.wav');
+      if (mix?.out) fs.copyFileSync(mix.out, reviewedAudio);
+      else fs.rmSync(reviewedAudio, { force: true });
+      if (mix) qa.audioMix = { ...mix, out: reviewedAudio };
+      fs.writeFileSync(path.join(out, 'qa_summary.json'), JSON.stringify(qa, null, 2));
+      return { ok: true, qaSummary: qa, boardPath: qa.board_path, motionStripsPath: qa.motion_strips_path, logTail: stdout.slice(-600) };
+    } finally {
+      snapshot.dispose();
     }
-    const { stdout } = await execFileAsync(
-      'modal',
-      ['run', 'modal_t4_render.py', '--mode', 'episode-board', '--episode-dir', epDir],
-      { cwd: STUDIO_DIR, timeout: 300000, maxBuffer: 10 * 1024 * 1024 }
-    );
-    const qaPath = path.join(epDir, 'out', 'qa_summary.json');
-    const qa = readJsonSafe(qaPath, {});
-    const msPath = path.join(epDir, 'out', 'motion_strips.png');
-    return {
-      ok: true,
-      qaSummary: qa,
-      boardPath: path.join(epDir, 'out', 'board.png'),
-      ...(fs.existsSync(msPath) ? { motionStripsPath: msPath } : {}),
-      logTail: stdout.slice(-600),
-    };
   }
 
   if (name === 'studio3d_request_review') {
@@ -987,13 +1041,17 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     if (!ep || !scenes || !qa || !fs.existsSync(boardPath)) {
       throw new Error('Missing episode_3d.json, scenes_compiled.json, or out/board.png — run studio3d_render_board first');
     }
+    if (!REVIEW_HMAC_SECRET) throw new Error('Set WHATIF_3D_REVIEW_SECRET before requesting a review');
+    const inputHash = hashRenderFiles(episodeRenderFiles(epDir));
+    if (qa.inputHash !== inputHash) throw new Error('Board is stale; run studio3d_render_board again');
+    const artifactHash = computeEpisodeArtifactHash(epDir);
 
     const blocking = [];
     const warnings = [];
     if ((qa.unauthorizedMouthFrames || 0) > 0) {
       blocking.push(`LIP_SYNC_LEAK: ${qa.unauthorizedMouthFrames} unauthorized narrator mouth frames`);
     }
-    if ((qa.passCount ?? 0) < (qa.total ?? 1)) {
+    if (!Number.isInteger(qa.passCount) || qa.total !== (ep.cuts || []).length || qa.passCount < qa.total || qa.errors?.length) {
       blocking.push(`DIRECTOR_QA_FAILED: ${qa.passCount}/${qa.total} cuts passed`);
     }
     for (const [rName, rData] of Object.entries(scenes)) {
@@ -1087,6 +1145,16 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     // Optional independent LLM Vision review (Gemini / OpenAI / Anthropic)
     let visionReviewUsed = false;
     let shotFeedback = [];
+    function recordVisionReview(parsed) {
+      if (typeof parsed?.pass !== 'boolean' || !Array.isArray(parsed.blocking) || !Array.isArray(parsed.warnings)) {
+        throw new Error('Vision reviewer returned an invalid verdict');
+      }
+      visionReviewUsed = true;
+      if (!parsed.pass && !parsed.blocking.length) blocking.push('VISION: reviewer rejected the episode');
+      blocking.push(...parsed.blocking.map((x) => `VISION: ${x}`));
+      warnings.push(...parsed.warnings.map((x) => `VISION: ${x}`));
+      if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
+    }
     const geminiKey = process.env.GEMINI_API_KEY || '';
     const openaiKey = process.env.OPENAI_API_KEY || '';
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
@@ -1112,11 +1180,7 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
           45000
         );
         const rawTxt = gResp?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const parsed = JSON.parse(rawTxt);
-        visionReviewUsed = true;
-        if (Array.isArray(parsed.blocking)) blocking.push(...parsed.blocking.map((s) => `VISION: ${s}`));
-        if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings.map((s) => `VISION: ${s}`));
-        if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
+        recordVisionReview(JSON.parse(rawTxt));
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
@@ -1146,18 +1210,17 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
           45000
         );
         const rawTxt = oResp?.choices?.[0]?.message?.content || '';
-        const parsed = JSON.parse(rawTxt);
-        visionReviewUsed = true;
-        if (Array.isArray(parsed.blocking)) blocking.push(...parsed.blocking.map((s) => `VISION: ${s}`));
-        if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings.map((s) => `VISION: ${s}`));
-        if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
+        recordVisionReview(JSON.parse(rawTxt));
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
     }
 
+    if (!visionReviewUsed) blocking.push('VISION_REVIEW_REQUIRED: configure a supported vision reviewer and retry');
+    if (inputHash !== hashRenderFiles(episodeRenderFiles(epDir)) || artifactHash !== computeEpisodeArtifactHash(epDir)) {
+      throw new Error('Episode or board changed during review; run the board and review again');
+    }
     const pass = blocking.length === 0;
-    const artifactHash = computeEpisodeArtifactHash(epDir);
     const payload = {
       slug,
       pass,
@@ -1165,6 +1228,7 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
       warnings,
       shotFeedback,
       visionReviewUsed,
+      inputHash,
       artifactHash,
       qaPassCount: qa.passCount,
       qaTotal: qa.total,
@@ -1180,57 +1244,55 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
 
   if (name === 'studio3d_render_video') {
     const slug = String(args.slug || '').trim().toLowerCase();
-    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error('Invalid episode slug: ' + slug);
+    if (args.force) throw new Error('Use preview:true to export a working preview');
+    const preview = args.preview === true;
+    if (!preview && args.frames) throw new Error('Frame overrides are only available for previews');
     const epDir = path.join(EPISODES_DIR, slug);
-    const qaPath = path.join(epDir, 'out', 'qa_summary.json');
-    if (!args.force) {
-      const verdictPath = path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`);
-      const verdict = readJsonSafe(verdictPath, null);
-      if (!verdict) {
-        throw new Error('Reviewer gate blocked: run studio3d_request_review first (or pass force=true)');
-      }
-      const { signature, ...payload } = verdict;
-      if (signReviewVerdict(payload) !== signature) {
-        throw new Error('Reviewer verdict HMAC signature mismatch');
-      }
-      if (!verdict.pass) {
-        throw new Error(`Reviewer verdict failed: ${JSON.stringify(verdict.blocking)}`);
-      }
-      if (computeEpisodeArtifactHash(epDir) !== verdict.artifactHash) {
-        throw new Error('Episode files modified after review — re-run studio3d_render_board + studio3d_request_review');
-      }
-      const qa = readJsonSafe(qaPath, null);
-      if (!qa || (qa.unauthorizedMouthFrames || 0) > 0 || qa.passCount < qa.total) {
-        throw new Error('QA board check failed');
-      }
-    }
-
-    // Mix voice + SFX if episode_3d.json specifies sfx[]
-    let audioArg = '';
-    const epJson = readJsonSafe(path.join(epDir, 'episode_3d.json'), {});
-    if (fs.existsSync(path.join(epDir, 'audio.wav'))) {
-      if ((epJson.sfx || []).length > 0) {
-        const { stdout: mixOut } = await execFileAsync(
-          'python3',
-          [path.join(STUDIO_DIR, 'src', 'mix-episode-audio.py'), '--episode-dir', epDir, '--repo-root', REPO_ROOT],
-          { cwd: STUDIO_DIR, timeout: 60000 }
-        );
-        const mixRes = JSON.parse(mixOut.trim());
-        if (mixRes.out) audioArg = mixRes.out;
+    const input = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
+    if (input?.slug !== slug) throw new Error('Save this episode with studio3d_write_episode first');
+    if (preview) await buildEpisode(epDir);
+    const snapshot = createRenderSnapshot(epDir);
+    try {
+      const out = path.join(epDir, 'out');
+      const stagedOut = path.join(snapshot.root, 'out');
+      fs.mkdirSync(stagedOut, { recursive: true });
+      let audioArg;
+      if (preview) {
+        audioArg = (await mixEpisodeAudio(snapshot.root))?.out;
       } else {
-        audioArg = path.join(epDir, 'audio.wav');
+        const verdict = readJsonSafe(path.join(REVIEWS_3D_DIR, slug + '.verdict.json'), null);
+        if (!verdict) throw new Error('Run studio3d_render_board and studio3d_request_review first');
+        const { signature, ...payload } = verdict;
+        if (signReviewVerdict(payload) !== signature || verdict.slug !== slug) throw new Error('Reviewer verdict signature mismatch');
+        if (!verdict.pass || !verdict.visionReviewUsed) throw new Error('Reviewer verdict failed: ' + JSON.stringify(verdict.blocking));
+        for (const name of ['board.png', 'motion_strips.png', 'qa_summary.json', 'review-audio.wav']) {
+          const source = path.join(out, name);
+          if (fs.existsSync(source)) fs.copyFileSync(source, path.join(stagedOut, name));
+        }
+        if (snapshot.hash !== verdict.inputHash || computeEpisodeArtifactHash(snapshot.root) !== verdict.artifactHash) {
+          throw new Error('Render inputs or board changed after review; run the board and review again');
+        }
+        const stagedAudio = path.join(stagedOut, 'review-audio.wav');
+        if (fs.existsSync(path.join(snapshot.root, 'audio.wav')) && !fs.existsSync(stagedAudio)) throw new Error('Reviewed audio is missing');
+        if (fs.existsSync(stagedAudio)) audioArg = stagedAudio;
       }
+      const kind = preview ? 'preview' : 'final';
+      const mode = preview ? 'episode-preview' : 'episode-render';
+      const cliArgs = ['run', 'modal_t4_render.py', '--mode', mode, '--episode-dir', snapshot.root, '--frames', String(args.frames || 0)];
+      if (audioArg) cliArgs.push('--audio', audioArg);
+      const { stdout } = await execFileAsync('modal', cliArgs, { cwd: STUDIO_DIR, timeout: 900000, maxBuffer: 10 * 1024 * 1024 });
+      fs.mkdirSync(out, { recursive: true });
+      const filename = slug + '-' + kind + '.mp4';
+      const mp4Path = path.join(out, filename);
+      const report = JSON.parse(fs.readFileSync(path.join(stagedOut, 'render_report.json'), 'utf8'));
+      fs.copyFileSync(path.join(stagedOut, filename), mp4Path);
+      report.mp4_path = mp4Path;
+      fs.writeFileSync(path.join(out, preview ? 'preview_report.json' : 'render_report.json'), JSON.stringify(report, null, 2));
+      return { ok: true, report, logTail: stdout.slice(-600) };
+    } finally {
+      snapshot.dispose();
     }
-
-    const cliArgs = ['run', 'modal_t4_render.py', '--mode', 'episode-render', '--episode-dir', epDir, '--frames', String(args.frames || 0)];
-    if (audioArg) cliArgs.push('--audio', audioArg);
-    const { stdout } = await execFileAsync('modal', cliArgs, {
-      cwd: STUDIO_DIR,
-      timeout: 900000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    const report = readJsonSafe(path.join(epDir, 'out', 'render_report.json'), {});
-    return { ok: true, report, logTail: stdout.slice(-600) };
   }
 
   throw new Error(`Unknown tool: ${name}`);

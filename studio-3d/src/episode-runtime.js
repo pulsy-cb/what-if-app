@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { createOutlineComposer } from './stylize-25d.js';
 import { buildRoomInstance, applyRoomLighting, setRigPartAdditive } from './room-builder.js';
+import { createSetPiece } from './episode-set-pieces.js';
+import { handoverTrack } from './handover-track.js';
+import { sampleNavRoute } from './nav-route.js';
 import {
   loadVrmActor,
   sampleNavMeshPath,
   setRelaxedStandingPose,
   applySeatedOnChair,
   applyWalkingStep,
+  applyPlantedWalk,
   applyTalkingGestures,
   applyHeadLookAt,
   applyIdleMicroMotion,
@@ -24,6 +28,8 @@ import { loadVrmaGestureLibrary, applyVrmaGesture } from './vrma-gestures.js';
 import {
   solveCalibratedInteraction,
   solveCalibratedHandover,
+  poseHeldReport,
+  poseHeldPiece,
   solveDuoInteraction,
   attachHeldPropToHand,
   evaluatePropRelease,
@@ -53,6 +59,28 @@ let WORDS = [];
 const ROOMS = {};
 const ACTORS = {};
 const FACIALS = {};
+const DESK_REPORTS = new Map();
+const HELD_REPORTS = new Map();
+const CUT_PIECES = new Map();
+
+function createPaperReport() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 180;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#faf6e9';
+  ctx.fillRect(0, 0, 128, 180);
+  ctx.fillStyle = '#9c3b39';
+  ctx.fillRect(15, 23, 94, 10);
+  ctx.fillStyle = '#57504a';
+  for (const y of [52, 65, 78, 109, 122, 135]) ctx.fillRect(15, y, y === 78 ? 61 : 94, 3);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(
+    new THREE.BoxGeometry(0.21, 0.002, 0.297),
+    new THREE.MeshStandardMaterial({ map, roughness: 0.85 })
+  );
+}
 let GESTURES = {};
 let HAND_PHONE = null;
 let HAND_MUG = null;
@@ -99,9 +127,11 @@ function detachAllActors() {
 function findCutAtSec(tSec) {
   const cuts = EPISODE.cuts || [];
   for (const c of cuts) {
-    if (tSec >= c.startSec && tSec <= c.endSec + 1e-4) return c;
+    if (tSec >= c.startSec && tSec < c.endSec) return c;
   }
-  return cuts[cuts.length - 1];
+  const last = cuts.at(-1);
+  if (last && Math.abs(last.endSec - tSec) < 0.0001) return last;
+  throw new Error(`No cut covers ${tSec.toFixed(3)} s`);
 }
 
 function resolveBeatTime(beat, cutStartSec) {
@@ -120,7 +150,8 @@ function resolveBeatTime(beat, cutStartSec) {
 
 function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
   const merged = { ...baseSp };
-  let activeBeatStart = cutStartSec;
+  let actionStart = cutStartSec;
+  let gestureStart = cutStartSec;
   let emotionSinceSec = cutStartSec;
   let prevEmotion = baseSp.emotion;
 
@@ -131,7 +162,8 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
 
   for (const { b, t } of sorted) {
     if (tSec + 1e-4 < t) break;
-    activeBeatStart = t;
+    if (['action', 'phoneAction', 'holdPropId', 'seatItem', 'walkTo'].some((key) => Object.hasOwn(b, key))) actionStart = t;
+    if (Object.hasOwn(b, 'gesture')) gestureStart = t;
     if (b.emotion && b.emotion !== prevEmotion) {
       emotionSinceSec = t;
       prevEmotion = b.emotion;
@@ -143,7 +175,8 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
   }
   return {
     sp: merged,
-    beatLocalT: Math.max(0, tSec - activeBeatStart),
+    actionLocalT: Math.max(0, tSec - actionStart),
+    gestureLocalT: Math.max(0, tSec - gestureStart),
     emotionSinceSec,
   };
 }
@@ -290,6 +323,24 @@ function evaluateEpisodeAtFrame(frameIdx) {
   const u = Math.max(0, Math.min(1, localT / cutDur));
 
   const inst = ROOMS[cut.room] || Object.values(ROOMS)[0];
+  for (const group of CUT_PIECES.values()) group.visible = false;
+  if (!CUT_PIECES.has(cut.id)) {
+    const group = new THREE.Group();
+    for (const spec of cut.pieces || []) {
+      const piece = createSetPiece(spec);
+      if (!piece) continue;
+      piece.name = spec.id;
+      group.add(piece);
+    }
+    inst.scene.add(group);
+    CUT_PIECES.set(cut.id, group);
+  }
+  const pieces = CUT_PIECES.get(cut.id);
+  pieces.visible = true;
+  for (const spec of cut.pieces || []) {
+    const piece = pieces.getObjectByName(spec.id);
+    if (piece) piece.visible = localT >= (spec.atLocalSec ?? 0);
+  }
 
   // 1. Rapier3D pre-baked physics frame
   if (inst.data.physicsFrames && inst.data.physicsFrames.length) {
@@ -319,6 +370,21 @@ function evaluateEpisodeAtFrame(frameIdx) {
   applyRoomLighting(inst, cut.lighting || 'day', nightMix);
 
   // 3. Rigged props (e.g. doors, laptop lids)
+  for (const report of DESK_REPORTS.values()) report.visible = false;
+  for (const report of HELD_REPORTS.values()) report.visible = false;
+  for (const id of cut.deskReports || []) {
+    const item = inst.byId[id];
+    if (!item) continue;
+    const key = `${cut.room}/${id}`;
+    if (!DESK_REPORTS.has(key)) {
+      const report = createPaperReport();
+      report.position.set(item.centerX, item.worldMaxY + 0.004, item.centerZ);
+      report.rotation.y = item.rotY;
+      inst.scene.add(report);
+      DESK_REPORTS.set(key, report);
+    }
+    DESK_REPORTS.get(key).visible = true;
+  }
   for (const p of (cut.props || [])) {
     const obj = inst.refs[p.id];
     if (!obj) continue;
@@ -353,9 +419,9 @@ function evaluateEpisodeAtFrame(frameIdx) {
   ]);
 
   for (let ai = 0; ai < activeActors.length; ai++) {
-    const { actor, sp, beatLocalT, emotionSinceSec } = activeActors[ai];
+    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec } = activeActors[ai];
     const action = sp.action || 'stand';
-    let rightArmBusy = false;
+    let rightArmBusy = !!(sp.report || sp.heldPiece);
     let isSeated = false;
 
     if (sp.bodyBuild || actor.defaultBodyBuild) {
@@ -368,16 +434,32 @@ function evaluateEpisodeAtFrame(frameIdx) {
       const navU = fromU + (toU - fromU) * u;
       const wp = sampleNavMeshPath(inst.data.nav?.path, navU);
       applyWalkingStep(actor, [wp.x, 0, wp.z], wp.yaw, navU * Math.PI * (sp.cycles ?? 5.0), sp.speed ?? 0.78);
+    } else if (action === 'walk_to' && sp.route?.length) {
+      const walkStart = sp.fromSec ?? tSec - actionLocalT;
+      const duration = Math.max(0.25, sp.durSec ?? cutDur);
+      const progress = THREE.MathUtils.clamp((tSec - walkStart) / duration, 0, 1);
+      const wp = sampleNavRoute(sp.route, progress);
+      const yaw = sp.yaw ?? wp.yaw;
+      if (progress === 1 || sp.route.length === 1) {
+        setRelaxedStandingPose(actor, [wp.x, 0, wp.z], yaw, tSec);
+      } else {
+        applyWalkingStep(actor, [wp.x, 0, wp.z], yaw, progress * Math.PI * (sp.cycles ?? 3.2), sp.speed ?? 0.82);
+      }
     } else if (action === 'walk_line' || (action === 'walk_to' && sp.walkTo)) {
       const p0 = sp.from || [sp.pos?.[0] ?? 0, sp.pos?.[2] ?? 0];
       const p1 = sp.walkTo || sp.to || [0, 0.5];
-      const walkStart = sp.fromSec ?? cut.startSec;
+      const walkStart = sp.fromSec ?? tSec - actionLocalT;
       const walkDur = Math.max(0.25, sp.durSec ?? cutDur);
       const wu = Math.max(0, Math.min(1, (tSec - walkStart) / walkDur));
       const x = p0[0] + (p1[0] - p0[0]) * wu;
       const z = p0[1] + (p1[1] - p0[1]) * wu;
       const yaw = sp.yaw ?? Math.atan2(p1[0] - p0[0], p1[1] - p0[1]);
-      if (wu >= 0.999 && sp.stopAction !== 'walk') {
+      if (sp.plantFeet) {
+        const braking = Math.max(0, (wu - 0.72) / 0.28);
+        const progress = wu + 0.28 * braking * braking * (1 - braking);
+        const settle = THREE.MathUtils.smoothstep(tSec - walkStart - walkDur, 0, sp.settleSec ?? 0.20);
+        applyPlantedWalk(actor, p0, p1, yaw, progress, settle);
+      } else if (wu >= 0.999 && sp.stopAction !== 'walk') {
         setRelaxedStandingPose(actor, [x, 0, z], yaw, tSec);
       } else {
         applyWalkingStep(actor, [x, 0, z], yaw, wu * Math.PI * (sp.cycles ?? 3.2), sp.speed ?? 0.82);
@@ -385,13 +467,14 @@ function evaluateEpisodeAtFrame(frameIdx) {
     } else if (action === 'seat' || action === 'phone') {
       isSeated = true;
       const item = sp.seatItem ? inst.byId[sp.seatItem] : null;
-      const pos = sp.pos || (item ? [item.centerX, 0, item.centerZ] : [0, 0, 0]);
-      const yaw = sp.yaw ?? (item ? item.rotY : 0);
+      const seat = inst.data.sockets?.seats?.find((socket) => socket.id === sp.seatItem);
+      const pos = sp.pos || (seat ? [seat.x, 0, seat.z] : item ? [item.centerX, 0, item.centerZ] : [0, 0, 0]);
+      const yaw = sp.yaw ?? seat?.rotY ?? item?.rotY ?? 0;
       if (sp.seatItem && sp.chairYaw !== undefined && inst.refs[sp.seatItem]) {
         inst.refs[sp.seatItem].rotation.y = sp.chairYaw;
       }
       applySeatedOnChair(actor, pos, yaw, tSec, {
-        seatHeight: sp.seatHeight ?? 0.44,
+        seatHeight: sp.seatHeight ?? seat?.y ?? 0.44,
         forwardOffset: sp.forwardOffset ?? 0.05,
       });
 
@@ -408,7 +491,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
           yaw,
           basePos: [pos[0], 0, pos[2]],
           hand: sp.hand || 'right',
-          localT: beatLocalT,
+          localT: actionLocalT,
           durationSec: Math.max(1.2, cutDur),
         });
         window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
@@ -458,7 +541,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
           yaw,
           basePos: [pos[0], 0, pos[2]],
           hand: sp.hand || 'right',
-          localT: beatLocalT,
+          localT: actionLocalT,
           durationSec: Math.max(1.2, cutDur),
         });
         if (isPhone) {
@@ -473,11 +556,12 @@ function evaluateEpisodeAtFrame(frameIdx) {
     }
 
     // Optional binary .vrma / Mixamo gesture (supports fullBody + crossfade)
-    if (sp.gesture && GESTURES[sp.gesture] && !rightArmBusy) {
-      applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], beatLocalT, {
+    if (sp.gesture && GESTURES[sp.gesture] && (!rightArmBusy || sp.report)) {
+      applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], gestureLocalT, {
         loop: sp.gestureLoop !== false,
         weight: sp.gestureWeight ?? 1.0,
         fullBody: !!sp.gestureFullBody,
+        skipRightArm: rightArmBusy,
         blendInSec: sp.gestureBlendSec ?? 0.14,
       });
     }
@@ -519,21 +603,35 @@ function evaluateEpisodeAtFrame(frameIdx) {
 
     if (sp.boneOffsets) applyBoneOffsets(actor, sp.boneOffsets);
     resolveArmTorsoSelfCollision(actor, { allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed });
+    if (sp.report) {
+      if (!HELD_REPORTS.has(sp.id)) HELD_REPORTS.set(sp.id, createPaperReport());
+      const heldReport = HELD_REPORTS.get(sp.id);
+      inst.scene.add(heldReport);
+      poseHeldReport(actor, heldReport, sp.report);
+    }
+    if (sp.heldPiece) {
+      const piece = pieces.getObjectByName(sp.heldPiece.id);
+      if (piece) poseHeldPiece(actor, piece, sp.heldPiece.grip, sp.heldPiece.yaw);
+    }
     applyCharacterFx(actor, sp.charFx || [], tSec);
   }
 
   // 5b. Optional 2-character animated handover or duo interaction
-  if (cut.handover && ACTORS[cut.handover.donor] && ACTORS[cut.handover.receiver]) {
+  if (window.__HAND_ENVELOPE__) window.__HAND_ENVELOPE__.visible = false;
+  const { cut: sourceCut, transfer } = handoverTrack(EPISODE.cuts, cut);
+  if (transfer && ACTORS[transfer.donor] && ACTORS[transfer.receiver]) {
     if (!window.__HAND_ENVELOPE__) {
-      window.__HAND_ENVELOPE__ = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.015, 0.14),
-        new THREE.MeshStandardMaterial({ color: 0xf5deb3, roughness: 0.85 })
-      );
+      window.__HAND_ENVELOPE__ = createPaperReport();
     }
     inst.scene.add(window.__HAND_ENVELOPE__);
-    solveCalibratedHandover(ACTORS[cut.handover.donor], ACTORS[cut.handover.receiver], window.__HAND_ENVELOPE__, {
-      localT,
-      durationSec: cutDur,
+    const startSec = resolveBeatTime(transfer, sourceCut.startSec);
+    solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], window.__HAND_ENVELOPE__, {
+      localT: tSec - startSec,
+      durationSec: transfer.durSec ?? sourceCut.endSec - startSec,
+      receiverHold: transfer.receiverHold,
+      releaseDonor: transfer.releaseDonor,
+      staged: transfer.atWord !== undefined || transfer.atLocalSec !== undefined || transfer.atSec !== undefined ||
+        EPISODE.cuts.some((candidate) => candidate.handover?.continueFrom === sourceCut.id),
     });
   }
   if (cut.duo && ACTORS[cut.duo.a] && ACTORS[cut.duo.b]) {
@@ -601,7 +699,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
   }
 
   for (let ai = 0; ai < activeActors.length; ai++) {
-    const { actor, sp, beatLocalT, emotionSinceSec } = activeActors[ai];
+    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec } = activeActors[ai];
     const action = sp.action || 'stand';
     const pos = sp.pos || [0, 0, 0];
     const yaw = sp.yaw ?? 0;
@@ -622,13 +720,13 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
         yaw,
         basePos: [pos[0], 0, pos[2]],
         hand: sp.hand || 'right',
-        localT: beatLocalT,
+        localT: actionLocalT,
         durationSec: Math.max(1.2, cutDur),
       });
     }
 
     if (sp.gesture && GESTURES[sp.gesture] && !rightArmBusy) {
-      applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], beatLocalT, {
+      applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], gestureLocalT, {
         loop: sp.gestureLoop !== false,
         weight: sp.gestureWeight ?? 1.0,
         fullBody: !!sp.gestureFullBody,
@@ -742,11 +840,11 @@ window.renderEpisodeBoard = function () {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  // Strict lip-sync leak audit across timeline (sampled every 6 frames)
+  // Check every frame so brief mouth movements are included in the QA verdict.
   const totalFrames = Math.max(1, Math.round((EPISODE.durationSec || 18) * fps));
   let unauthorizedMouthFrames = 0;
   let authorizedDialogueFrames = 0;
-  for (let f = 0; f < totalFrames; f += 6) {
+  for (let f = 0; f < totalFrames; f++) {
     const { lipStats } = evaluateEpisodeAtFrame(f);
     for (const st of Object.values(lipStats)) {
       if (!st) continue;
@@ -861,11 +959,15 @@ window.renderEpisodeMotionStrips = function () {
 };
 
 async function init() {
+  const previewBase = /^\/preview\/[a-z0-9_-]+\/?$/.test(location.pathname)
+    ? location.pathname.replace(/\/$/, '')
+    : '/episode';
   const [epResp, scResp, wResp] = await Promise.all([
-    fetch('/episode/episode_3d.json'),
-    fetch('/episode/scenes_compiled.json'),
-    fetch('/episode/words.json').catch(() => null),
+    fetch(`${previewBase}/episode_3d.json`),
+    fetch(`${previewBase}/scenes_compiled.json`),
+    fetch(`${previewBase}/words.json`).catch(() => null),
   ]);
+  if (!epResp.ok || !scResp.ok) throw new Error('Episode JSON or compiled rooms not found');
   EPISODE = await epResp.json();
   SCENES_DATA = await scResp.json();
   WORDS = (wResp && wResp.ok) ? await wResp.json() : [];
@@ -951,6 +1053,11 @@ async function init() {
   );
   HAND_MUG.visible = false;
 
+  window.previewEpisode = {
+    fps: EPISODE.fps || 30,
+    duration: EPISODE.durationSec,
+    draw: renderFrameToOutCanvas,
+  };
   window.__READY__ = true;
 }
 

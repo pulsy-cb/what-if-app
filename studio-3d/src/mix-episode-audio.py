@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -53,7 +54,7 @@ def find_sfx_clip(clip_name: str, search_dirs: list[pathlib.Path]) -> pathlib.Pa
             exact = d / cand
             if exact.is_file():
                 return exact
-            for p in sorted(d.glob("*.mp3")):
+            for p in sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in {".mp3", ".wav", ".ogg", ".flac"}):
                 stem = p.stem.lower()
                 if stem == cand or stem.startswith(cand + "-") or stem.startswith(cand + "_"):
                     return p
@@ -87,16 +88,21 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
         room = str(cut.get("room") or "").lower()
         if any(k in room for k in ("plage", "beach", "mer", "sea", "boat", "bateau")):
             amb_clip = "ocean_ambience"
-        elif any(k in room for k in ("street", "rue", "porche", "exterior", "park", "jardin", "rooftop")):
+        elif any(k in room for k in ("street", "rue", "porche", "exterior", "park", "jardin", "rooftop", "river")):
             amb_clip = "exterior_ambience"
         else:
             amb_clip = "room_tone"
-        ambiences.append({"clip": amb_clip, "startSec": c_start, "durSec": c_dur, "vol": 0.11})
+        prev = ambiences[-1] if ambiences else None
+        if prev and prev["room"] == room and abs(prev["startSec"] + prev["durSec"] - c_start) < 0.0001:
+            prev["durSec"] += c_dur
+        else:
+            ambiences.append({"room": room, "clip": amb_clip, "startSec": c_start, "durSec": c_dur, "vol": 0.11})
 
         # VFX spot sounds
         for vfx in cut.get("vfx") or []:
             v_type = str(vfx.get("type") or "")
-            v_t = float(vfx.get("startSec") if vfx.get("startSec") is not None else c_start)
+            timing = vfx.get("atSec", vfx.get("startSec"))
+            v_t = float(timing if timing is not None else c_start)
             if v_type in ("impact_flash", "burst", "camera_shake"):
                 spots.append({"atSec": v_t, "clip": "boom_impact" if v_type == "impact_flash" else "whoosh_fast", "vol": 0.28})
             elif v_type == "speed_lines":
@@ -133,10 +139,30 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
             if action in ("walk_navmesh", "walk_line", "walk_to"):
                 w_start = float(act.get("fromSec") if act.get("fromSec") is not None else c_start)
                 w_dur = float(act.get("durSec") if act.get("durSec") is not None else c_dur)
-                t = w_start + 0.15
-                while t < w_start + w_dur - 0.1:
-                    spots.append({"atSec": t, "clip": "step", "vol": 0.14})
-                    t += 0.42
+                if act.get("plantFeet") and action != "walk_navmesh":
+                    pos = act.get("pos") or [0, 0, 0]
+                    start = act.get("from") or [pos[0], pos[2]]
+                    end = act.get("walkTo") or act.get("to") or [0, 0.5]
+                    steps = max(2, math.ceil(math.dist(start, end) / 0.36))
+                    for step in range(1, steps + 1):
+                        # Invert the same final-step easing used by episode-runtime.js.
+                        target = step / steps
+                        low, high = 0.0, 1.0
+                        for _ in range(20):
+                            middle = (low + high) / 2
+                            braking = max(0, (middle - 0.72) / 0.28)
+                            if middle + 0.28 * braking**2 * (1 - braking) < target:
+                                low = middle
+                            else:
+                                high = middle
+                        t = w_start + max(0.25, w_dur) * high
+                        if c_start <= t < c_end:
+                            spots.append({"atSec": t, "clip": "step", "vol": 0.14})
+                else:
+                    t = max(c_start, w_start + 0.15)
+                    while t < min(c_end, w_start + w_dur - 0.1):
+                        spots.append({"atSec": t, "clip": "step", "vol": 0.14})
+                        t += 0.42
             if act.get("release"):
                 rel = act["release"]
                 rt = float(rel.get("atSec") if rel.get("atSec") is not None else (c_start + c_dur * 0.5))
@@ -190,6 +216,7 @@ def main() -> None:
     filter_parts = ["[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[v_mix][v_sc]"]
     sfx_labels = []
     used = []
+    missing = []
 
     idx = 1
     for ev in merged_spots:
@@ -198,6 +225,7 @@ def main() -> None:
             continue
         p = find_sfx_clip(clip, search_dirs)
         if not p:
+            missing.append(clip)
             continue
         at_ms = max(0, round(float(ev.get("atSec") or 0) * 1000))
         vol = float(ev.get("vol") if ev.get("vol") is not None else 0.30)
@@ -214,6 +242,7 @@ def main() -> None:
     for amb in ambiences:
         p = find_sfx_clip(amb["clip"], search_dirs)
         if not p:
+            missing.append(amb["clip"])
             continue
         at_ms = max(0, round(float(amb["startSec"]) * 1000))
         dur = max(0.2, float(amb["durSec"]))
@@ -232,7 +261,7 @@ def main() -> None:
 
     if not sfx_labels:
         shutil.copy2(voice_wav, out_wav)
-        print(json.dumps({"ok": True, "mixed": False, "out": str(out_wav), "clips": 0}))
+        print(json.dumps({"ok": True, "mixed": False, "out": str(out_wav), "clipsCount": 0, "missingClips": sorted(set(missing))}))
         return
 
     filter_parts.append(
@@ -252,7 +281,7 @@ def main() -> None:
         "-map", "[out]", "-c:a", "pcm_s16le", str(out_wav),
     ]
     subprocess.run(cmd, check=True)
-    print(json.dumps({"ok": True, "mixed": True, "out": str(out_wav), "clipsCount": len(used), "clips": used[:25]}))
+    print(json.dumps({"ok": True, "mixed": True, "out": str(out_wav), "clipsCount": len(used), "clips": used, "missingClips": sorted(set(missing))}))
 
 
 if __name__ == "__main__":

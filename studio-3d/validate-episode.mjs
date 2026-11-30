@@ -1,0 +1,103 @@
+import { episodeActorLists, gestureAsset } from './episode-assets.mjs';
+import { handoverTrack } from './src/handover-track.js';
+import { findNavRoute } from './src/nav-route.js';
+
+function routePoint(input, room, context) {
+  if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
+  if (input && typeof input === 'object' && typeof input.anchor === 'string') {
+    const anchor = (room.items || []).find((item) => item.id === input.anchor);
+    const offset = input.offset || [0, 0];
+    if (anchor && Array.isArray(offset) && offset.length === 2 && offset.every(Number.isFinite)) {
+      return [anchor.centerX + offset[0], anchor.centerZ + offset[1]];
+    }
+  }
+  throw new Error(`${context}: invalid navigation point ${JSON.stringify(input)}`);
+}
+
+function prepareWalkRoute(motion, target, room, context) {
+  if (motion.action !== 'walk_to' || !motion.walkTo) return;
+  const from = routePoint(motion.from || [motion.pos?.[0] ?? 0, motion.pos?.[2] ?? 0], room, context);
+  const to = routePoint(motion.walkTo, room, context);
+  target.route = findNavRoute(room, from, to);
+  if (!target.route.length) throw new Error(`${context}: no clear route to the destination`);
+}
+
+function validateBeat(beat, context, words, cut) {
+  if (beat.atWord !== undefined) {
+    const word = Number.isInteger(beat.atWord) ? words[beat.atWord] : null;
+    if (!word || !Number.isFinite(word.s)) throw new Error(`${context}: invalid word index ${beat.atWord}`);
+    if (cut && (word.s < cut.startSec - 0.0001 || word.s >= cut.endSec)) {
+      throw new Error(`${context}: word ${beat.atWord} is outside this cut`);
+    }
+  }
+  if (beat.atSec !== undefined && !Number.isFinite(beat.atSec)) throw new Error(`${context}: invalid atSec`);
+  if (beat.atLocalSec !== undefined && (!Number.isFinite(beat.atLocalSec) || beat.atLocalSec < 0 ||
+      (cut && beat.atLocalSec >= cut.endSec - cut.startSec + 0.0001))) {
+    throw new Error(`${context}: invalid atLocalSec`);
+  }
+}
+
+export function validateEpisodeTimeline(ep, scenes, words, castIds) {
+  if (!Number.isFinite(ep.durationSec) || ep.durationSec <= 0) throw new Error('durationSec must be positive');
+  if (ep.fps !== undefined && (!Number.isInteger(ep.fps) || ep.fps <= 0)) throw new Error('fps must be a positive integer');
+  if (!Array.isArray(ep.cuts) || !ep.cuts.length) throw new Error('cuts must be a non-empty array');
+  const ids = new Set();
+  let end = 0;
+  for (const cut of ep.cuts) {
+    if (!cut.id || ids.has(cut.id)) throw new Error(`Missing or duplicate cut id: ${cut.id}`);
+    ids.add(cut.id);
+    const context = `Cut ${cut.id}`;
+    if (!Number.isFinite(cut.startSec) || !Number.isFinite(cut.endSec) ||
+        Math.abs(cut.startSec - end) > 0.0001 || cut.endSec <= cut.startSec) {
+      throw new Error(`${context}: cuts must be consecutive and have a positive duration (expected start ${end})`);
+    }
+    end = cut.endSec;
+    if (!Object.hasOwn(scenes, cut.room)) throw new Error(`${context}: unknown room "${cut.room}"`);
+    const pieces = new Set((cut.pieces || []).map((p) => p.id));
+    const roomProps = new Set((scenes[cut.room].items || []).map((p) => p.id));
+    const checkMotion = (motion) => {
+      validateBeat(motion, context, words, cut);
+      if (motion.gesture && !gestureAsset(motion.gesture)) throw new Error(`${context}: unknown gesture "${motion.gesture}"`);
+      if (motion.heldPiece && !pieces.has(motion.heldPiece.id)) throw new Error(`${context}: unknown piece "${motion.heldPiece.id}"`);
+      for (const key of ['holdPropId', 'seatItem']) {
+        if (motion[key] && !roomProps.has(motion[key])) throw new Error(`${context}: unknown room item "${motion[key]}"`);
+      }
+    };
+    const overlays = [cut.overlay, ...(cut.overlays || [])];
+    for (const overlay of overlays) {
+      const insetRoom = overlay?.phoneScene?.room;
+      if (insetRoom && !Object.hasOwn(scenes, insetRoom)) throw new Error(`${context}: unknown PiP room "${insetRoom}"`);
+    }
+    for (const [index, actors] of episodeActorLists(cut).entries()) {
+      const active = new Set();
+      for (const actor of actors) {
+        if (!castIds.has(actor.id) || active.has(actor.id)) throw new Error(`${context}: unknown or duplicate actor "${actor.id}"`);
+        active.add(actor.id);
+        const validateMotion = index === 0 ? checkMotion : (motion) => {
+          validateBeat(motion, context, words, cut);
+          if (motion.gesture && !gestureAsset(motion.gesture)) throw new Error(`${context}: unknown gesture "${motion.gesture}"`);
+        };
+        validateMotion(actor);
+        if (index === 0) prepareWalkRoute(actor, actor, scenes[cut.room], context);
+        let motion = actor;
+        for (const beat of actor.beats || []) {
+          validateMotion(beat);
+          motion = { ...motion, ...beat };
+          if (index === 0 && ['action', 'walkTo', 'from', 'pos'].some((key) => Object.hasOwn(beat, key))) {
+            prepareWalkRoute(motion, beat, scenes[cut.room], context);
+          }
+        }
+      }
+    }
+    for (const beat of cut.camera?.beats || []) validateBeat(beat, context, words, cut);
+    const active = new Set((cut.actors || []).map((actor) => actor.id));
+    if (cut.handover) {
+      const { transfer } = handoverTrack(ep.cuts, cut);
+      validateBeat(transfer, context, words);
+      if (transfer.donor === transfer.receiver || !active.has(transfer.donor) || !active.has(transfer.receiver)) {
+        throw new Error(`${context}: handover requires two active actors`);
+      }
+    }
+  }
+  if (Math.abs(ep.durationSec - end) > 0.0001) throw new Error(`Last cut ends at ${end}, expected ${ep.durationSec}`);
+}

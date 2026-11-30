@@ -217,6 +217,74 @@ export function applyWalkingStep(actor, worldPos, yawRad, phaseRad, speedNorm = 
   actor.vrm.scene.updateMatrixWorld(true);
 }
 
+export function aimBoneAt(bone, child, target) {
+  const origin = bone.getWorldPosition(new THREE.Vector3());
+  const current = child.getWorldPosition(new THREE.Vector3()).sub(origin).normalize();
+  const direction = target.clone().sub(origin).normalize();
+  const rotation = new THREE.Quaternion().setFromUnitVectors(current, direction)
+    .multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
+  bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(rotation));
+  bone.updateWorldMatrix(false, true);
+}
+
+export function applyPlantedWalk(actor, from, to, yaw, progress, settled = 0) {
+  const root = actor.vrm.scene;
+  const humanoid = actor.vrm.humanoid;
+  const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const stepCount = Math.max(2, Math.ceil(distance / 0.36));
+  const stepLength = distance / stepCount;
+  const phase = progress * stepCount;
+  const step = Math.min(stepCount - 1, Math.floor(phase));
+  const swing = Math.min(1, phase - step);
+  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  actor.session.resetPose();
+  root.position.set(from[0], 0, from[1]);
+  root.rotation.set(0, yaw, 0);
+  root.updateMatrixWorld(true);
+  const legs = ['left', 'right'].map((side) => {
+    const upper = humanoid.getNormalizedBoneNode(`${side}UpperLeg`);
+    const lower = humanoid.getNormalizedBoneNode(`${side}LowerLeg`);
+    const foot = humanoid.getNormalizedBoneNode(`${side}Foot`);
+    return { upper, lower, foot, rest: foot?.getWorldPosition(new THREE.Vector3()),
+      rotation: foot?.getWorldQuaternion(new THREE.Quaternion()) };
+  });
+  applyWalkingStep(actor, [
+    THREE.MathUtils.lerp(from[0], to[0], progress), 0,
+    THREE.MathUtils.lerp(from[1], to[1], progress),
+  ], yaw, phase * Math.PI, 0.78);
+
+  const hips = humanoid.getNormalizedBoneNode('hips');
+  if (hips) hips.position.y -= THREE.MathUtils.lerp(0.085, 0.025, settled);
+  root.updateMatrixWorld(true);
+  for (const [index, { upper, lower, foot, rest, rotation }] of legs.entries()) {
+    if (!upper || !lower || !foot) continue;
+    const moving = step % 2 === index;
+    const previous = index === 0 ? -0.5 : 0.5;
+    const footStep = moving ? step - 0.5 + 2 * THREE.MathUtils.smoothstep(swing, 0, 1)
+      : step + 0.5;
+    const anchor = step === 0 && !moving ? previous : footStep;
+    const target = rest.addScaledVector(forward, anchor * stepLength);
+    if (moving) target.y += Math.sin(swing * Math.PI) ** 2 * 0.085;
+    const hip = upper.getWorldPosition(new THREE.Vector3());
+    const knee = lower.getWorldPosition(new THREE.Vector3());
+    const ankle = foot.getWorldPosition(new THREE.Vector3());
+    const a = hip.distanceTo(knee);
+    const b = knee.distanceTo(ankle);
+    const axis = target.clone().sub(hip);
+    const reach = THREE.MathUtils.clamp(axis.length(), Math.abs(a - b) + 0.001, a + b - 0.001);
+    axis.normalize();
+    const along = (a * a - b * b + reach * reach) / (2 * reach);
+    const bend = forward.clone().addScaledVector(axis, -forward.dot(axis)).normalize();
+    const kneeTarget = hip.clone().addScaledVector(axis, along)
+      .addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
+    aimBoneAt(upper, lower, kneeTarget);
+    aimBoneAt(lower, foot, hip.addScaledVector(axis, reach));
+    foot.quaternion.copy(foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(rotation));
+  }
+  actor.vrm.update(0);
+  root.updateMatrixWorld(true);
+}
+
 export function applyTalkingGestures(actor, tSec, energy = 0.5, { rightArmBusy = false, leftArmBusy = false } = {}) {
   if (energy <= 0.01) return;
   const h = actor.vrm.humanoid;

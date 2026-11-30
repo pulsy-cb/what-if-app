@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { aimBoneAt } from './vrm-actor.js';
 import {
   BUILTIN_OBJECT_PROFILES,
   SLOP_SMARTPHONE_PROFILE,
@@ -14,6 +15,62 @@ function getWorldPos(node) {
   const v = new THREE.Vector3();
   node.getWorldPosition(v);
   return v;
+}
+
+function paperGrip(actor) {
+  const h = actor.vrm.humanoid;
+  const index = h.getNormalizedBoneNode('rightIndexDistal');
+  const thumb = h.getNormalizedBoneNode('rightThumbDistal');
+  const hand = h.getNormalizedBoneNode('rightHand');
+  return index && thumb ? getWorldPos(index).lerp(getWorldPos(thumb), 0.5) : getWorldPos(hand);
+}
+
+function reachPaperGrip(actor, target) {
+  const h = actor.vrm.humanoid;
+  const upper = h.getNormalizedBoneNode('rightUpperArm');
+  const lower = h.getNormalizedBoneNode('rightLowerArm');
+  const hand = h.getNormalizedBoneNode('rightHand');
+  if (!upper || !lower || !hand) return;
+  const shoulder = getWorldPos(upper);
+  const elbow = getWorldPos(lower);
+  const wrist = getWorldPos(hand);
+  const a = shoulder.distanceTo(elbow);
+  const b = elbow.distanceTo(wrist);
+  for (let i = 0; i < 3; i++) {
+    const wristTarget = target.clone().add(getWorldPos(hand)).sub(paperGrip(actor));
+    const axis = wristTarget.sub(shoulder);
+    const reach = THREE.MathUtils.clamp(axis.length(), Math.abs(a - b) + 0.001, a + b - 0.001);
+    axis.normalize();
+    const along = (a * a - b * b + reach * reach) / (2 * reach);
+    const down = new THREE.Vector3(0, -1, 0).addScaledVector(axis, axis.y).normalize();
+    const elbowTarget = shoulder.clone().addScaledVector(axis, along)
+      .addScaledVector(down, Math.sqrt(Math.max(0, a * a - along * along)));
+    aimBoneAt(upper, lower, elbowTarget);
+    aimBoneAt(lower, hand, shoulder.clone().addScaledVector(axis, reach));
+  }
+}
+
+export function poseHeldReport(actor, mesh, report) {
+  const root = actor.vrm.scene;
+  const reading = report.pose === 'read';
+  const presenting = report.pose === 'present';
+  const grip = reading ? [-0.14, 0.94, 0.34] : [-0.18, 1.02, presenting ? 0.42 : 0.26];
+  reachPaperGrip(actor, root.localToWorld(new THREE.Vector3(...grip)));
+  actor.vrm.update(0);
+  root.updateMatrixWorld(true);
+  mesh.rotation.set(reading ? -0.75 : -0.30, root.rotation.y, reading ? -0.16 : -0.55, 'YXZ');
+  const toCenter = new THREE.Vector3(0.08, 0, 0.10).applyQuaternion(mesh.quaternion);
+  mesh.position.copy(paperGrip(actor)).add(toCenter);
+  mesh.visible = true;
+}
+
+export function poseHeldPiece(actor, mesh, grip, yaw = 0) {
+  const root = actor.vrm.scene;
+  reachPaperGrip(actor, root.localToWorld(new THREE.Vector3(...grip)));
+  actor.vrm.update(0);
+  root.updateMatrixWorld(true);
+  mesh.position.copy(paperGrip(actor));
+  mesh.rotation.set(0, yaw, 0);
 }
 
 /**
@@ -203,7 +260,7 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
     ? mapLocalTimeToTimingFrame(localT, durationSec, timing, transferF - 8)
     : Math.max(timing.reachStart + 10, transferF - 8);
 
-  const res = solveHandover(donor.session, receiver.session, {
+  const res = opts.staged ? null : solveHandover(donor.session, receiver.session, {
     object: {
       profile: BUILTIN_OBJECT_PROFILES.sheet,
       mesh,
@@ -223,8 +280,30 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
   const mid = dPos.clone().lerp(rPos, 0.38 + 0.24 * u).add(new THREE.Vector3(0, 1.12, 0.06));
   const donorReach = u < 0.75 ? mid.clone().add(new THREE.Vector3(-0.04, 0, 0)) : dPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
   const recvReach = u > 0.25 ? mid.clone().add(new THREE.Vector3(0.04, 0, 0)) : rPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
-  solveRightArmReach(donor, donorReach, { elbowBendRad: u < 0.75 ? 0.30 : 0.55 });
-  solveRightArmReach(receiver, recvReach, { elbowBendRad: u > 0.25 ? 0.30 : 0.55 });
+  const paperDirection = rPos.clone().sub(dPos).setY(0).normalize();
+  const paperRotation = new THREE.Euler(-0.22, Math.atan2(paperDirection.x, paperDirection.z), -0.68, 'YXZ');
+  const paperHalfLength = new THREE.Vector3(0, 0, 0.14).applyEuler(paperRotation);
+  if (opts.staged) {
+    const donorCarry = donor.vrm.scene.localToWorld(new THREE.Vector3(-0.21, 0.94, 0.24));
+    const receiverRest = receiver.vrm.scene.localToWorld(new THREE.Vector3(-0.19, 0.74, 0.12));
+    const contact = dPos.clone().lerp(rPos, 0.5).add(new THREE.Vector3(0, 1.02, 0));
+    const reach = THREE.MathUtils.smoothstep(u, 0, 0.5);
+    donorReach.copy(donorCarry).lerp(contact.clone().sub(paperHalfLength),
+      reach * (1 - THREE.MathUtils.smoothstep(u, 0.5, 1)));
+    if (opts.releaseDonor) {
+      donorReach.lerp(paperGrip(donor), THREE.MathUtils.smoothstep(u, 0.55, 1));
+    }
+    const receiverHold = opts.receiverHold
+      ? receiver.vrm.scene.localToWorld(new THREE.Vector3(...opts.receiverHold))
+      : contact.clone().add(paperHalfLength);
+    recvReach.copy(receiverRest).lerp(contact.clone().add(paperHalfLength), reach)
+      .lerp(receiverHold, THREE.MathUtils.smoothstep(u, 0.58, 1));
+    if (!opts.releaseDonor || u < 1) reachPaperGrip(donor, donorReach);
+    reachPaperGrip(receiver, recvReach);
+  } else {
+    solveRightArmReach(donor, donorReach, { elbowBendRad: u < 0.75 ? 0.30 : 0.55 });
+    solveRightArmReach(receiver, recvReach, { elbowBendRad: u > 0.25 ? 0.30 : 0.55 });
+  }
   donor.vrm.update(0);
   receiver.vrm.update(0);
   donor.vrm.scene.updateMatrixWorld(true);
@@ -237,15 +316,21 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
     const hReceiver = new THREE.Vector3();
     dHand.getWorldPosition(hDonor);
     rHand.getWorldPosition(hReceiver);
-    const blend = Math.max(0, Math.min(1, (u - 0.3) / 0.4));
+    const blend = opts.staged ? Number(u >= 0.5) : Math.max(0, Math.min(1, (u - 0.3) / 0.4));
     propPos = hDonor.lerp(hReceiver, blend);
   }
   if (mesh) {
     mesh.visible = true;
-    mesh.position.copy(propPos);
-    mesh.rotation.set(0.12, 0, 0);
+    if (opts.staged) {
+      const owner = u < 0.5 ? donor : receiver;
+      mesh.rotation.copy(paperRotation);
+      mesh.position.copy(paperGrip(owner)).addScaledVector(paperHalfLength, u < 0.5 ? 1 : -1);
+    } else {
+      mesh.position.copy(propPos);
+      mesh.rotation.set(0.12, 0, 0);
+    }
   }
-  return { feasible: true, state: res.feasible ? 'calibrated_handover' : 'fallback_handover' };
+  return { feasible: true, state: opts.staged || res?.feasible ? 'calibrated_handover' : 'fallback_handover' };
 }
 
 /**

@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import socketserver
 import subprocess
@@ -289,7 +290,7 @@ def render_video_remote(
 
                     ff_cmd = [
                         "ffmpeg",
-                        "-y",
+                        "-y", "-v", "error",
                         "-f", "image2pipe",
                         "-vcodec", "mjpeg",
                         "-r", str(fps),
@@ -298,7 +299,9 @@ def render_video_remote(
                     if audio_path:
                         ff_cmd += ["-i", audio_path, "-map", "0:v", "-map", "1:a"]
                         if master_lufs:
-                            ff_cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+                            ff_cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11,apad"]
+                        else:
+                            ff_cmd += ["-af", "apad"]
                         ff_cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
                     ff_cmd += [
                         "-c:v", "libx264",
@@ -331,6 +334,29 @@ def render_video_remote(
 
                     render_sec = time.time() - t_render
                     mp4_bytes = pathlib.Path(out_mp4).read_bytes()
+                    media = None
+                    measured_lufs = None
+                    if render_fn == "window.renderEpisodeFrame":
+                        media = json.loads(subprocess.check_output([
+                            "ffprobe", "-v", "error", "-show_entries",
+                            "stream=codec_type,width,height,avg_frame_rate,nb_frames:format=duration",
+                            "-of", "json", out_mp4,
+                        ]))
+                        video = next(s for s in media["streams"] if s["codec_type"] == "video")
+                        if int(video["nb_frames"]) != total_frames:
+                            raise RuntimeError(f"Expected {total_frames} frames, encoded {video['nb_frames']}")
+                        if abs(float(media["format"]["duration"]) - total_frames / fps) > max(1 / fps, 0.05):
+                            raise RuntimeError("Encoded duration differs from the episode timeline")
+                        if audio_path:
+                            if not any(s["codec_type"] == "audio" for s in media["streams"]):
+                                raise RuntimeError("Encoded episode is missing its audio stream")
+                            levels = subprocess.run([
+                                "ffmpeg", "-nostats", "-i", out_mp4, "-vn", "-af", "ebur128",
+                                "-f", "null", "-",
+                            ], capture_output=True, text=True, check=True)
+                            match = re.search(r"Integrated loudness:\s+I:\s+([-\d.]+) LUFS", levels.stderr)
+                            if match:
+                                measured_lufs = float(match.group(1))
                     return {
                         "mp4": mp4_bytes,
                         "webgl_renderer": webgl_info,
@@ -338,6 +364,8 @@ def render_video_remote(
                         "total_s": round(time.time() - t0, 2),
                         "fps_achieved": round(total_frames / max(render_sec, 0.01), 2),
                         "errors": errors,
+                        "media": media,
+                        "measured_lufs": measured_lufs,
                     }
                 finally:
                     browser.close()
@@ -376,36 +404,34 @@ def _zip_episode_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, episo
     needed_vrms = {c["vrmFile"] for c in ep_json.get("cast", []) if c.get("vrmFile")}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
-        for rel in ("episode.html", "dist/episode-runtime.js"):
-            p = studio_dir / rel
-            if p.is_file():
-                zf.write(p, rel)
+        html = episode_dir / "episode.html"
+        zf.write(html if html.is_file() else studio_dir / "episode.html", "episode.html")
+        zf.write(episode_dir / "dist" / "episode-runtime.js", "dist/episode-runtime.js")
         for fname in ("episode_3d.json", "scenes_compiled.json", "words.json"):
             ep_file = episode_dir / fname
             if ep_file.is_file():
                 zf.write(ep_file, f"episode/{fname}")
-        if chars_dir.is_dir():
-            for vrm_name in sorted(needed_vrms):
-                vp = chars_dir / vrm_name
-                if vp.is_file():
-                    zf.write(vp, f"characters/{vrm_name}")
-            cat = chars_dir / "catalog.json"
-            if cat.is_file():
-                zf.write(cat, "characters/catalog.json")
-        gest_dir = studio_dir / "gestures"
-        if gest_dir.is_dir():
-            for vrma in sorted(gest_dir.glob("*.vrma")):
-                zf.write(vrma, f"gestures/{vrma.name}")
+        if html.is_file():
+            chars_dir = episode_dir / "characters"
+        for vrm_name in sorted(needed_vrms):
+            vp = (chars_dir / vrm_name).resolve()
+            if not vp.is_relative_to(chars_dir.resolve()):
+                raise ValueError(f"Invalid VRM path: {vrm_name}")
+            zf.write(vp, f"characters/{vrm_name}")
+        gest_dir = episode_dir / "gestures" if html.is_file() else pathlib.Path(
+            os.environ.get("STUDIO3D_GESTURES_DIR") or studio_dir / "gestures"
+        )
+        for asset in sorted(gest_dir.rglob("*")):
+            if asset.is_file():
+                zf.write(asset, f"gestures/{asset.relative_to(gest_dir).as_posix()}")
     return buf.getvalue()
 
 
 def _zip_inspect_bundle(studio_dir: pathlib.Path, episode_dir: pathlib.Path) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
-        for rel in ("room-inspector.html", "dist/room-inspector.js"):
-            p = studio_dir / rel
-            if p.is_file():
-                zf.write(p, rel)
+        zf.write(studio_dir / "room-inspector.html", "room-inspector.html")
+        zf.write(episode_dir / "dist" / "room-inspector.js", "dist/room-inspector.js")
         sc = episode_dir / "scenes_compiled.json"
         if sc.is_file():
             zf.write(sc, "inspect/scenes_compiled.json")
@@ -422,11 +448,12 @@ def main(
     room_name: str = "all",
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
-    repo_root = studio_dir.parents[2]  # /home/azy/Musique/2d/what-if-app
-    chars_dir = repo_root / "data" / "characters"
+    repo_root = pathlib.Path(os.environ.get("WHATIF_3D_REPO_ROOT") or studio_dir.parent).resolve()
+    chars_dir = pathlib.Path(os.environ.get("STUDIO3D_CHARS_DIR") or repo_root / "data" / "characters")
     dest_dir = repo_root / "data" / "demos-nouveau-style" / "phase2-vrm-polyfork-t4"
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    if not mode.startswith("episode-") and mode != "room-inspect":
+        dest_dir.mkdir(parents=True, exist_ok=True)
 
     if mode == "phase4-showcase":
         dest_p4 = repo_root / "data" / "demos-nouveau-style" / "phase4-studio-3d-complet"
@@ -534,7 +561,7 @@ def main(
         print("EPISODE_BOARD_RESULT:" + json.dumps(qa), flush=True)
         return
 
-    if mode == "episode-render":
+    if mode in ("episode-render", "episode-preview"):
         if not episode_dir:
             raise ValueError("--episode-dir is required for mode=episode-render")
         ep_path = pathlib.Path(episode_dir).resolve()
@@ -557,7 +584,8 @@ def main(
             "window.renderEpisodeFrame",
             True,
         )
-        mp4_path = out_dir / f"{slug}-final.mp4"
+        kind = "preview" if mode == "episode-preview" else "final"
+        mp4_path = out_dir / f"{slug}-{kind}.mp4"
         mp4_path.write_bytes(res["mp4"])
         report = {
             "slug": slug,
@@ -566,7 +594,9 @@ def main(
             "fps": ep_fps,
             "duration_s": round(ep_frames / ep_fps, 2),
             "has_audio": audio_bytes is not None,
-            "mastered_lufs": -14 if audio_bytes is not None else None,
+            "target_lufs": -14 if audio_bytes is not None else None,
+            "mastered_lufs": res["measured_lufs"],
+            "media": res["media"],
             "webgl_renderer": res["webgl_renderer"],
             "render_s": res["render_s"],
             "fps_achieved": res["fps_achieved"],

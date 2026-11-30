@@ -3,24 +3,20 @@
  * Dynamic Polyfork Room & Rapier3D Physics Compiler for any Episode Directory.
  *
  * Automatically:
- *   1. Seeds shared room library /home/azy/Musique/2d/what-if-app/data/rooms-3d/
+ *   1. Seeds the shared room library under the configured data root
  *   2. Resolves room names from data/rooms-3d/ (or built-in presets) OR custom inline recipes
  *   3. Downloads any missing free Polyfork .mjs assets from https://polyfork.dev/cdn/{id}.mjs
  *   4. Runs layout-solver.js + mesh-exact Rapier3D physics + A* NavMesh + Smart Sockets
- *   5. Writes <episodeDir>/scenes_compiled.json AND updates src/factories-episode.js
+ *   5. Writes <episodeDir>/scenes_compiled.json for the episode bundler
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { compileRoom } from './layout-solver.js';
-import { loadNodeFactories, writeEpisodeFactoriesFile } from './polyfork-registry.mjs';
+import { loadNodeFactories } from './polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from './rooms-presets.mjs';
-
-const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const REPO_ROOT = path.resolve(DIR, '..', '..', '..');
-const ROOMS_LIB_DIR = path.join(REPO_ROOT, 'data', 'rooms-3d');
+import { roomsDir as ROOMS_LIB_DIR } from '../paths.mjs';
 
 function parseArgs(argv) {
   const out = {};
@@ -245,7 +241,6 @@ for (const r of resolvedRecipes) {
 
 // Auto-download any missing Polyfork .mjs assets & load factories in Node
 const { factories, downloaded, cached, catalog } = await loadNodeFactories(allAssetIds);
-writeEpisodeFactoriesFile(allAssetIds);
 
 const compiled = {};
 const summary = {};
