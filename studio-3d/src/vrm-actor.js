@@ -99,6 +99,10 @@ export async function loadVrmActor(url, id, label = id, { outlineMode = 'native'
       }
       if (m.isMToonMaterial && m.shadeToonyFactor !== undefined) {
         m.shadingShiftFactor = Math.max(m.shadingShiftFactor ?? 0, 0.04);
+        if (m.parametricRimLiftFactor !== undefined) {
+          m.parametricRimLiftFactor = Math.max(m.parametricRimLiftFactor ?? 0, 0.18);
+          m.parametricRimFresnelPowerFactor = Math.min(m.parametricRimFresnelPowerFactor ?? 5.0, 3.2);
+        }
       }
       m.needsUpdate = true;
     }
@@ -397,5 +401,154 @@ export function applyBoneOffsets(actor, boneOffsets = {}) {
     node.rotation.x += THREE.MathUtils.degToRad(degArr[0]);
     node.rotation.y += THREE.MathUtils.degToRad(degArr[1]);
     node.rotation.z += THREE.MathUtils.degToRad(degArr[2]);
+  }
+}
+
+export function applyFloorSitPose(actor, worldPos, yawRad, tSec = 0) {
+  actor.session.resetPose();
+  actor.vrm.scene.position.set(worldPos[0], worldPos[1] ?? 0, worldPos[2]);
+  actor.vrm.scene.rotation.set(0, yawRad, 0);
+  const h = actor.vrm.humanoid;
+  const hips = h.getNormalizedBoneNode('hips');
+  const lUL = h.getNormalizedBoneNode('leftUpperLeg');
+  const rUL = h.getNormalizedBoneNode('rightUpperLeg');
+  const lLL = h.getNormalizedBoneNode('leftLowerLeg');
+  const rLL = h.getNormalizedBoneNode('rightLowerLeg');
+  const lF = h.getNormalizedBoneNode('leftFoot');
+  const rF = h.getNormalizedBoneNode('rightFoot');
+  const lUA = h.getNormalizedBoneNode('leftUpperArm');
+  const rUA = h.getNormalizedBoneNode('rightUpperArm');
+  const spine = h.getNormalizedBoneNode('spine');
+
+  if (hips) hips.position.y = 0.14;
+  if (lUL) lUL.rotation.set(-1.42, 0.14, 0.06);
+  if (rUL) rUL.rotation.set(-1.42, -0.14, -0.06);
+  if (lLL) lLL.rotation.set(0.18, 0, 0);
+  if (rLL) rLL.rotation.set(0.18, 0, 0);
+  if (lF) lF.rotation.set(-0.35, 0, 0);
+  if (rF) rF.rotation.set(-0.35, 0, 0);
+  if (lUA) lUA.rotation.set(0.18, 0.10, -1.16);
+  if (rUA) rUA.rotation.set(0.18, -0.10, 1.16);
+  if (spine) spine.rotation.x = 0.08 + Math.sin(tSec * 2.1) * 0.015;
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+export function applyLyingPose(actor, worldPos, yawRad, tSec = 0, { height = 0.52 } = {}) {
+  actor.session.resetPose();
+  actor.vrm.scene.position.set(worldPos[0], (worldPos[1] ?? 0) + height, worldPos[2]);
+  actor.vrm.scene.rotation.set(-Math.PI / 2, yawRad, 0);
+  const h = actor.vrm.humanoid;
+  const lUA = h.getNormalizedBoneNode('leftUpperArm');
+  const rUA = h.getNormalizedBoneNode('rightUpperArm');
+  const spine = h.getNormalizedBoneNode('spine');
+  if (lUA) lUA.rotation.set(0.08, 0.05, -1.28);
+  if (rUA) rUA.rotation.set(0.08, -0.05, 1.28);
+  if (spine) spine.rotation.x = Math.sin(tSec * 1.8) * 0.014;
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+export function applyKneelPose(actor, worldPos, yawRad, tSec = 0) {
+  actor.session.resetPose();
+  actor.vrm.scene.position.set(worldPos[0], worldPos[1] ?? 0, worldPos[2]);
+  actor.vrm.scene.rotation.set(0, yawRad, 0);
+  const h = actor.vrm.humanoid;
+  const hips = h.getNormalizedBoneNode('hips');
+  const lUL = h.getNormalizedBoneNode('leftUpperLeg');
+  const rUL = h.getNormalizedBoneNode('rightUpperLeg');
+  const lLL = h.getNormalizedBoneNode('leftLowerLeg');
+  const rLL = h.getNormalizedBoneNode('rightLowerLeg');
+  const lF = h.getNormalizedBoneNode('leftFoot');
+  const rF = h.getNormalizedBoneNode('rightFoot');
+  const lUA = h.getNormalizedBoneNode('leftUpperArm');
+  const rUA = h.getNormalizedBoneNode('rightUpperArm');
+  const spine = h.getNormalizedBoneNode('spine');
+
+  if (hips) hips.position.y = 0.54;
+  if (lUL) lUL.rotation.set(-0.08, 0, 0);
+  if (rUL) rUL.rotation.set(-0.08, 0, 0);
+  if (lLL) lLL.rotation.set(1.58, 0, 0);
+  if (rLL) rLL.rotation.set(1.58, 0, 0);
+  if (lF) lF.rotation.set(0.65, 0, 0);
+  if (rF) rF.rotation.set(0.65, 0, 0);
+  if (lUA) lUA.rotation.set(0.08, 0.04, -1.22);
+  if (rUA) rUA.rotation.set(0.08, -0.04, 1.22);
+  if (spine) spine.rotation.x = 0.06 + Math.sin(tSec * 2.2) * 0.015;
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+export function applyCrouchPose(actor, worldPos, yawRad, tSec = 0) {
+  actor.session.resetPose();
+  actor.vrm.scene.position.set(worldPos[0], worldPos[1] ?? 0, worldPos[2]);
+  actor.vrm.scene.rotation.set(0, yawRad, 0);
+  const h = actor.vrm.humanoid;
+  const hips = h.getNormalizedBoneNode('hips');
+  const lUL = h.getNormalizedBoneNode('leftUpperLeg');
+  const rUL = h.getNormalizedBoneNode('rightUpperLeg');
+  const lLL = h.getNormalizedBoneNode('leftLowerLeg');
+  const rLL = h.getNormalizedBoneNode('rightLowerLeg');
+  const spine = h.getNormalizedBoneNode('spine');
+  const lUA = h.getNormalizedBoneNode('leftUpperArm');
+  const rUA = h.getNormalizedBoneNode('rightUpperArm');
+
+  if (hips) hips.position.y = 0.58;
+  if (lUL) lUL.rotation.set(-0.98, 0, 0);
+  if (rUL) rUL.rotation.set(-0.98, 0, 0);
+  if (lLL) lLL.rotation.set(1.75, 0, 0);
+  if (rLL) rLL.rotation.set(1.75, 0, 0);
+  if (spine) spine.rotation.x = 0.36 + Math.sin(tSec * 2.3) * 0.016;
+  if (lUA) lUA.rotation.set(0.24, 0.12, -1.10);
+  if (rUA) rUA.rotation.set(0.24, -0.12, 1.10);
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+/**
+ * Apply discrete hand shapes: 'relaxed' | 'fist' | 'palm' | 'point' | 'thumb'
+ */
+export function applyHandPreset(actor, side = 'right', preset = 'relaxed') {
+  if (!preset || preset === 'relaxed') return;
+  const h = actor.vrm.humanoid;
+  const sgn = side === 'left' ? -1 : 1;
+  const fingers = ['Index', 'Middle', 'Ring', 'Little'];
+
+  const setFinger = (fName, curlRad) => {
+    for (const seg of ['Proximal', 'Intermediate', 'Distal']) {
+      const node = h.getNormalizedBoneNode(`${side}${fName}${seg}`);
+      if (node) node.rotation.z = sgn * curlRad;
+    }
+  };
+
+  if (preset === 'fist') {
+    for (const f of fingers) setFinger(f, 1.15);
+    const th = h.getNormalizedBoneNode(`${side}ThumbProximal`);
+    if (th) th.rotation.y = sgn * 0.55;
+  } else if (preset === 'palm') {
+    for (const f of fingers) setFinger(f, 0.02);
+  } else if (preset === 'point') {
+    setFinger('Index', 0.04);
+    setFinger('Middle', 1.15);
+    setFinger('Ring', 1.15);
+    setFinger('Little', 1.15);
+  } else if (preset === 'thumb') {
+    for (const f of fingers) setFinger(f, 1.15);
+    const th = h.getNormalizedBoneNode(`${side}ThumbProximal`);
+    if (th) th.rotation.set(0, 0, -sgn * 0.35);
+  }
+}
+
+/**
+ * Drive VRM 1.0 eye gaze expressions ('left' | 'right' | 'up' | 'down' | 'center').
+ */
+export function applyEyeGaze(actor, gaze = 'center') {
+  const em = actor?.vrm?.expressionManager;
+  if (!em || !gaze || gaze === 'center') return;
+  const map = {
+    left: ['lookLeft', 0.75],
+    right: ['lookRight', 0.75],
+    up: ['lookUp', 0.65],
+    down: ['lookDown', 0.65],
+  };
+  const entry = map[gaze];
+  if (entry) {
+    try { em.setValue(entry[0], entry[1]); } catch {}
   }
 }

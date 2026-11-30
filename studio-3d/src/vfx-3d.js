@@ -122,21 +122,106 @@ export function drawPostVfx2D(ctx, vfxList = [], tSec = 0, cutStartSec = 0, W = 
       ctx.restore();
     } else if (vfx.type === 'flashback_glow') {
       ctx.save();
-      ctx.fillStyle = 'rgba(254, 243, 199, 0.14)';
+      // Warm golden radial edge vignette (clear center, warm memory glow on edges)
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.46, Math.min(W, H) * 0.24, W * 0.5, H * 0.46, Math.max(W, H) * 0.68);
+      g.addColorStop(0, 'rgba(255, 248, 225, 0.03)');
+      g.addColorStop(0.65, 'rgba(254, 240, 199, 0.16)');
+      g.addColorStop(1, 'rgba(245, 208, 138, 0.42)');
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
+
+      // Subtle double memory film border
+      const pad = Math.round(Math.min(W, H) * 0.024);
+      ctx.strokeStyle = 'rgba(255, 250, 235, 0.48)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
+      ctx.strokeStyle = 'rgba(255, 250, 235, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(pad + 10, pad + 10, W - (pad + 10) * 2, H - (pad + 10) * 2);
+
+      // Soft deterministic floating memory dust motes
+      for (let i = 0; i < 18; i++) {
+        const px = ((hash01(i, 31) + tSec * (0.015 + hash01(i, 37) * 0.02)) % 1.0) * W;
+        const py = ((hash01(i, 41) - tSec * (0.02 + hash01(i, 43) * 0.025) + 10.0) % 1.0) * H;
+        const r = 2.5 + hash01(i, 47) * 4.5;
+        ctx.fillStyle = `rgba(255, 251, 235, ${(0.28 + hash01(i, 53) * 0.35).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
+    } else if (vfx.type === 'burst') {
+      const start = vfx.startSec ?? cutStartSec;
+      const dur = vfx.durSec ?? 0.55;
+      const dt = tSec - start;
+      if (dt >= 0 && dt <= dur) {
+        const alpha = (1 - dt / dur) * 0.85;
+        ctx.save();
+        const cx = (vfx.cx ?? 0.5) * W;
+        const cy = (vfx.cy ?? 0.44) * H;
+        const count = vfx.count ?? 28;
+        ctx.strokeStyle = vfx.color || `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2;
+          const r0 = Math.min(W, H) * (0.28 + hash01(i, 7) * 0.14);
+          const r1 = Math.max(W, H) * (0.68 + hash01(i, 13) * 0.28);
+          ctx.lineWidth = 4 + hash01(i, 19) * 8;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+          ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (vfx.type === 'whip_blur') {
+      const start = vfx.startSec ?? cutStartSec;
+      const dur = vfx.durSec ?? 0.22;
+      const dt = tSec - start;
+      if (dt >= 0 && dt <= dur) {
+        const alpha = (1 - dt / dur) * 0.28;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+        for (let y = 0; y < H; y += 28) {
+          ctx.fillRect(0, y, W, 6);
+        }
+        ctx.restore();
+      }
     }
   }
 }
 
-export function getCameraShakeOffset(vfxList = [], tSec = 0) {
-  if (!Array.isArray(vfxList)) return [0, 0, 0];
-  const sh = vfxList.find((v) => v.type === 'camera_shake' && (v.startSec === undefined || tSec >= v.startSec) && (v.endSec === undefined || tSec <= v.endSec));
-  if (!sh) return [0, 0, 0];
-  const amp = sh.intensity ?? 0.025;
+export function getCameraShakeOffset(vfxList = [], tSec = 0, extraShake = null) {
+  let amp = 0;
+  let dt = 0;
+  if (Array.isArray(vfxList)) {
+    const sh = vfxList.find(
+      (v) =>
+        v.type === 'camera_shake' &&
+        (v.startSec === undefined || tSec >= v.startSec) &&
+        (v.endSec === undefined || tSec <= v.endSec)
+    );
+    if (sh) {
+      amp = sh.intensity ?? 0.025;
+      dt = Math.max(0, tSec - (sh.startSec ?? tSec));
+    }
+  }
+  if (extraShake && extraShake.intensity > 0) {
+    const eDt = Math.max(0, tSec - (extraShake.startSec ?? tSec));
+    if (eDt <= (extraShake.durSec ?? 0.45)) {
+      const eAmp = extraShake.intensity * Math.exp(-eDt * 6.5);
+      if (eAmp > amp) {
+        amp = eAmp;
+        dt = eDt;
+      }
+    }
+  }
+  if (amp <= 1e-5) return [0, 0, 0];
+  const decay = dt > 0 ? Math.exp(-dt * 4.5) : 1.0;
+  const eff = amp * Math.max(0.25, decay);
   return [
-    Math.sin(tSec * 47.0) * amp,
-    Math.cos(tSec * 53.0) * amp * 0.8,
+    (Math.sin(tSec * 47.0) + Math.sin(tSec * 83.0) * 0.45) * eff,
+    (Math.cos(tSec * 53.0) + Math.cos(tSec * 97.0) * 0.45) * eff * 0.8,
     0,
   ];
 }

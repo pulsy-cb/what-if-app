@@ -40,9 +40,18 @@ function solveRightArmReach(actor, targetWorld, { elbowBendRad = 0.42 } = {}) {
   actor.vrm.scene.updateMatrixWorld(true);
 }
 
+function mapLocalTimeToTimingFrame(localT, durationSec = 2.0, timing = STANDARD_TIMING_WINDOW, fallbackFrame = 105) {
+  if (localT === undefined || localT === null) return fallbackFrame;
+  const dur = Math.max(0.4, Number(durationSec || 2.0));
+  const u = Math.max(0, Math.min(1, Number(localT) / dur));
+  const startF = timing.reachStart ?? 18;
+  const endF = timing.releaseEnd ?? 160;
+  return Math.round(startF + (endF - startF) * u);
+}
+
 /**
  * Unified calibrated interaction solver for both the 12-panel calibration sheet
- * and episode-runtime.js. Guarantees reachable contacts & clean hand attachments.
+ * and episode-runtime.js. Animates across reach -> grasp -> use when localT is provided.
  */
 export function solveCalibratedInteraction(actor, spec = {}) {
   const action = spec.action || 'call_ear';
@@ -52,6 +61,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
   const rx = Math.cos(yaw), rz = -Math.sin(yaw);
   const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
+  const frame = spec.frame ?? mapLocalTimeToTimingFrame(spec.localT, spec.durationSec, timing, 105);
 
   if (action === 'call_ear' || action === 'text_view' || action === 'film_camera') {
     const restPos = spec.restPos || new THREE.Vector3(basePos[0] + fx * 0.30 - rx * 0.16, 0.86, basePos[2] + fz * 0.30 - rz * 0.16);
@@ -60,7 +70,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: SLOP_SMARTPHONE_PROFILE, mesh, restPosition: restPos, restQuaternion: restQuat },
       action,
       hand: spec.hand || 'right',
-      frame: 105,
+      frame,
       timing,
     });
     enforceAnatomicalPostureNaturalness(actor.session.host);
@@ -73,7 +83,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.mug, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'drink_handle',
       hand: 'right',
-      frame: 105,
+      frame,
       timing,
     });
     enforceAnatomicalPostureNaturalness(actor.session.host);
@@ -94,7 +104,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.mug, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'carry_body',
       hand: 'right',
-      frame: 105,
+      frame,
       timing,
     });
     if (!res.feasible) {
@@ -119,7 +129,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.sheet, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'pick_thin_pinch',
       hand: 'right',
-      frame: timing.graspFrame ?? 48,
+      frame: spec.localT !== undefined ? frame : (timing.graspFrame ?? 48),
       timing,
     });
     if (!res.feasible) {
@@ -140,7 +150,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: SLOP_KEYBOARD_PROFILE, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion(0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)) },
       action: 'type_discrete_keys',
       hand: 'right',
-      frame: 105,
+      frame,
       timing,
     });
     enforceAnatomicalPostureNaturalness(actor.session.host);
@@ -158,7 +168,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: SLOP_CONTROLLER_PROFILE, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'play_two_hands',
       hand: 'right',
-      frame: 105,
+      frame,
       timing,
     });
     enforceAnatomicalPostureNaturalness(actor.session.host);
@@ -171,7 +181,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.desk_button, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'press_button',
       hand: 'right',
-      frame: 78,
+      frame: spec.localT !== undefined ? frame : 78,
       timing,
     });
     // Ensure finger reaches directly onto button cap at y+0.036
@@ -183,10 +193,16 @@ export function solveCalibratedInteraction(actor, spec = {}) {
   throw new Error(`Unknown interaction action: ${action}`);
 }
 
-export function solveCalibratedHandover(donor, receiver, mesh, restPos) {
+export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
+  const restPos = opts instanceof THREE.Vector3 ? opts : opts?.restPos;
+  const localT = typeof opts === 'object' && !(opts instanceof THREE.Vector3) ? opts.localT : undefined;
+  const durationSec = typeof opts === 'object' && !(opts instanceof THREE.Vector3) ? opts.durationSec : 2.5;
   const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-  // Evaluate BEFORE transferFrame while donor arm is extended and sheet is in mid-transfer!
-  const midFrame = Math.max(timing.reachStart + 10, (timing.transferFrame ?? 80) - 8);
+  const transferF = timing.transferFrame ?? 80;
+  const midFrame = localT !== undefined
+    ? mapLocalTimeToTimingFrame(localT, durationSec, timing, transferF - 8)
+    : Math.max(timing.reachStart + 10, transferF - 8);
+
   const res = solveHandover(donor.session, receiver.session, {
     object: {
       profile: BUILTIN_OBJECT_PROFILES.sheet,
@@ -198,14 +214,17 @@ export function solveCalibratedHandover(donor, receiver, mesh, restPos) {
     timing,
   });
 
-  // Ensure both hands & visible sheet meet cleanly at the midpoint between donor & receiver
+  // Animate donor -> midpoint -> receiver smoothly across localT
   donor.vrm.scene.updateMatrixWorld(true);
   receiver.vrm.scene.updateMatrixWorld(true);
   const dPos = donor.vrm.scene.position;
   const rPos = receiver.vrm.scene.position;
-  const mid = dPos.clone().lerp(rPos, 0.5).add(new THREE.Vector3(0, 1.14, 0.06));
-  solveRightArmReach(donor, mid.clone().add(new THREE.Vector3(-0.04, 0, 0)), { elbowBendRad: 0.32 });
-  solveRightArmReach(receiver, mid.clone().add(new THREE.Vector3(0.04, 0, 0)), { elbowBendRad: 0.32 });
+  const u = localT !== undefined ? Math.max(0, Math.min(1, localT / Math.max(0.4, durationSec))) : 0.5;
+  const mid = dPos.clone().lerp(rPos, 0.38 + 0.24 * u).add(new THREE.Vector3(0, 1.12, 0.06));
+  const donorReach = u < 0.75 ? mid.clone().add(new THREE.Vector3(-0.04, 0, 0)) : dPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
+  const recvReach = u > 0.25 ? mid.clone().add(new THREE.Vector3(0.04, 0, 0)) : rPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
+  solveRightArmReach(donor, donorReach, { elbowBendRad: u < 0.75 ? 0.30 : 0.55 });
+  solveRightArmReach(receiver, recvReach, { elbowBendRad: u > 0.25 ? 0.30 : 0.55 });
   donor.vrm.update(0);
   receiver.vrm.update(0);
   donor.vrm.scene.updateMatrixWorld(true);
@@ -218,7 +237,8 @@ export function solveCalibratedHandover(donor, receiver, mesh, restPos) {
     const hReceiver = new THREE.Vector3();
     dHand.getWorldPosition(hDonor);
     rHand.getWorldPosition(hReceiver);
-    propPos = hDonor.lerp(hReceiver, 0.5);
+    const blend = Math.max(0, Math.min(1, (u - 0.3) / 0.4));
+    propPos = hDonor.lerp(hReceiver, blend);
   }
   if (mesh) {
     mesh.visible = true;
@@ -226,4 +246,75 @@ export function solveCalibratedHandover(donor, receiver, mesh, restPos) {
     mesh.rotation.set(0.12, 0, 0);
   }
   return { feasible: true, state: res.feasible ? 'calibrated_handover' : 'fallback_handover' };
+}
+
+/**
+ * Animated 2-character duo interactions ('handshake' | 'hug' | 'push' | 'whisper').
+ */
+export function solveDuoInteraction(actorA, actorB, action = 'handshake', localT = 0.5, durationSec = 2.0) {
+  if (!actorA || !actorB) return;
+  const u = Math.max(0, Math.min(1, localT / Math.max(0.3, durationSec)));
+  const pA = actorA.vrm.scene.position;
+  const pB = actorB.vrm.scene.position;
+  const mid = pA.clone().lerp(pB, 0.5);
+
+  if (action === 'handshake') {
+    const shakeY = Math.sin(localT * 10) * 0.045 * Math.sin(u * Math.PI);
+    const target = mid.clone().add(new THREE.Vector3(0, 1.02 + shakeY, 0));
+    solveRightArmReach(actorA, target, { elbowBendRad: 0.35 });
+    solveRightArmReach(actorB, target, { elbowBendRad: 0.35 });
+  } else if (action === 'hug') {
+    const closeAmt = Math.sin(Math.min(1, u * 1.5) * Math.PI * 0.5);
+    const targetA = pB.clone().add(new THREE.Vector3(0, 1.18, 0));
+    const targetB = pA.clone().add(new THREE.Vector3(0, 1.18, 0));
+    if (closeAmt > 0.1) {
+      solveRightArmReach(actorA, targetA, { elbowBendRad: 0.65 });
+      solveRightArmReach(actorB, targetB, { elbowBendRad: 0.65 });
+    }
+  } else if (action === 'push') {
+    const thrust = Math.sin(Math.min(1, u * 2.2) * Math.PI);
+    const target = pB.clone().add(new THREE.Vector3(0, 1.15, 0));
+    solveRightArmReach(actorA, target, { elbowBendRad: 0.15 + (1 - thrust) * 0.5 });
+    const spnB = actorB.vrm.humanoid.getNormalizedBoneNode('spine');
+    if (spnB) spnB.rotation.x -= thrust * 0.28;
+  } else if (action === 'whisper') {
+    const headB = actorB.vrm.humanoid.getNormalizedBoneNode('head');
+    const spnA = actorA.vrm.humanoid.getNormalizedBoneNode('spine');
+    if (spnA) spnA.rotation.x += 0.22;
+    if (headB) headB.rotation.z += 0.16;
+  }
+}
+
+export function attachHeldPropToHand(actor, propMesh, hand = 'right', offset = [0, 0.02, 0.03]) {
+  if (!actor || !propMesh) return;
+  const boneName = hand === 'left' ? 'leftHand' : 'rightHand';
+  const handNode = actor.vrm.humanoid.getNormalizedBoneNode(boneName);
+  if (!handNode) return;
+  actor.vrm.scene.updateMatrixWorld(true);
+  const wp = getWorldPos(handNode);
+  const wq = new THREE.Quaternion();
+  handNode.getWorldQuaternion(wq);
+  const off = new THREE.Vector3(...offset).applyQuaternion(wq);
+  propMesh.position.copy(wp).add(off);
+  propMesh.quaternion.copy(wq);
+  propMesh.visible = true;
+}
+
+export function evaluatePropRelease(propMesh, startPos, releaseSpec = {}, tSec = 0) {
+  if (!propMesh || !releaseSpec) return false;
+  const atSec = releaseSpec.atSec ?? 0;
+  if (tSec < atSec) return false;
+  const dur = Math.max(0.15, releaseSpec.durSec ?? 0.55);
+  const u = Math.max(0, Math.min(1, (tSec - atSec) / dur));
+  const to = releaseSpec.to || [startPos.x + 0.5, 0.04, startPos.z + 0.4];
+  const target = new THREE.Vector3(to[0], to[1] ?? 0.04, to[2]);
+  propMesh.position.lerpVectors(startPos, target, u);
+  if (releaseSpec.how === 'throw') {
+    propMesh.position.y += Math.sin(u * Math.PI) * (releaseSpec.arcHeight ?? 0.65);
+    propMesh.rotation.x += u * 6.0;
+  } else if (releaseSpec.how === 'drop') {
+    propMesh.position.y = THREE.MathUtils.lerp(startPos.y, target.y, u * u);
+  }
+  propMesh.visible = !(releaseSpec.into && u >= 0.98);
+  return true;
 }

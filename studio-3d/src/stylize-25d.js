@@ -236,19 +236,39 @@ export function buildRoomShell(W, D, H, {
     }
     grp.add(cloudsGroup);
 
-    // Distant atmospheric horizon silhouettes (trees / houses / hills)
-    const silMat = new THREE.MeshBasicMaterial({ color: 0x94ad9e });
+    // Distant atmospheric horizon silhouettes (stylized gabled houses & layered foliage trees)
+    const bldgMat = new THREE.MeshBasicMaterial({ color: 0x9aa9b8 });
+    const roofMat = new THREE.MeshBasicMaterial({ color: 0x7c8a99 });
+    const treeMat = new THREE.MeshBasicMaterial({ color: 0x7da18c });
     const silGroup = new THREE.Group();
     silGroup.name = 'horizonSilhouettes';
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const rad = 24 + (i % 3) * 2.5;
-      const h = 2.2 + (i % 4) * 1.1;
-      const w = 2.4 + (i % 2) * 1.4;
-      const sil = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.2), silMat);
-      sil.position.set(Math.cos(ang) * rad, h / 2 - 0.1, Math.sin(ang) * rad);
-      sil.rotation.y = -ang + Math.PI / 2;
-      silGroup.add(sil);
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2;
+      const rad = 23 + (i % 3) * 2.8;
+      const item = new THREE.Group();
+      if (i % 3 === 0) {
+        // Stylized tree cluster
+        const r = 1.4 + (i % 2) * 0.5;
+        const crown = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), treeMat);
+        crown.position.y = r * 1.1;
+        crown.scale.set(1.2, 0.85, 0.9);
+        const side = new THREE.Mesh(new THREE.SphereGeometry(r * 0.72, 7, 5), treeMat);
+        side.position.set(r * 0.8, r * 0.75, 0);
+        item.add(crown, side);
+      } else {
+        // Stylized house/building with pitched roof
+        const h = 2.0 + (i % 4) * 0.95;
+        const w = 2.2 + (i % 2) * 1.1;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.4), bldgMat);
+        body.position.y = h / 2 - 0.1;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.75, 1.1, 4), roofMat);
+        roof.position.y = h + 0.4;
+        roof.rotation.y = Math.PI / 4;
+        item.add(body, roof);
+      }
+      item.position.set(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+      item.rotation.y = -ang + Math.PI / 2;
+      silGroup.add(item);
     }
     grp.add(silGroup);
 
@@ -540,6 +560,9 @@ export function createOutlineComposer(rw, rh, renderer = null) {
       uThickness: { value: 1.85 },
       uInkColor: { value: new THREE.Color(0x2d2428) },
       uCelStrength: { value: 0.12 },
+      uDofStrength: { value: 0.0 },
+      uFocusDepth: { value: 0.92 },
+      uLookMode: { value: 0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -557,10 +580,57 @@ export function createOutlineComposer(rw, rh, renderer = null) {
       uniform float uThickness;
       uniform vec3 uInkColor;
       uniform float uCelStrength;
+      uniform float uDofStrength;
+      uniform float uFocusDepth;
+      uniform int uLookMode;
       varying vec2 vUv;
+
+      vec3 applyLookGrade(vec3 c, int mode) {
+        if (mode == 0) return c; // vibrant (default)
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (mode == 1) { // drama: slightly deeper contrast & warm-cool split
+          vec3 g = pow(max(c, vec3(0.0)), vec3(1.08));
+          return mix(g, vec3(g.r * 1.04, g.g * 0.98, g.b * 1.05), 0.35);
+        } else if (mode == 2) { // memory: warm nostalgic pastel flashback (2D parity)
+          vec3 desat = mix(vec3(luma), c, 0.68);
+          vec3 sepia = vec3(luma * 1.12, luma * 0.99, luma * 0.80);
+          vec3 mem = mix(desat, sepia, 0.44);
+          return clamp(mem * 1.04 + vec3(0.045, 0.032, 0.012), 0.0, 1.0);
+        } else if (mode == 3) { // tension: cool desaturated teal/slate
+          vec3 desat = mix(vec3(luma), c, 0.72);
+          return vec3(desat.r * 0.92, desat.g * 0.98, desat.b * 1.08);
+        } else if (mode == 4) { // revelation: bright crisp lift
+          return clamp(c * 1.08 + vec3(0.02, 0.02, 0.03), 0.0, 1.0);
+        } else if (mode == 5) { // nightmare: dark crimson/violet tint
+          vec3 desat = mix(vec3(luma), c, 0.55);
+          return vec3(desat.r * 1.06, desat.g * 0.78, desat.b * 0.96);
+        } else if (mode == 6) { // rewind: cool cyan-magenta shift
+          return vec3(c.r * 0.94, c.g * 0.96, c.b * 1.12);
+        }
+        return c;
+      }
 
       void main() {
         vec3 col = max(texture2D(tColor, vUv).rgb, vec3(0.0));
+
+        // Optional bokeh DOF blur around uFocusDepth
+        if (uDofStrength > 0.01) {
+          float dC = texture2D(tDepth, vUv).r;
+          float coc = clamp(abs(dC - uFocusDepth) * 42.0, 0.0, 1.0) * uDofStrength;
+          if (coc > 0.02) {
+            vec2 r = (1.0 / uRes) * (coc * 4.5);
+            vec3 acc = col;
+            acc += texture2D(tColor, vUv + vec2(r.x, 0.0)).rgb;
+            acc += texture2D(tColor, vUv - vec2(r.x, 0.0)).rgb;
+            acc += texture2D(tColor, vUv + vec2(0.0, r.y)).rgb;
+            acc += texture2D(tColor, vUv - vec2(0.0, r.y)).rgb;
+            acc += texture2D(tColor, vUv + vec2(r.x * 0.7, r.y * 0.7)).rgb;
+            acc += texture2D(tColor, vUv + vec2(-r.x * 0.7, r.y * 0.7)).rgb;
+            acc += texture2D(tColor, vUv + vec2(r.x * 0.7, -r.y * 0.7)).rgb;
+            acc += texture2D(tColor, vUv + vec2(-r.x * 0.7, -r.y * 0.7)).rgb;
+            col = acc / 9.0;
+          }
+        }
 
         // Subtle luminance-only 5-step cel softening evaluated in perceptual sRGB space
         if (uCelStrength > 0.001) {
@@ -602,6 +672,7 @@ export function createOutlineComposer(rw, rh, renderer = null) {
           outCol = mix(col, tintedInk, edge * 0.78);
         }
 
+        outCol = applyLookGrade(outCol, uLookMode);
         gl_FragColor = vec4(outCol, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -613,15 +684,20 @@ export function createOutlineComposer(rw, rh, renderer = null) {
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
 
+  const LOOK_MAP = { vibrant: 0, drama: 1, memory: 2, tension: 3, revelation: 4, nightmare: 5, rewind: 6 };
+
   return {
-    render(renderer, scene, camera, thickness = 1.85, celStrength = 0.16) {
-      if (thickness <= 0.01 && celStrength <= 0.001) {
+    render(renderer, scene, camera, thickness = 1.85, celStrength = 0.16, opts = {}) {
+      if (thickness <= 0.01 && celStrength <= 0.001 && !(opts?.dofStrength > 0) && !opts?.look) {
         renderer.setRenderTarget(null);
         renderer.render(scene, camera);
         return;
       }
       postMat.uniforms.uThickness.value = thickness;
       postMat.uniforms.uCelStrength.value = celStrength;
+      postMat.uniforms.uDofStrength.value = opts?.dofStrength ?? 0.0;
+      postMat.uniforms.uFocusDepth.value = opts?.focusDepth ?? 0.92;
+      postMat.uniforms.uLookMode.value = LOOK_MAP[opts?.look] ?? 0;
 
       renderer.setRenderTarget(colorRT);
       renderer.clear(true, true, true);

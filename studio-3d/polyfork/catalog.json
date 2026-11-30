@@ -12780,5 +12780,3204 @@
         "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
       }
     }
+  },
+  "kitchen-sink-7ea438": {
+    "id": "kitchen-sink-7ea438",
+    "title": "Kitchen Sink",
+    "class": "prop",
+    "triangles": 374,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/kitchen-sink-7ea438",
+    "thumbnail": "https://polyfork.dev/files/kitchen-sink-7ea438/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/kitchen-sink-7ea438-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/kitchen-sink-7ea438?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 1236,
+      "preview_glb": "https://polyfork.dev/cdn/kitchen-sink-7ea438-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/kitchen-sink-7ea438-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 374,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "tap-spout",
+      "tap-lever"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 1,
+      "y": 0.56,
+      "z": 0.5
+    },
+    "origin_y": 0,
+    "mass_kg": 30,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/kitchen-sink-7ea438.glb",
+      "mjs": "https://polyfork.dev/cdn/kitchen-sink-7ea438.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/kitchen-sink-7ea438.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/kitchen-sink-7ea438.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/kitchen-sink-7ea438.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/kitchen-sink-7ea438.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/kitchen-sink-7ea438.mtl",
+        "also_fetch_note": "save it beside the .obj as kitchen-sink-7ea438.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/kitchen-sink-7ea438-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        0.5,
+        0.9
+      ],
+      "real_dimension": "length",
+      "as_built_m": 1,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 1 m, is inside the typical real 0.5-0.9 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 30,
+      "mass_source": "estimated",
+      "material": "ceramic",
+      "body": "static",
+      "dimensions_m": {
+        "x": 1,
+        "y": 0.562,
+        "z": 0.5
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.10569,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 2,
+        "colliders_url": "https://polyfork.dev/cdn/kitchen-sink-7ea438-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 30,
+      "simready_metadata_rigid_body_count": 0,
+      "usd_dimensions": [
+        1,
+        0.5,
+        0.562
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "1m wide sink module dropping into a worktop run: deep ceramic basin with a slim brushed brass mixer tap and a shallow drainer, knob for single or double bowl and for a flush undermount or a proud belfast front.",
+    "palette": [
+      {
+        "hex": "#c9a24b",
+        "share": 0.455
+      },
+      {
+        "hex": "#faf8f3",
+        "share": 0.332
+      },
+      {
+        "hex": "#f8f4ef",
+        "share": 0.128
+      },
+      {
+        "hex": "#f3eee8",
+        "share": 0.086
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "tap-spout": {
+        "axis": "y",
+        "range": [
+          0,
+          80
+        ]
+      },
+      "tap-lever": {
+        "axis": "x",
+        "range": [
+          0,
+          -34
+        ]
+      }
+    },
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-08-17 21:18:51",
+    "renders": [
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/back.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/close.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/compare.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/detail.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/front.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/hero-crop.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/hero.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/left.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/low-back.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/low.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/pose-tap-lever.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/pose-tap-spout.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/proofs.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/right.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/top.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/under.png",
+      "https://polyfork.dev/files/kitchen-sink-7ea438/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Kitchen Sink by Polyfork (https://polyfork.dev/asset/kitchen-sink-7ea438), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "kitchen-island-47f4c8": {
+    "id": "kitchen-island-47f4c8",
+    "title": "Kitchen Island",
+    "class": "prop",
+    "triangles": 486,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/kitchen-island-47f4c8",
+    "thumbnail": "https://polyfork.dev/files/kitchen-island-47f4c8/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/kitchen-island-47f4c8-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/kitchen-island-47f4c8?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 1002,
+      "preview_glb": "https://polyfork.dev/cdn/kitchen-island-47f4c8-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/kitchen-island-47f4c8-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 486,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "door-l",
+      "door-r",
+      "door-l2",
+      "door-r2"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 2,
+      "y": 0.9,
+      "z": 1
+    },
+    "origin_y": 0,
+    "mass_kg": 150,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/kitchen-island-47f4c8.glb",
+      "mjs": "https://polyfork.dev/cdn/kitchen-island-47f4c8.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/kitchen-island-47f4c8.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/kitchen-island-47f4c8.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/kitchen-island-47f4c8.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/kitchen-island-47f4c8.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/kitchen-island-47f4c8.mtl",
+        "also_fetch_note": "save it beside the .obj as kitchen-island-47f4c8.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/kitchen-island-47f4c8-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        1.8,
+        3
+      ],
+      "real_dimension": "length",
+      "as_built_m": 2,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 2 m, is inside the typical real 1.8-3 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 150,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 2,
+        "y": 0.9,
+        "z": 1
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.437305,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 11,
+        "colliders_url": "https://polyfork.dev/cdn/kitchen-island-47f4c8-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 150,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        2,
+        1,
+        0.9
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 5,
+    "description": "2x1m freestanding kitchen island at 0.9m high, cabinet doors on one long face and a plain panelled back with a small breakfast overhang on the other, knob for overhang depth and for closed cabinets or open end shelving.",
+    "palette": [
+      {
+        "hex": "#b8946a",
+        "share": 0.424
+      },
+      {
+        "hex": "#e0c078",
+        "share": 0.198
+      },
+      {
+        "hex": "#8a6244",
+        "share": 0.185
+      },
+      {
+        "hex": "#e3cba5",
+        "share": 0.152
+      },
+      {
+        "hex": "#d2b084",
+        "share": 0.041
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "door-l": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      },
+      "door-l2": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r2": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      },
+      "door-l3": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r3": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      }
+    },
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-08-17 21:21:28",
+    "renders": [
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/back.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/close.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/compare.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/detail.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/front.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/hero-crop.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/hero.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/left.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/low-back.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/low.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/pose-door-l.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/pose-door-l2.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/pose-door-r.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/pose-door-r2.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/proofs.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/right.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/top.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/under.png",
+      "https://polyfork.dev/files/kitchen-island-47f4c8/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Kitchen Island by Polyfork (https://polyfork.dev/asset/kitchen-island-47f4c8), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "wall-cabinet-run-cc0425": {
+    "id": "wall-cabinet-run-cc0425",
+    "title": "Wall Cabinet Run",
+    "class": "prop",
+    "triangles": 226,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/wall-cabinet-run-cc0425",
+    "thumbnail": "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/wall-cabinet-run-cc0425?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 392,
+      "preview_glb": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/wall-cabinet-run-cc0425-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 226,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "door-l",
+      "door-r"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": true,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 1,
+      "y": 0.7,
+      "z": 0.35
+    },
+    "origin_y": 1.5,
+    "mass_kg": 45,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425.glb",
+      "mjs": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/wall-cabinet-run-cc0425.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/wall-cabinet-run-cc0425.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/wall-cabinet-run-cc0425.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/wall-cabinet-run-cc0425.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/wall-cabinet-run-cc0425.mtl",
+        "also_fetch_note": "save it beside the .obj as wall-cabinet-run-cc0425.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "night": {
+      "lens": {
+        "color": "#e0c078",
+        "intensity": 0.9,
+        "albedo": "#f3eee8",
+        "findable": true,
+        "describe": "under-cabinet strip washing the worktop below"
+      },
+      "glass": {
+        "color": "#e0c078",
+        "intensity": 0.5,
+        "albedo": null,
+        "findable": false,
+        "describe": "cabinet interior seen through the glazed leaves"
+      }
+    },
+    "night_note": "each zone is found by its ALBEDO in COLOR_0: match those vertices exactly, make them emissive at the zone colour and intensity, and drop your scene lights. That is the whole night look. NOT glass: that colour is not in this asset's geometry as it ships (default settings), so there is nothing to match and the zone cannot be lit this way. Skip it rather than guessing at a nearby colour.",
+    "params_url": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425-params.json",
+    "real_scale": null,
+    "physics": {
+      "mass_kg": 45,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 1,
+        "y": 0.7,
+        "z": 0.35
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.240499,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 4,
+        "colliders_url": "https://polyfork.dev/cdn/wall-cabinet-run-cc0425-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 45,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        1,
+        0.35,
+        0.7
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "1m wide, 0.7m tall, 0.35m deep wall cabinet hung with its underside at 1.5m, flat painted doors with slim brass bar handles, tiles end to end, knob for two doors, a glazed front or a lift-up flap.",
+    "palette": [
+      {
+        "hex": "#faf8f3",
+        "share": 0.381
+      },
+      {
+        "hex": "#c9a24b",
+        "share": 0.23
+      },
+      {
+        "hex": "#d2b084",
+        "share": 0.195
+      },
+      {
+        "hex": "#8a6244",
+        "share": 0.186
+      },
+      {
+        "hex": "#f3eee8",
+        "share": 0.009
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "already at installed height (minY = 1.5 m): the model is built where it belongs, so place it at y=0 and do not lift it. Fixed to the wall, built for a 1.5 m wall: shift it by the difference if yours is a different height",
+    "mount": {
+      "to": "wall",
+      "height": 1.5
+    },
+    "rigged_parts": {
+      "door-l": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      },
+      "door-l2": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r2": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      },
+      "door-l3": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      },
+      "door-r3": {
+        "axis": "y",
+        "range": [
+          0,
+          85
+        ]
+      },
+      "flap": {
+        "axis": "x",
+        "range": [
+          0,
+          -80
+        ]
+      },
+      "flap2": {
+        "axis": "x",
+        "range": [
+          0,
+          -80
+        ]
+      },
+      "flap3": {
+        "axis": "x",
+        "range": [
+          0,
+          -80
+        ]
+      }
+    },
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-08-22 09:14:46",
+    "renders": [
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/back.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/close.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/compare.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/connect.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/detail.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/front.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/hero-crop.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/hero.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/left.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/low-back.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/low.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/pose-door-l.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/pose-door-r.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/proofs.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/right.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/top.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/under.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-bay-flap.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-bay-glazed.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-colorway-chalk-white.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-colorway-plaster-oak.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-colorway-sage-fitted.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-colorway-walnut-fronts.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-handles-knob.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-lived_in-0.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-lived_in-1.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-width-1.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/variant-width-3.png",
+      "https://polyfork.dev/files/wall-cabinet-run-cc0425/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Wall Cabinet Run by Polyfork (https://polyfork.dev/asset/wall-cabinet-run-cc0425), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "fridge-freezer-fb9b5a": {
+    "id": "fridge-freezer-fb9b5a",
+    "title": "Fridge Freezer",
+    "class": "prop",
+    "triangles": 344,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/fridge-freezer-fb9b5a",
+    "thumbnail": "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/fridge-freezer-fb9b5a?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 796,
+      "preview_glb": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/fridge-freezer-fb9b5a-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 344,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "door-fridge",
+      "door-freezer"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": true,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 0.6,
+      "y": 1.9,
+      "z": 0.65
+    },
+    "origin_y": 0,
+    "mass_kg": 80,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a.glb",
+      "mjs": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/fridge-freezer-fb9b5a.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/fridge-freezer-fb9b5a.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/fridge-freezer-fb9b5a.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/fridge-freezer-fb9b5a.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/fridge-freezer-fb9b5a.mtl",
+        "also_fetch_note": "save it beside the .obj as fridge-freezer-fb9b5a.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "night": {
+      "cavity": {
+        "color": "#ffd9a0",
+        "intensity": 0.6,
+        "albedo": "#f8f4ef",
+        "findable": true,
+        "describe": "the cabinet lamp spilling out of an open door"
+      }
+    },
+    "night_note": "each zone is found by its ALBEDO in COLOR_0: match those vertices exactly, make them emissive at the zone colour and intensity, and drop your scene lights. That is the whole night look.",
+    "params_url": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        1.7,
+        2
+      ],
+      "real_dimension": "height",
+      "as_built_m": 1.9,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 1.9 m, is inside the typical real 1.7-2 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 80,
+      "mass_source": "estimated",
+      "material": "metal",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 0.6,
+        "y": 1.9,
+        "z": 0.65
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.733919,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 9,
+        "colliders_url": "https://polyfork.dev/cdn/fridge-freezer-fb9b5a-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 80,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        0.6,
+        0.65,
+        1.9
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "0.6x0.65m tall fridge freezer at 1.9m high, brushed metal doors with a recessed handle channel and a split at two-thirds height, knob for freestanding or panelled-in front and door open or shut.",
+    "palette": [
+      {
+        "hex": "#47423c",
+        "share": 0.337
+      },
+      {
+        "hex": "#8c837a",
+        "share": 0.233
+      },
+      {
+        "hex": "#e3e6e4",
+        "share": 0.186
+      },
+      {
+        "hex": "#b4aaa0",
+        "share": 0.14
+      },
+      {
+        "hex": "#f8f4ef",
+        "share": 0.105
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "door-fridge": {
+        "axis": "y",
+        "range": [
+          0,
+          -40
+        ]
+      },
+      "door-freezer": {
+        "axis": "y",
+        "range": [
+          0,
+          -85
+        ]
+      }
+    },
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-08-16 21:24:18",
+    "renders": [
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/back.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/close.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/compare.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/detail.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/front.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/hero-crop.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/hero.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/left.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/low-back.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/low.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/pose-door-freezer.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/pose-door-fridge.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/proofs.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/right.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/top.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/under.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-colorway-butter-retro.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-colorway-chalk-white.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-colorway-graphite.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-front-panelled.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-lived_in-0.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-lived_in-1.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-shelves-2.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-shelves-5.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-split-0.34.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-split-0.66.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-swing-shut.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/variant-swing-wide.png",
+      "https://polyfork.dev/files/fridge-freezer-fb9b5a/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Fridge Freezer by Polyfork (https://polyfork.dev/asset/fridge-freezer-fb9b5a), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "dining-table-7af83a": {
+    "id": "dining-table-7af83a",
+    "title": "Dining Table",
+    "class": "prop",
+    "triangles": 228,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/dining-table-7af83a",
+    "thumbnail": "https://polyfork.dev/files/dining-table-7af83a/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/dining-table-7af83a-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/dining-table-7af83a?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 824,
+      "preview_glb": "https://polyfork.dev/cdn/dining-table-7af83a-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/dining-table-7af83a-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 228,
+    "preview_fidelity": 1,
+    "preview_rigged": false,
+    "preview_rig": "flat",
+    "preview_note": "the store's lightweight copy: one mesh with no node names and no normals. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 1.8,
+      "y": 0.75,
+      "z": 0.9
+    },
+    "origin_y": 0,
+    "mass_kg": 60,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/dining-table-7af83a.glb",
+      "mjs": "https://polyfork.dev/cdn/dining-table-7af83a.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/dining-table-7af83a.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/dining-table-7af83a.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/dining-table-7af83a.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/dining-table-7af83a.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/dining-table-7af83a.mtl",
+        "also_fetch_note": "save it beside the .obj as dining-table-7af83a.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/dining-table-7af83a-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        1.4,
+        2.4
+      ],
+      "real_dimension": "length",
+      "as_built_m": 1.8,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 1.8 m, is inside the typical real 1.4-2.4 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 60,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 1.8,
+        "y": 0.75,
+        "z": 0.9
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.204181,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 6,
+        "colliders_url": "https://polyfork.dev/cdn/dining-table-7af83a-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 60,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        1.8,
+        0.9,
+        0.75
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 1,
+    "description": "1.8x0.9m oak dining table at 0.75m high with a chamfered top and square tapered legs set in from the corners, knob for four-seat, six-seat and round tops and for oak or walnut with a painted underframe.",
+    "palette": [
+      {
+        "hex": "#d2b084",
+        "share": 0.456
+      },
+      {
+        "hex": "#e3cba5",
+        "share": 0.404
+      },
+      {
+        "hex": "#f3eee8",
+        "share": 0.14
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-08-16 09:59:58",
+    "renders": [
+      "https://polyfork.dev/files/dining-table-7af83a/renders/back.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/close.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/compare.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/detail.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/front.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/hero-crop.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/hero.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/left.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/low-back.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/low.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/right.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/top.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/under.png",
+      "https://polyfork.dev/files/dining-table-7af83a/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Dining Table by Polyfork (https://polyfork.dev/asset/dining-table-7af83a), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "dining-chair-530532": {
+    "id": "dining-chair-530532",
+    "title": "Dining Chair",
+    "class": "prop",
+    "triangles": 530,
+    "kit": "open-plan-b2ebd3",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/dining-chair-530532",
+    "thumbnail": "https://polyfork.dev/files/dining-chair-530532/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/dining-chair-530532-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/dining-chair-530532?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 2200,
+      "preview_glb": "https://polyfork.dev/cdn/dining-chair-530532-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/dining-chair-530532-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 530,
+    "preview_fidelity": 1,
+    "preview_rigged": false,
+    "preview_rig": "flat",
+    "preview_note": "the store's lightweight copy: one mesh with no node names and no normals. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 0.45,
+      "y": 0.86,
+      "z": 0.45
+    },
+    "origin_y": 0,
+    "mass_kg": 7,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/dining-chair-530532.glb",
+      "mjs": "https://polyfork.dev/cdn/dining-chair-530532.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/dining-chair-530532.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/dining-chair-530532.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/dining-chair-530532.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/dining-chair-530532.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/dining-chair-530532.mtl",
+        "also_fetch_note": "save it beside the .obj as dining-chair-530532.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/dining-chair-530532-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        0.8,
+        1
+      ],
+      "real_dimension": "height",
+      "as_built_m": 0.86,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 0.86 m, is inside the typical real 0.8-1 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 7,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 0.45,
+        "y": 0.862,
+        "z": 0.446
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.035823,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 8,
+        "colliders_url": "https://polyfork.dev/cdn/dining-chair-530532-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 7,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        0.45,
+        0.446,
+        0.862
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 2,
+    "description": "0.45m square dining chair with a shaped timber back, a linen-padded seat and round splayed legs, knob for spindle back, solid back and an upholstered fully padded version.",
+    "palette": [
+      {
+        "hex": "#d2b084",
+        "share": 0.494
+      },
+      {
+        "hex": "#b8946a",
+        "share": 0.226
+      },
+      {
+        "hex": "#f3eee8",
+        "share": 0.158
+      },
+      {
+        "hex": "#f8f4ef",
+        "share": 0.121
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [
+      "seat-pad"
+    ],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "detaching": "detachable parts are named groups you may hide or remove: obj.getObjectByName(part).visible = false, or .removeFromParent(). The surface behind each is closed, so nothing shows a hole",
+    "published_at": "2026-08-16 19:29:45",
+    "renders": [
+      "https://polyfork.dev/files/dining-chair-530532/renders/back.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/close.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/compare.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/detail.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/front.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/hero-crop.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/hero.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/left.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/low-back.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/low.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/proofs.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/removed-seat-pad.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/right.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/top.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/under.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-back-solid.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-back-spindle.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-back-upholstered.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-backHeight-0.75.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-backHeight-0.92.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-colorway-oak-clay.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-colorway-painted-ash.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-colorway-walnut-linen.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-lived_in-0.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/variant-lived_in-1.png",
+      "https://polyfork.dev/files/dining-chair-530532/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Dining Chair by Polyfork (https://polyfork.dev/asset/dining-chair-530532), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "painted-rowing-boat-ca5c1a": {
+    "id": "painted-rowing-boat-ca5c1a",
+    "title": "Painted Rowing Boat",
+    "class": "vehicle",
+    "triangles": 2559,
+    "kit": "mediterranean-island-village-4ac936",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/painted-rowing-boat-ca5c1a",
+    "thumbnail": "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/painted-rowing-boat-ca5c1a?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 6973,
+      "preview_glb": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 2559,
+    "preview_fidelity": 1,
+    "preview_rigged": false,
+    "preview_rig": "flat",
+    "preview_note": "the store's lightweight copy: one mesh with no node names and no normals. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": true,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 1.44,
+      "y": 0.98,
+      "z": 3.65
+    },
+    "origin_y": -0.27,
+    "mass_kg": 150,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a.glb",
+      "mjs": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/painted-rowing-boat-ca5c1a.mtl",
+        "also_fetch_note": "save it beside the .obj as painted-rowing-boat-ca5c1a.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "decals": [
+      {
+        "name": "bow-name-starboard",
+        "size": [
+          0.42,
+          0.11
+        ],
+        "at": [
+          0.396,
+          0.154,
+          0.951
+        ],
+        "normal": [
+          0.85,
+          -0.371,
+          0.373
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "describe": "The boat's painted name on the starboard bow topsides, between the waterline and the white wale."
+      },
+      {
+        "name": "bow-name-port",
+        "size": [
+          0.42,
+          0.11
+        ],
+        "at": [
+          -0.396,
+          0.154,
+          0.951
+        ],
+        "normal": [
+          -0.85,
+          -0.371,
+          0.373
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "describe": "The boat's painted name on the port bow topsides, between the waterline and the white wale."
+      }
+    ],
+    "decals_note": "flat areas you can print your own logo, sign, number or stencil on. `at` is the centre in model space (metres), `normal` points out of the surface, `up` is which way is up in the artwork, `size` is [width, height]. In three.js: bake art with https://polyfork.dev/cdn/sdf.mjs and place it with https://polyfork.dev/cdn/decal.mjs. In any other engine, a `plate` area takes a quad at `at` + `normal` * 0.002; a `projected` area is on a curved face `relief_mm` deep and the mark has to be projected onto the geometry. `albedo` is the colour of the surface underneath, so you can pick art that contrasts. Measured on the DEFAULT build: a geometry knob (a remix, a get_variant result) can move the surface by a few centimetres, and decal.mjs follows it because it raycasts the model you hand it; anywhere else, re-measure or keep the defaults.",
+    "params_url": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a-params.json",
+    "real_scale": null,
+    "physics": {
+      "mass_kg": 150,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 1.44,
+        "y": 0.982,
+        "z": 3.647
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 2.624609,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 14,
+        "colliders_url": "https://polyfork.dev/cdn/painted-rowing-boat-ca5c1a-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 150,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        1.44,
+        3.647,
+        0.982
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "A small painted wooden Aegean rowing boat, 3.5 m long, carvel planked with a pointed bow and a narrow transom, two thwarts and a pair of oars shipped inside, painted in the same colourway set as the caique.",
+    "palette": [
+      {
+        "hex": "#ebe9e2",
+        "share": 0.292
+      },
+      {
+        "hex": "#5180ae",
+        "share": 0.244
+      },
+      {
+        "hex": "#5f2529",
+        "share": 0.205
+      },
+      {
+        "hex": "#bb9864",
+        "share": 0.162
+      },
+      {
+        "hex": "#af8c5a",
+        "share": 0.073
+      },
+      {
+        "hex": "#686764",
+        "share": 0.022
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "spans y=-0.27 to y=0.71 m: y=0 is this model's reference level, not its underside, so 0.27 m of it sits below the ground plane by design. Place it at y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [
+      "oar-port",
+      "oar-starboard"
+    ],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "detaching": "detachable parts are named groups you may hide or remove: obj.getObjectByName(part).visible = false, or .removeFromParent(). The surface behind each is closed, so nothing shows a hole",
+    "published_at": "2026-11-25 16:36:55",
+    "renders": [
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/back.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/close.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/compare.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/detail.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/front.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/hero-crop.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/hero.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/left.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/low-back.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/low.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/proofs.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/removed-oar-port.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/removed-oar-starboard.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/right.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/top.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/under.png",
+      "https://polyfork.dev/files/painted-rowing-boat-ca5c1a/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Painted Rowing Boat by Polyfork (https://polyfork.dev/asset/painted-rowing-boat-ca5c1a), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "paint-roller-4ad5c2": {
+    "id": "paint-roller-4ad5c2",
+    "title": "Paint Roller",
+    "class": "ultra",
+    "triangles": 344,
+    "kit": null,
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/paint-roller-4ad5c2",
+    "thumbnail": "https://polyfork.dev/files/paint-roller-4ad5c2/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/paint-roller-4ad5c2-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/paint-roller-4ad5c2?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 956,
+      "preview_glb": "https://polyfork.dev/cdn/paint-roller-4ad5c2-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/paint-roller-4ad5c2-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 344,
+    "preview_fidelity": 1,
+    "preview_rigged": false,
+    "preview_rig": "flat",
+    "preview_note": "the store's lightweight copy: one mesh with no node names and no normals. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 0.28,
+      "y": 0.32,
+      "z": 0.07
+    },
+    "origin_y": 0,
+    "mass_kg": 0.3,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/paint-roller-4ad5c2.glb",
+      "mjs": "https://polyfork.dev/cdn/paint-roller-4ad5c2.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/paint-roller-4ad5c2.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/paint-roller-4ad5c2.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/paint-roller-4ad5c2.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/paint-roller-4ad5c2.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/paint-roller-4ad5c2.mtl",
+        "also_fetch_note": "save it beside the .obj as paint-roller-4ad5c2.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/paint-roller-4ad5c2-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        0.2,
+        0.5
+      ],
+      "real_dimension": "length",
+      "as_built_m": 0.32,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 0.32 m, is inside the typical real 0.2-0.5 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 0.3,
+      "mass_source": "estimated",
+      "material": "mixed",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 0.277,
+        "y": 0.319,
+        "z": 0.067
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.000931,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 3,
+        "colliders_url": "https://polyfork.dev/cdn/paint-roller-4ad5c2-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 0.3,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        0.277,
+        0.067,
+        0.319
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 1,
+    "description": "A paint roller with a fuzzy cylinder and bent metal handle. Real-world scale at 0.28 x 0.32 x 0.07 m, 344 triangles on one material.",
+    "palette": [
+      {
+        "hex": "#2f7fce",
+        "share": 0.407
+      },
+      {
+        "hex": "#ece3d0",
+        "share": 0.349
+      },
+      {
+        "hex": "#363b42",
+        "share": 0.244
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-07-23 23:24:40",
+    "renders": [
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/back.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/close.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/detail.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/front.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/hero-crop.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/hero.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/left.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/low-back.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/low.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/right.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/top.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/under.png",
+      "https://polyfork.dev/files/paint-roller-4ad5c2/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Paint Roller by Polyfork (https://polyfork.dev/asset/paint-roller-4ad5c2), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "beach-bucket-dc52dd": {
+    "id": "beach-bucket-dc52dd",
+    "title": "Beach Bucket",
+    "class": "prop",
+    "triangles": 816,
+    "kit": "coast-and-boardwalk-d883fd",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/beach-bucket-dc52dd",
+    "thumbnail": "https://polyfork.dev/files/beach-bucket-dc52dd/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/beach-bucket-dc52dd-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/beach-bucket-dc52dd?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 1394,
+      "preview_glb": "https://polyfork.dev/cdn/beach-bucket-dc52dd-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/beach-bucket-dc52dd-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 816,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "handle"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 0.39,
+      "y": 0.28,
+      "z": 0.26
+    },
+    "origin_y": 0,
+    "mass_kg": 0.3,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/beach-bucket-dc52dd.glb",
+      "mjs": "https://polyfork.dev/cdn/beach-bucket-dc52dd.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/beach-bucket-dc52dd.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/beach-bucket-dc52dd.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/beach-bucket-dc52dd.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/beach-bucket-dc52dd.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/beach-bucket-dc52dd.mtl",
+        "also_fetch_note": "save it beside the .obj as beach-bucket-dc52dd.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/beach-bucket-dc52dd-params.json",
+    "real_scale": {
+      "at_real_size": false,
+      "real_m": [
+        0.12,
+        0.25
+      ],
+      "real_dimension": "height",
+      "as_built_m": 0.39,
+      "scale_to_real": 0.47,
+      "note": "built LARGER than the real thing: its largest dimension is 0.39 m as built, a real one is typically 0.12-0.25 m (an estimate). createAsset({ scale: 0.47 }) is about real size. size_m, physics and mass_kg describe the model as built; mass goes with the cube of the scale."
+    },
+    "physics": {
+      "mass_kg": 0.3,
+      "mass_source": "estimated",
+      "material": "plastic",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 0.391,
+        "y": 0.273,
+        "z": 0.254
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.007699,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 7,
+        "colliders_url": "https://polyfork.dev/cdn/beach-bucket-dc52dd-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 0.3,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        0.391,
+        0.254,
+        0.273
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "A child's beach bucket 0.22 m across and 0.24 m tall in faceted bright pastel plastic with a wire handle and a moulded castle rim; contents = empty and lying on its side, packed sand with the spade stood in it.",
+    "palette": [
+      {
+        "hex": "#e9b6a4",
+        "share": 0.314
+      },
+      {
+        "hex": "#edd68f",
+        "share": 0.23
+      },
+      {
+        "hex": "#8c857a",
+        "share": 0.186
+      },
+      {
+        "hex": "#e8d9b5",
+        "share": 0.135
+      },
+      {
+        "hex": "#9fc6c2",
+        "share": 0.078
+      },
+      {
+        "hex": "#a6b7d6",
+        "share": 0.056
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "handle": {
+        "axis": "x",
+        "range": [
+          0,
+          -70
+        ]
+      }
+    },
+    "detachable_parts": [
+      "spade"
+    ],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "detaching": "detachable parts are named groups you may hide or remove: obj.getObjectByName(part).visible = false, or .removeFromParent(). The surface behind each is closed, so nothing shows a hole",
+    "published_at": "2026-10-11 23:34:57",
+    "renders": [
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/back.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/close.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/compare.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/detail.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/front.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/hero-crop.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/hero.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/left.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/low-back.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/low.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/owner-compare.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/pose-handle.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/proofs.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/removed-spade.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/right.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/top.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/under.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-arrangement-1.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-arrangement-6.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-colorway-harbour.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-colorway-sage.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-colorway-sherbet.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-contents-sand.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-contents-water.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-dressing-false.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-spade-false.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-tide-0.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-tide-1.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-weather-0.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/variant-weather-1.png",
+      "https://polyfork.dev/files/beach-bucket-dc52dd/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Beach Bucket by Polyfork (https://polyfork.dev/asset/beach-bucket-dc52dd), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "beach-parasol-fd4530": {
+    "id": "beach-parasol-fd4530",
+    "title": "Beach Parasol",
+    "class": "prop",
+    "triangles": 728,
+    "kit": "coast-and-boardwalk-d883fd",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/beach-parasol-fd4530",
+    "thumbnail": "https://polyfork.dev/files/beach-parasol-fd4530/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/beach-parasol-fd4530-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/beach-parasol-fd4530?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 2576,
+      "preview_glb": "https://polyfork.dev/cdn/beach-parasol-fd4530-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/beach-parasol-fd4530-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 728,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "skinned",
+    "preview_note": "The SKELETON comes with it: this preview carries its skin and its bones, so a clip plays on it as delivered; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 2.2,
+      "y": 2.1,
+      "z": 2.2
+    },
+    "origin_y": 0,
+    "mass_kg": 7,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/beach-parasol-fd4530.glb",
+      "mjs": "https://polyfork.dev/cdn/beach-parasol-fd4530.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/beach-parasol-fd4530.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/beach-parasol-fd4530.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/beach-parasol-fd4530.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/beach-parasol-fd4530.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/beach-parasol-fd4530.mtl",
+        "also_fetch_note": "save it beside the .obj as beach-parasol-fd4530.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/beach-parasol-fd4530-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        2,
+        2.6
+      ],
+      "real_dimension": "height",
+      "as_built_m": 2.2,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 2.2 m, is inside the typical real 2-2.6 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 7,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 2.201,
+        "y": 2.1,
+        "z": 2.201
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 2.305268,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 3,
+        "colliders_url": "https://polyfork.dev/cdn/beach-parasol-fd4530-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 7,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        2.201,
+        2.201,
+        2.1
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 2,
+    "description": "A beach parasol 2.2 m across and 2.1 m tall on a timber pole with a spiked foot, eight canvas panels in faded pastel and ochre stripes and never the kit's accent red, a rope tie, a scalloped edge and a turned finial.",
+    "palette": [
+      {
+        "hex": "#966550",
+        "share": 0.272
+      },
+      {
+        "hex": "#7c7871",
+        "share": 0.187
+      },
+      {
+        "hex": "#a8cbc7",
+        "share": 0.14
+      },
+      {
+        "hex": "#eed998",
+        "share": 0.093
+      },
+      {
+        "hex": "#b4c2da",
+        "share": 0.093
+      },
+      {
+        "hex": "#92604a",
+        "share": 0.069
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "clips": [
+      {
+        "name": "tick",
+        "seconds": 12.8
+      }
+    ],
+    "clips_note": "inside the .glb and its preview: gltf.animations by these names, played with THREE.AnimationMixer. Not in the .mjs, which builds the model without them.",
+    "published_at": "2026-09-24 23:18:24",
+    "renders": [
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/back.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/close.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/compare.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/detail.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/front.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/hero-crop.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/hero.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/left.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/low-back.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/low.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/right.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/top.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/under.png",
+      "https://polyfork.dev/files/beach-parasol-fd4530/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Beach Parasol by Polyfork (https://polyfork.dev/asset/beach-parasol-fd4530), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "porch-front-cottage-620c29": {
+    "id": "porch-front-cottage-620c29",
+    "title": "Porch-Front Cottage",
+    "class": "building",
+    "triangles": 1560,
+    "kit": "neighborhood-pathways-kit-a992cf",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/porch-front-cottage-620c29",
+    "thumbnail": "https://polyfork.dev/files/porch-front-cottage-620c29/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/porch-front-cottage-620c29-preview.glb",
+    "hd": null,
+    "preview_triangles": 1560,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "door"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": true,
+    "has_decals": true,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 8,
+      "y": 7.72,
+      "z": 8
+    },
+    "origin_y": 0,
+    "mass_kg": 80000,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/porch-front-cottage-620c29.glb",
+      "mjs": "https://polyfork.dev/cdn/porch-front-cottage-620c29.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/porch-front-cottage-620c29.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/porch-front-cottage-620c29.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/porch-front-cottage-620c29.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/porch-front-cottage-620c29.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/porch-front-cottage-620c29.mtl",
+        "also_fetch_note": "save it beside the .obj as porch-front-cottage-620c29.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "night": {
+      "pane": {
+        "color": "#f2d89a",
+        "intensity": 0.6,
+        "albedo": "#2e3338",
+        "findable": true,
+        "describe": "warm lamplight through the cottage windows"
+      }
+    },
+    "night_note": "each zone is found by its ALBEDO in COLOR_0: match those vertices exactly, make them emissive at the zone colour and intensity, and drop your scene lights. That is the whole night look.",
+    "decals": [
+      {
+        "name": "number-plaque",
+        "size": [
+          0.34,
+          0.2
+        ],
+        "at": [
+          -0.55,
+          1.75,
+          3.622
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "describe": "the flat house-number plaque on the +Z gable facade, on the door side of the front window, at eye height beside the architrave",
+        "albedo": "#9c7a4f",
+        "mode": "plate",
+        "relief_mm": 0
+      }
+    ],
+    "decals_note": "flat areas you can print your own logo, sign, number or stencil on. `at` is the centre in model space (metres), `normal` points out of the surface, `up` is which way is up in the artwork, `size` is [width, height]. In three.js: bake art with https://polyfork.dev/cdn/sdf.mjs and place it with https://polyfork.dev/cdn/decal.mjs. In any other engine, a `plate` area takes a quad at `at` + `normal` * 0.002; a `projected` area is on a curved face `relief_mm` deep and the mark has to be projected onto the geometry. `albedo` is the colour of the surface underneath, so you can pick art that contrasts. Measured on the DEFAULT build: a geometry knob (a remix, a get_variant result) can move the surface by a few centimetres, and decal.mjs follows it because it raycasts the model you hand it; anywhere else, re-measure or keep the defaults.",
+    "params_url": "https://polyfork.dev/cdn/porch-front-cottage-620c29-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        6,
+        10
+      ],
+      "real_dimension": "length",
+      "as_built_m": 8,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 8 m, is inside the typical real 6-10 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 80000,
+      "mass_source": "estimated",
+      "material": "mixed",
+      "body": "static",
+      "dimensions_m": {
+        "x": 8,
+        "y": 7.72,
+        "z": 8
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 344.511989,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 7,
+        "colliders_url": "https://polyfork.dev/cdn/porch-front-cottage-620c29-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 80000,
+      "simready_metadata_rigid_body_count": 0,
+      "usd_dimensions": [
+        8,
+        8,
+        7.72
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 2,
+    "description": "Small starter cottage on an 8x8m footprint, built without a porch (the porch is the separate Front Porch Bay Module), one 3m storey under a steep exaggerated gable with a decorative bargeboard, a dormer knob.",
+    "palette": [
+      {
+        "hex": "#9c7a4f",
+        "share": 0.437
+      },
+      {
+        "hex": "#dbcbab",
+        "share": 0.268
+      },
+      {
+        "hex": "#d1c19e",
+        "share": 0.099
+      },
+      {
+        "hex": "#6e5238",
+        "share": 0.033
+      },
+      {
+        "hex": "#e1d3b4",
+        "share": 0.031
+      },
+      {
+        "hex": "#424f58",
+        "share": 0.026
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "door": {
+        "axis": "y",
+        "range": [
+          0,
+          -95
+        ]
+      }
+    },
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "published_at": "2026-09-04 09:35:32",
+    "renders": [
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/back.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/close.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/compare.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/detail.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/front.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/hero-crop.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/hero.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/left.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/low-back.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/low.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/pose-door.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/proofs.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/right.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/top.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/under.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-colorway-brick-red.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-colorway-sage-cottage.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-colorway-slate-white.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-dormer-true.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-gableRise-3.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-gableRise-4.4.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-gableTrim-plain.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-gableTrim-scallop.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-tone-0.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-tone-1.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-windows-1.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/variant-windows-3.png",
+      "https://polyfork.dev/files/porch-front-cottage-620c29/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Porch-Front Cottage by Polyfork (https://polyfork.dev/asset/porch-front-cottage-620c29), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "beach-hut-fc7649": {
+    "id": "beach-hut-fc7649",
+    "title": "Beach Hut",
+    "class": "building",
+    "triangles": 652,
+    "kit": "coast-and-boardwalk-d883fd",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/beach-hut-fc7649",
+    "thumbnail": "https://polyfork.dev/files/beach-hut-fc7649/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/beach-hut-fc7649-preview.glb",
+    "hd": null,
+    "preview_triangles": 652,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "pivots",
+    "preview_pivots": [
+      "door-lower",
+      "door-upper"
+    ],
+    "preview_note": "This preview keeps its pivots named (preview_pivots), so they turn as rigged_parts describes; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": true,
+    "remixable": true,
+    "has_night": true,
+    "has_decals": true,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 4,
+      "y": 4.93,
+      "z": 4.91
+    },
+    "origin_y": 0,
+    "mass_kg": 1200,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/beach-hut-fc7649.glb",
+      "mjs": "https://polyfork.dev/cdn/beach-hut-fc7649.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/beach-hut-fc7649.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/beach-hut-fc7649.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/beach-hut-fc7649.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/beach-hut-fc7649.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/beach-hut-fc7649.mtl",
+        "also_fetch_note": "save it beside the .obj as beach-hut-fc7649.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "night": {
+      "pane": {
+        "color": "#ffd9a0",
+        "intensity": 0.6,
+        "albedo": "#8a4b32",
+        "findable": true,
+        "describe": "the warm promenade amber of a hut window lit from inside after dark"
+      }
+    },
+    "night_note": "each zone is found by its ALBEDO in COLOR_0: match those vertices exactly, make them emissive at the zone colour and intensity, and drop your scene lights. That is the whole night look.",
+    "decals": [
+      {
+        "name": "fascia",
+        "size": [
+          2.6,
+          0.24
+        ],
+        "at": [
+          0,
+          3.3825000000000003,
+          1.9100000000000001
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "describe": "the painted fascia board over the door and window heads, edge to edge across the front of the hut — the hut's name or number",
+        "albedo": "#f5f2eb",
+        "mode": "plate",
+        "relief_mm": 0
+      }
+    ],
+    "decals_note": "flat areas you can print your own logo, sign, number or stencil on. `at` is the centre in model space (metres), `normal` points out of the surface, `up` is which way is up in the artwork, `size` is [width, height]. In three.js: bake art with https://polyfork.dev/cdn/sdf.mjs and place it with https://polyfork.dev/cdn/decal.mjs. In any other engine, a `plate` area takes a quad at `at` + `normal` * 0.002; a `projected` area is on a curved face `relief_mm` deep and the mark has to be projected onto the geometry. `albedo` is the colour of the surface underneath, so you can pick art that contrasts. Measured on the DEFAULT build: a geometry knob (a remix, a get_variant result) can move the surface by a few centimetres, and decal.mjs follows it because it raycasts the model you hand it; anywhere else, re-measure or keep the defaults.",
+    "params_url": "https://polyfork.dev/cdn/beach-hut-fc7649-params.json",
+    "real_scale": {
+      "at_real_size": false,
+      "real_m": [
+        2.2,
+        3.2
+      ],
+      "real_dimension": "height",
+      "as_built_m": 4.93,
+      "scale_to_real": 0.55,
+      "note": "built LARGER than the real thing: its largest dimension is 4.93 m as built, a real one is typically 2.2-3.2 m (an estimate). createAsset({ scale: 0.55 }) is about real size. size_m, physics and mass_kg describe the model as built; mass goes with the cube of the scale."
+    },
+    "physics": {
+      "mass_kg": 1200,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "static",
+      "dimensions_m": {
+        "x": 4,
+        "y": 4.932,
+        "z": 4.91
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 74.414327,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 4,
+        "colliders_url": "https://polyfork.dev/cdn/beach-hut-fc7649-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 1200,
+      "simready_metadata_rigid_body_count": 0,
+      "usd_dimensions": [
+        4,
+        4.91,
+        4.932
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 4,
+    "description": "A salt-bleached beach hut, one room and one 2.4 m storey, 2.4 m wide by 2.4 m deep with its floor at exactly 1.2 m so it opens onto the boardwalk deck with no step and no drop, a stable door whose upper leaf swings, a small window.",
+    "palette": [
+      {
+        "hex": "#f5f2eb",
+        "share": 0.163
+      },
+      {
+        "hex": "#a5cbc7",
+        "share": 0.141
+      },
+      {
+        "hex": "#99c0bc",
+        "share": 0.124
+      },
+      {
+        "hex": "#9a8968",
+        "share": 0.11
+      },
+      {
+        "hex": "#5c4f42",
+        "share": 0.098
+      },
+      {
+        "hex": "#9ec6c2",
+        "share": 0.081
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {
+      "door-upper": {
+        "axis": "y",
+        "range": [
+          0,
+          -95
+        ]
+      },
+      "door-upper-2": {
+        "axis": "y",
+        "range": [
+          0,
+          -95
+        ]
+      },
+      "door-upper-3": {
+        "axis": "y",
+        "range": [
+          0,
+          -95
+        ]
+      },
+      "door-upper-4": {
+        "axis": "y",
+        "range": [
+          0,
+          -95
+        ]
+      },
+      "door-lower": {
+        "axis": "y",
+        "range": [
+          0,
+          95
+        ]
+      },
+      "door-lower-2": {
+        "axis": "y",
+        "range": [
+          0,
+          95
+        ]
+      },
+      "door-lower-3": {
+        "axis": "y",
+        "range": [
+          0,
+          95
+        ]
+      },
+      "door-lower-4": {
+        "axis": "y",
+        "range": [
+          0,
+          95
+        ]
+      }
+    },
+    "detachable_parts": [
+      "towel",
+      "towel-2",
+      "towel-3",
+      "towel-4"
+    ],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "detaching": "detachable parts are named groups you may hide or remove: obj.getObjectByName(part).visible = false, or .removeFromParent(). The surface behind each is closed, so nothing shows a hole",
+    "clips": [
+      {
+        "name": "tick",
+        "seconds": 3.2
+      }
+    ],
+    "clips_note": "inside the .glb and its preview: gltf.animations by these names, played with THREE.AnimationMixer. Not in the .mjs, which builds the model without them.",
+    "published_at": "2026-09-23 11:16:38",
+    "renders": [
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/back.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/close.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/compare.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/detail.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/front.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/hero-crop.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/hero.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/left.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/low-back.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/low.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/owner-pass2.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/pose-door-lower.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/pose-door-upper.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/proofs.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/removed-towel.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/right.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/top.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/under.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-colorway-buttermilk.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-colorway-coral.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-colorway-sky.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-pitch-18.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-pitch-38.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-stairs-true.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-tide-0.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-tide-1.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-weather-0.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-weather-1.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-width-1.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/variant-width-4.png",
+      "https://polyfork.dev/files/beach-hut-fc7649/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Beach Hut by Polyfork (https://polyfork.dev/asset/beach-hut-fc7649), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "beach-ball-4b2a9b": {
+    "id": "beach-ball-4b2a9b",
+    "title": "Beach Ball",
+    "class": "prop",
+    "triangles": 450,
+    "kit": "coast-and-boardwalk-d883fd",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/beach-ball-4b2a9b",
+    "thumbnail": "https://polyfork.dev/files/beach-ball-4b2a9b/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/beach-ball-4b2a9b-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/beach-ball-4b2a9b?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 1368,
+      "preview_glb": "https://polyfork.dev/cdn/beach-ball-4b2a9b-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/beach-ball-4b2a9b-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 450,
+    "preview_fidelity": 1,
+    "preview_rigged": false,
+    "preview_rig": "flat",
+    "preview_note": "the store's lightweight copy: one mesh with no node names and no normals. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": true,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 0.34,
+      "y": 0.34,
+      "z": 0.35
+    },
+    "origin_y": 0,
+    "mass_kg": 0.2,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/beach-ball-4b2a9b.glb",
+      "mjs": "https://polyfork.dev/cdn/beach-ball-4b2a9b.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/beach-ball-4b2a9b.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/beach-ball-4b2a9b.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/beach-ball-4b2a9b.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/beach-ball-4b2a9b.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/beach-ball-4b2a9b.mtl",
+        "also_fetch_note": "save it beside the .obj as beach-ball-4b2a9b.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "decals": [
+      {
+        "name": "panel-front",
+        "size": [
+          0.09,
+          0.06
+        ],
+        "at": [
+          0,
+          0.1772,
+          0.1727
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "describe": "the middle of the front (+Z) gore at the ball's equator, the one clear patch of panel the hero camera looks straight at; the wrack strand is always kept off it",
+        "albedo": "#a6c5c1",
+        "mode": "projected",
+        "relief_mm": 13.1
+      }
+    ],
+    "decals_note": "flat areas you can print your own logo, sign, number or stencil on. `at` is the centre in model space (metres), `normal` points out of the surface, `up` is which way is up in the artwork, `size` is [width, height]. In three.js: bake art with https://polyfork.dev/cdn/sdf.mjs and place it with https://polyfork.dev/cdn/decal.mjs. In any other engine, a `plate` area takes a quad at `at` + `normal` * 0.002; a `projected` area is on a curved face `relief_mm` deep and the mark has to be projected onto the geometry. `albedo` is the colour of the surface underneath, so you can pick art that contrasts. Measured on the DEFAULT build: a geometry knob (a remix, a get_variant result) can move the surface by a few centimetres, and decal.mjs follows it because it raycasts the model you hand it; anywhere else, re-measure or keep the defaults.",
+    "params_url": "https://polyfork.dev/cdn/beach-ball-4b2a9b-params.json",
+    "real_scale": {
+      "at_real_size": true,
+      "real_m": [
+        0.3,
+        0.5
+      ],
+      "real_dimension": "height",
+      "as_built_m": 0.35,
+      "scale_to_real": 1,
+      "note": "built at real size: its largest dimension, 0.35 m, is inside the typical real 0.3-0.5 m (an estimate)."
+    },
+    "physics": {
+      "mass_kg": 0.2,
+      "mass_source": "estimated",
+      "material": "plastic",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 0.344,
+        "y": 0.344,
+        "z": 0.35
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 0.021047,
+      "collision": {
+        "approximation": "convexHull",
+        "parts": 1,
+        "colliders_url": "https://polyfork.dev/cdn/beach-ball-4b2a9b-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 0.2,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        0.344,
+        0.35,
+        0.344
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 1,
+    "description": "A faceted beach ball 0.35 m across in six pastel panels with a white pole cap and a valve stub, low enough poly that the facets read as the style rather than a defect; tide at 0 rests it firm and round in a shallow dry sand dimple.",
+    "palette": [
+      {
+        "hex": "#f5f3ed",
+        "share": 0.34
+      },
+      {
+        "hex": "#a6c5c1",
+        "share": 0.107
+      },
+      {
+        "hex": "#e7d59e",
+        "share": 0.107
+      },
+      {
+        "hex": "#abb8d0",
+        "share": 0.107
+      },
+      {
+        "hex": "#f6d9ad",
+        "share": 0.107
+      },
+      {
+        "hex": "#d8deda",
+        "share": 0.107
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [
+      "wrack"
+    ],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "detaching": "detachable parts are named groups you may hide or remove: obj.getObjectByName(part).visible = false, or .removeFromParent(). The surface behind each is closed, so nothing shows a hole",
+    "published_at": "2026-10-11 23:35:18",
+    "renders": [
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/back.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/close.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/compare.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/detail.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/front.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/hero-crop.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/hero.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/left.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/low-back.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/low.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/proofs.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/removed-wrack.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/right.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/tide-0-clean.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/tide-1-scour-tail.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/top.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/under.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-colorway-sea-glass.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-colorway-sherbet.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-colorway-sun-bleached.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-facets-12.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-facets-24.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-firmness-0.45.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-firmness-1.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-seed-1.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-seed-6.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-strand-false.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-tide-0.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-tide-1.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-weather-0.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/variant-weather-1.png",
+      "https://polyfork.dev/files/beach-ball-4b2a9b/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Beach Ball by Polyfork (https://polyfork.dev/asset/beach-ball-4b2a9b), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
+  },
+  "beach-windbreak-090d8c": {
+    "id": "beach-windbreak-090d8c",
+    "title": "Beach Windbreak",
+    "class": "prop",
+    "triangles": 724,
+    "kit": "coast-and-boardwalk-d883fd",
+    "free": true,
+    "plan": "free",
+    "price_usd": 0,
+    "price_note": "free: every low poly model is. The /cdn links need no account and no key (an account adds the ready-to-serve zip). The HD edition, where `hd` is not null, comes with Pro",
+    "owned": true,
+    "page": "https://polyfork.dev/asset/beach-windbreak-090d8c",
+    "thumbnail": "https://polyfork.dev/files/beach-windbreak-090d8c/renders/hero.png",
+    "preview_glb": "https://polyfork.dev/cdn/beach-windbreak-090d8c-preview.glb",
+    "hd": {
+      "plan": "pro",
+      "page": "https://polyfork.dev/asset/beach-windbreak-090d8c?edition=hd",
+      "kind": "its own high poly program with pbr materials",
+      "triangles": 3740,
+      "preview_glb": "https://polyfork.dev/cdn/beach-windbreak-090d8c-hd-preview.glb",
+      "files": "https://polyfork.dev/dl/beach-windbreak-090d8c-hd.zip (Pro, with a key)"
+    },
+    "preview_triangles": 724,
+    "preview_fidelity": 1,
+    "preview_rigged": true,
+    "preview_rig": "skinned",
+    "preview_note": "The SKELETON comes with it: this preview carries its skin and its bones, so a clip plays on it as delivered; its normals are stripped for flat shading. This model is free, so build with `download.glb`: the authored file, normals and node names as built.",
+    "has_rig": false,
+    "remixable": true,
+    "has_night": false,
+    "has_decals": false,
+    "has_ik": false,
+    "ik_type": null,
+    "has_skeleton": false,
+    "size_m": {
+      "x": 2,
+      "y": 1.2,
+      "z": 2
+    },
+    "origin_y": 0,
+    "mass_kg": 6,
+    "download": {
+      "glb": "https://polyfork.dev/cdn/beach-windbreak-090d8c.glb",
+      "mjs": "https://polyfork.dev/cdn/beach-windbreak-090d8c.mjs",
+      "auth": "none"
+    },
+    "export_formats": {
+      "fbx": {
+        "url": "https://polyfork.dev/dl/beach-windbreak-090d8c.fbx",
+        "for": "Unity, Unreal, Maya, 3ds Max",
+        "available": true
+      },
+      "usdz": {
+        "url": "https://polyfork.dev/dl/beach-windbreak-090d8c.usdz",
+        "for": "iOS AR Quick Look, Omniverse; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "usda": {
+        "url": "https://polyfork.dev/dl/beach-windbreak-090d8c.usda",
+        "for": "Isaac Sim, Omniverse, Blender, usdview; with UsdPhysics collision and mass",
+        "available": true
+      },
+      "obj": {
+        "url": "https://polyfork.dev/dl/beach-windbreak-090d8c.obj",
+        "for": "universal, geometry only, no pivots",
+        "available": true,
+        "also_fetch": "https://polyfork.dev/dl/beach-windbreak-090d8c.mtl",
+        "also_fetch_note": "save it beside the .obj as beach-windbreak-090d8c.mtl: the model names that exact file and imports white without it"
+      }
+    },
+    "export_note": "vertex colours become NAMED MATERIALS on export, named after this asset's own colour knobs; a plain format conversion would arrive white, because only three.js reads our COLOR_0. Built on first request (about a second), cached after. This model is free: these download with no account and no key (only its .mjs source asks for a free account).",
+    "params_url": "https://polyfork.dev/cdn/beach-windbreak-090d8c-params.json",
+    "real_scale": {
+      "at_real_size": false,
+      "real_m": [
+        2.5,
+        6
+      ],
+      "real_dimension": "length",
+      "as_built_m": 2,
+      "scale_to_real": 2.13,
+      "note": "built SMALLER than the real thing: its largest dimension is 2 m as built, a real one is typically 2.5-6 m (an estimate). Scaling the object by about 2.13 gives real size. size_m, physics and mass_kg describe the model as built; mass goes with the cube of the scale."
+    },
+    "physics": {
+      "mass_kg": 6,
+      "mass_source": "estimated",
+      "material": "wood",
+      "body": "dynamic",
+      "dimensions_m": {
+        "x": 2,
+        "y": 1.2,
+        "z": 2
+      },
+      "up_axis": "Y",
+      "meters_per_unit": 1,
+      "volume_m3": 2.375455,
+      "collision": {
+        "approximation": "convexDecomposition",
+        "parts": 5,
+        "colliders_url": "https://polyfork.dev/cdn/beach-windbreak-090d8c-colliders.json"
+      },
+      "note": "For the default knob settings; a size knob changes all of it. dimensions_m and the colliders are measured from the model; mass_kg and material are an estimate of what the real object weighs. body \"static\" means fixed in place (give it a collider, no rigid body); \"dynamic\" means it moves. collision.approximation uses UsdPhysics terms: \"convexHull\" = one hull is a good fit, \"convexDecomposition\" = use the per-part hulls in colliders_url (the one hull would fill a gap, like the space under a table). Model space, metres, Y up, origin as the model ships."
+    },
+    "simready_metadata": {
+      "simready_metadata_mass": 6,
+      "simready_metadata_rigid_body_count": 1,
+      "usd_dimensions": [
+        2,
+        2,
+        1.2
+      ],
+      "usd_up_axis": "Z",
+      "usd_meters_per_unit": 1,
+      "simready_metadata_validation__profile": null
+    },
+    "materials": 1,
+    "draw_calls": 3,
+    "description": "A canvas windbreak on round timber poles, 1.2 m tall with 1.5 m bays; stretch = 2, 3, 4 or 5 poles so one part covers everything from a short screen to a full family stockade.",
+    "palette": [
+      {
+        "hex": "#dbcba8",
+        "share": 0.398
+      },
+      {
+        "hex": "#897a67",
+        "share": 0.243
+      },
+      {
+        "hex": "#f5f2eb",
+        "share": 0.138
+      },
+      {
+        "hex": "#e8d9b5",
+        "share": 0.099
+      },
+      {
+        "hex": "#aaccc7",
+        "share": 0.044
+      },
+      {
+        "hex": "#ecc1b1",
+        "share": 0.044
+      }
+    ],
+    "style": "low-poly, flat-shaded vertex colors, no textures, single shared material, so any set of these merges to one draw call; shares palette and scale with its kit",
+    "origin": "ground level (minY = 0): the model sits on y=0 as-is",
+    "rigged_parts": {},
+    "detachable_parts": [],
+    "animation": "rigged parts are named groups with the pivot at the hinge/axle: obj.getObjectByName(part) then rotation[axis] (rotate, degrees) or position[axis] (slide, meters). 0 is the pose the model is built in, which is not always shut: `range` is all the travel the part has from there, and outside it the part passes through the body. Whether the range opens or closes is in that knob's describe in params_url",
+    "clips": [
+      {
+        "name": "tick",
+        "seconds": 12.8
+      }
+    ],
+    "clips_note": "inside the .glb and its preview: gltf.animations by these names, played with THREE.AnimationMixer. Not in the .mjs, which builds the model without them.",
+    "published_at": "2026-09-24 23:17:04",
+    "renders": [
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/back.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/close.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/compare.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/detail.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/front.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/hero-crop.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/hero.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/left.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/low-back.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/low.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/right.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/top.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/under.png",
+      "https://polyfork.dev/files/beach-windbreak-090d8c/renders/views.png"
+    ],
+    "license": "Mesh files (GLB, FBX, USD, OBJ): CC BY 4.0 with the line in `credit`, or the Polyfork licence with no credit and no redistribution, your choice. The .mjs source and the HD edition: Polyfork licence only, commercial use, no attribution, no redistribution. https://polyfork.dev/licensing",
+    "credit": "Beach Windbreak by Polyfork (https://polyfork.dev/asset/beach-windbreak-090d8c), CC BY 4.0",
+    "access": {
+      "as": "anonymous",
+      "remix_bakes_per_hour": 40,
+      "remix_bakes_left_this_hour": 40,
+      "remix_note": "The budget is on generating NEW geometry. Variations anyone has already baked are served to everybody and never counted, so re-fetching a variant you or anyone else has made costs nothing.",
+      "remix_bakes_per_month": 100,
+      "remix_bakes_left_this_month": 100,
+      "remix_allowance_resets": "2026-12-01",
+      "remix_allowance_note": "Anonymous callers are counted per IP address, so other sessions from the same address share this. A free account raises it to 300 a WEEK on its own budget, and costs an email address.",
+      "a_free_account_adds": {
+        "how": "Authorization: Bearer <key>, created at https://polyfork.dev/account. Costs an email address.",
+        "remix_bakes_per_hour": 100,
+        "remix_bakes_per_week": 300,
+        "downloads": "every low poly model's .mjs program and a ready-to-serve zip from /dl, and any kit as one zip (/dl/kit-<id>.zip). The .glb, .fbx, .usdz, .usda and .obj need no key"
+      },
+      "pro_adds": {
+        "url": "https://polyfork.dev/pricing",
+        "usd_per_year": 149,
+        "hd_editions": "the HD edition of a model: the same program built finer, high poly with PBR materials generated in code, every knob still working. 2,302 models have one. Free accounts get its public preview (/cdn/<id>-hd-preview.glb) only",
+        "cdn": "a per-account /c/<token>/ path for the HD files you can hotlink from a shipped build; it keeps up when an asset is rebuilt, and the token is not the API key",
+        "remix_bakes_per_hour": 900,
+        "remix_bakes_per_week": "uncapped: a free account gets a weekly allowance, Pro does not"
+      }
+    }
   }
 }

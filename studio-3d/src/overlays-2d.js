@@ -200,7 +200,7 @@ export function drawSyncedSubtitles(ctx, words, tSec, W, H, isDialogue = false) 
  *           { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] },
  *           { type: "title_card", title, subtitle }
  */
-export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
+export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H, extras = {}) {
   if (!spec || typeof spec !== 'object') return;
   const isLandscape = W > H;
 
@@ -326,14 +326,14 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
     return;
   }
 
-  if (spec.type === 'story') {
+  if (spec.type === 'story' || spec.type === 'phone_photo') {
     const pop = easeOutBack((tSec - cutStartSec) / 0.25);
     ctx.save();
     ctx.fillStyle = 'rgba(8, 12, 22, 0.58)';
     ctx.fillRect(0, 0, W, H);
 
-    const cardW = W * 0.78;
-    const cardH = H * 0.54;
+    const cardW = isLandscape ? Math.min(540, W * 0.34) : W * 0.78;
+    const cardH = isLandscape ? H * 0.78 : H * 0.54;
     const cx = W / 2, cy = H * 0.43;
     ctx.translate(cx, cy);
     ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
@@ -345,50 +345,79 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Sky/sea mini story scene inside phone frame
-    const grad = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2);
-    grad.addColorStop(0, '#60A5FA');
-    grad.addColorStop(0.58, '#BAE6FD');
-    grad.addColorStop(0.59, '#2563EB');
-    grad.addColorStop(1, '#1E3A8A');
-    ctx.fillStyle = grad;
-    roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
-    ctx.fill();
+    if (extras?.pipCanvas) {
+      // Clip to phone screen and draw real 3D rendered PiP scene cover-cropped
+      ctx.save();
+      roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
+      ctx.clip();
 
-    // Story progress bar
+      const pw = extras.pipCanvas.width || 720;
+      const ph = extras.pipCanvas.height || 960;
+      const sc = Math.max(cardW / pw, cardH / ph);
+      const dw = pw * sc;
+      const dh = ph * sc;
+      ctx.drawImage(extras.pipCanvas, -dw / 2, -dh / 2, dw, dh);
+
+      // Subtle social-video top/bottom gradient vignette for text readability
+      const vGrad = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2);
+      vGrad.addColorStop(0, 'rgba(15, 23, 42, 0.52)');
+      vGrad.addColorStop(0.24, 'rgba(15, 23, 42, 0.0)');
+      vGrad.addColorStop(0.72, 'rgba(15, 23, 42, 0.0)');
+      vGrad.addColorStop(1, 'rgba(15, 23, 42, 0.58)');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(-cardW / 2, -cardH / 2, cardW, cardH);
+      ctx.restore();
+    } else {
+      // Fallback gradient when no phoneScene 3D PiP is provided
+      const grad = ctx.createLinearGradient(0, -cardH / 2, 0, cardH / 2);
+      grad.addColorStop(0, '#60A5FA');
+      grad.addColorStop(0.58, '#BAE6FD');
+      grad.addColorStop(0.59, '#2563EB');
+      grad.addColorStop(1, '#1E3A8A');
+      ctx.fillStyle = grad;
+      roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 36);
+      ctx.fill();
+    }
+
+    // Story progress bar (animates over cut)
+    const prog = Math.max(0.15, Math.min(0.95, 0.25 + (tSec - cutStartSec) * 0.45));
     ctx.fillStyle = 'rgba(255,255,255,0.35)';
     roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 24, cardW - 48, 8, 4);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 24, (cardW - 48) * 0.72, 8, 4);
+    roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 24, (cardW - 48) * prog, 8, 4);
     ctx.fill();
 
-    // Story header
+    // Story header + LIVE badge
+    if (spec.type === 'story') {
+      ctx.fillStyle = '#EF4444';
+      roundRect(ctx, -cardW / 2 + 24, -cardH / 2 + 46, 138, 36, 10);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('● EN DIRECT', -cardW / 2 + 93, -cardH / 2 + 71);
+    }
+
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 28px sans-serif';
+    ctx.font = 'bold 26px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(String(spec.author || 'LUCAS & NOAH · STORY EN DIRECT'), -cardW / 2 + 28, -cardH / 2 + 72);
+    ctx.fillText(
+      String(spec.author || 'STORY EN DIRECT'),
+      -cardW / 2 + (spec.type === 'story' ? 176 : 28),
+      -cardH / 2 + 72
+    );
 
-    // Stylized boat + two teens silhouette in the story frame
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath();
-    ctx.moveTo(-150, 95); ctx.lineTo(150, 95); ctx.lineTo(110, 155); ctx.lineTo(-110, 155);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#1E293B';
-    ctx.beginPath(); ctx.arc(-45, 45, 24, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(45, 52, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.fillRect(-65, 68, 40, 32);
-    ctx.fillRect(27, 72, 36, 28);
-
-    // Alert banner
-    ctx.fillStyle = '#DC2626';
-    roundRect(ctx, -cardW / 2 + 32, cardH / 2 - 140, cardW - 64, 96, 20);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '900 36px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(spec.banner || 'COQUE PERCÉE EN MER !'), 0, cardH / 2 - 82);
+    // Alert / caption banner
+    if (spec.banner) {
+      ctx.fillStyle = '#DC2626';
+      roundRect(ctx, -cardW / 2 + 32, cardH / 2 - 136, cardW - 64, 92, 20);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 34px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(spec.banner), 0, cardH / 2 - 78);
+    }
     ctx.restore();
     return;
   }
@@ -410,5 +439,95 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H) {
       ctx.fillText(String(spec.subtitle), 0, 68);
     }
     ctx.restore();
+    return;
+  }
+
+  if (spec.type === 'stamp') {
+    const start = spec.atSec ?? cutStartSec;
+    if (tSec < start) return;
+    const pop = easeOutBack((tSec - start) / 0.22);
+    const tones = {
+      amber: { bg: '#FEF3C7', border: '#D97706', text: '#92400E' },
+      red:   { bg: '#FEE2E2', border: '#DC2626', text: '#991B1B' },
+      teal:  { bg: '#CCFBF1', border: '#0D9488', text: '#115E59' },
+      ink:   { bg: '#0F172A', border: '#F8FAFC', text: '#F8FAFC' },
+    };
+    const pal = tones[spec.tone] || tones.amber;
+    ctx.save();
+    ctx.translate(W * 0.06, H * 0.08);
+    ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+    ctx.font = '900 32px sans-serif';
+    const text = String(spec.text || '');
+    const sub = spec.sub ? String(spec.sub) : '';
+    const tw = Math.max(ctx.measureText(text).width, sub ? ctx.measureText(sub).width * 0.8 : 0);
+    const bw = Math.min(W * 0.88, tw + 56);
+    const bh = sub ? 104 : 68;
+    ctx.fillStyle = pal.bg;
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 4;
+    roundRect(ctx, 0, 0, bw, bh, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.text;
+    ctx.textAlign = 'left';
+    ctx.fillText(text, 24, 44);
+    if (sub) {
+      ctx.font = 'bold 24px sans-serif';
+      ctx.globalAlpha = 0.85;
+      ctx.fillText(sub, 24, 82);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (spec.type === 'tag') {
+    const start = spec.atSec ?? cutStartSec;
+    if (tSec < start) return;
+    const pop = easeOutBack((tSec - start) / 0.22);
+    let mainText = String(spec.text || '');
+    if (spec.count) {
+      const from = Number(spec.count.from ?? 0);
+      const to = Number(spec.count.to ?? 0);
+      const dur = Math.max(0.15, Number(spec.count.durSec ?? 0.8));
+      const u = Math.max(0, Math.min(1, (tSec - start) / dur));
+      const val = Math.round(from + (to - from) * (1 - Math.pow(1 - u, 3)));
+      mainText = `${val.toLocaleString('fr-FR')}${spec.count.suffix || ''}`;
+    }
+    ctx.save();
+    ctx.translate(W * 0.5, H * 0.18);
+    ctx.scale(0.8 + 0.2 * pop, 0.8 + 0.2 * pop);
+    ctx.font = '900 54px sans-serif';
+    const tw = ctx.measureText(mainText).width;
+    const bw = Math.min(W * 0.86, tw + (spec.mark ? 120 : 72));
+    const bh = spec.sub ? 130 : 94;
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = spec.mark === 'x' ? '#EF4444' : spec.mark === 'check' ? '#22C55E' : '#FDE047';
+    ctx.lineWidth = 5;
+    roundRect(ctx, -bw / 2, -bh / 2, bw, bh, 24);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.fillText(mainText, spec.mark ? -18 : 0, spec.sub ? -4 : 16);
+    if (spec.mark) {
+      ctx.fillStyle = spec.mark === 'x' ? '#EF4444' : '#22C55E';
+      ctx.font = '900 48px sans-serif';
+      ctx.fillText(spec.mark === 'x' ? '✕' : '✓', bw / 2 - 42, spec.sub ? -4 : 16);
+    }
+    if (spec.sub) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText(String(spec.sub), 0, 42);
+    }
+    ctx.restore();
+  }
+}
+
+export function drawOverlays2D(ctx, cut, tSec, W, H, extras = {}) {
+  if (cut.overlay) drawOverlay2D(ctx, cut.overlay, tSec, cut.startSec, W, H, extras);
+  if (Array.isArray(cut.overlays)) {
+    for (const ov of cut.overlays) {
+      drawOverlay2D(ctx, ov, tSec, cut.startSec, W, H, extras);
+    }
   }
 }

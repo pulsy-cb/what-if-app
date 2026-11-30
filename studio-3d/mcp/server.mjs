@@ -97,7 +97,7 @@ function getLocalFactoryIds() {
 
 function computeEpisodeArtifactHash(epDir) {
   const h = crypto.createHash('sha256');
-  for (const rel of ['episode_3d.json', 'scenes_compiled.json', path.join('out', 'board.png')]) {
+  for (const rel of ['episode_3d.json', 'scenes_compiled.json', path.join('out', 'board.png'), path.join('out', 'motion_strips.png')]) {
     const fp = path.join(epDir, rel);
     if (fs.existsSync(fp)) {
       h.update(rel);
@@ -185,6 +185,24 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_vroid_catalog',
+    description:
+      'Query the local VRoid Character Studio catalog (:8787/api/catalog) to browse faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs (189 facial shape morphs!), hairSets, clothingSets, tops, bottoms, shoes, glasses, and skin/hair swatches so every character has a distinct face and style.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          description:
+            'Optional category filter (e.g. "faceSets", "iris", "eyebrow", "eyelash", "eyeline", "mouth", "face_skin", "morphs", "hairSets", "clothingSets", "tops", "bottoms", "shoes", "glasses", "hat").',
+        },
+        query: { type: 'string', description: 'Optional case-insensitive search substring on id/label/description.' },
+        limit: { type: 'integer', description: 'Max items returned per category (default 40).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_list_characters',
     description:
       'List all available VRM 1.0 characters in data/characters/catalog.json with id, file, heightM, gender, description, and supported expressions.',
@@ -253,6 +271,38 @@ const TOOLS = [
     name: 'studio3d_list_sfx',
     description: 'List all cached Storytime SFX clips and ambience beds available for episode_3d.json `sfx` events.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'studio3d_shot_words',
+    description:
+      'Return indexed spoken words ([i@sec | f<frame>]) per cut (or across the entire episode) so actor beats, camera beats, and dialogueSpans align to exact words.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cutIds: { type: 'array', items: { type: 'string' }, description: 'Optional cut IDs filter.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_stage_shots',
+    description:
+      'Validate and save declarative staging cards (data/episodes-3d/<slug>/staging_cards.json) before writing episode_3d.json. Enforces non-vague acting verbs, shot-size/angle variety, and beats on cuts > 3s.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cards: {
+          type: 'array',
+          description: 'Array of staging cards: [{ id, see, subject, room, cam, angle, people: [{ who, does }], beatsCount }].',
+          items: { type: 'object' },
+        },
+      },
+      required: ['slug', 'cards'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'studio3d_create_episode',
@@ -469,6 +519,32 @@ async function handleTool(name, args = {}) {
     };
   }
 
+  if (name === 'studio3d_vroid_catalog') {
+    const category = args.category ? String(args.category).trim() : '';
+    const q = args.query ? String(args.query).trim() : '';
+    const limit = Math.max(1, Math.min(200, Number(args.limit || 40)));
+
+    if (category) {
+      const qs = new URLSearchParams({ category, limit: String(limit) });
+      if (q) qs.set('query', q);
+      const data = await fetchJson(`${VROID_API}/api/catalog?${qs.toString()}`, {}, 15000);
+      return {
+        ok: true,
+        category,
+        total: data?.total ?? (data?.items?.length || 0),
+        items: data?.items || [],
+      };
+    }
+
+    const cat = await fetchJson(`${VROID_API}/api/catalog`, {}, 15000);
+    return {
+      ok: true,
+      categories: cat?.categories || {},
+      skinToneSwatches: cat?.skinToneSwatches || [],
+      hairColorSwatches: cat?.hairColorSwatches || [],
+    };
+  }
+
   if (name === 'studio3d_list_characters') {
     const cat = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
     return { ok: true, charsDir: CHARS_DIR, characters: cat.characters || [] };
@@ -478,16 +554,30 @@ async function handleTool(name, args = {}) {
     const id = String(args.id || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(id)) throw new Error(`Invalid character id: ${id}`);
     const recipe = { ...(args.recipe || {}) };
-    if (recipe.outlineWidth === undefined) recipe.outlineWidth = 1;
+    delete recipe.outlineWidth;
+    recipe.style = {
+      outlineWidth: 1.0,
+      shadeStrength: 1.05,
+      rimMultiplier: 0.95,
+      ...(recipe.style || {}),
+    };
+
+    const faceWarnings = [];
+    if (!recipe.face || (!recipe.face.faceSet && !recipe.face.iris && !recipe.face.eyebrow && !recipe.face.eyeTint)) {
+      faceWarnings.push('Missing recipe.face customization (faceSet, iris, eyeTint, eyebrow, mouth) — use studio3d_vroid_catalog so faces do not look identical.');
+    }
+    if (!recipe.morphs || Object.keys(recipe.morphs).length === 0) {
+      faceWarnings.push('Missing recipe.morphs — add facial shape morphs (e.g. eyeSize, chinOutline, noseHeight, mouthWidth) from studio3d_vroid_catalog.');
+    }
+
     const created = await fetchJson(`${VROID_API}/api/characters`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(recipe),
+      body: JSON.stringify({ name: id, formats: ['vrm'], previews: true, recipe }),
     }, 120000);
     const charId = created.id || created.character_id;
-    const vrmUrl = created.vrm_url
-      ? (created.vrm_url.startsWith('http') ? created.vrm_url : `${VROID_API}${created.vrm_url}`)
-      : `${VROID_API}/api/characters/${charId}/model.vrm`;
+    const rawVrmUrl = created.urls?.vrm || created.vrm_url || `/api/characters/${charId}/download.vrm`;
+    const vrmUrl = rawVrmUrl.startsWith('http') ? rawVrmUrl : `${VROID_API}${rawVrmUrl}`;
     const buf = await fetchBuffer(vrmUrl, 120000);
     fs.mkdirSync(CHARS_DIR, { recursive: true });
     const fileName = `${id}.vrm`;
@@ -508,7 +598,16 @@ async function handleTool(name, args = {}) {
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== id), entry];
     fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
-    return { ok: true, id, file: fileName, bytes: buf.length, path: destPath, sourceCharId: charId, apiResponse: created };
+    return {
+      ok: true,
+      id,
+      file: fileName,
+      bytes: buf.length,
+      path: destPath,
+      sourceCharId: charId,
+      faceCustomizationWarnings: faceWarnings,
+      apiResponse: created,
+    };
   }
 
   if (name === 'studio3d_create_character_variant') {
@@ -532,16 +631,21 @@ async function handleTool(name, args = {}) {
     }
 
     const mergedRecipe = deepMerge(baseRecipe, args.patch || {});
-    if (mergedRecipe.outlineWidth === undefined) mergedRecipe.outlineWidth = 1;
+    delete mergedRecipe.outlineWidth;
+    mergedRecipe.style = {
+      outlineWidth: 1.0,
+      shadeStrength: 1.05,
+      rimMultiplier: 0.95,
+      ...(mergedRecipe.style || {}),
+    };
     const created = await fetchJson(`${VROID_API}/api/characters`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: variantId, recipe: mergedRecipe }),
+      body: JSON.stringify({ name: variantId, formats: ['vrm'], previews: true, recipe: mergedRecipe }),
     }, 120000);
     const charId = created.id || created.character_id;
-    const vrmUrl = created.vrm_url
-      ? (created.vrm_url.startsWith('http') ? created.vrm_url : `${VROID_API}${created.vrm_url}`)
-      : `${VROID_API}/api/characters/${charId}/model.vrm`;
+    const rawVrmUrl = created.urls?.vrm || created.vrm_url || `/api/characters/${charId}/download.vrm`;
+    const vrmUrl = rawVrmUrl.startsWith('http') ? rawVrmUrl : `${VROID_API}${rawVrmUrl}`;
     const buf = await fetchBuffer(vrmUrl, 120000);
     const fileName = `${variantId}.vrm`;
     const destPath = path.join(CHARS_DIR, fileName);
@@ -588,10 +692,17 @@ async function handleTool(name, args = {}) {
   }
 
   if (name === 'studio3d_list_sfx') {
-    const dirs = [
-      path.join(REPO_ROOT, 'data', 'library', 'sfx'),
-      path.join(PROJECTS_2D_DIR, 'bal-promo-natalie', 'library', 'sfx'),
-    ];
+    const dirs = [];
+    if (process.env.WHATIF_SFX_LIB_DIR && fs.existsSync(process.env.WHATIF_SFX_LIB_DIR)) {
+      dirs.push(process.env.WHATIF_SFX_LIB_DIR);
+    }
+    dirs.push(path.join(REPO_ROOT, 'data', 'library', 'sfx'));
+    if (fs.existsSync(PROJECTS_2D_DIR)) {
+      for (const proj of fs.readdirSync(PROJECTS_2D_DIR).sort()) {
+        const pSfx = path.join(PROJECTS_2D_DIR, proj, 'library', 'sfx');
+        if (fs.existsSync(pSfx)) dirs.push(pSfx);
+      }
+    }
     const seen = new Map();
     for (const d of dirs) {
       if (!fs.existsSync(d)) continue;
@@ -601,6 +712,95 @@ async function handleTool(name, args = {}) {
       }
     }
     return { ok: true, count: seen.size, clips: [...seen.values()] };
+  }
+
+  if (name === 'studio3d_shot_words') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    const words = readJsonSafe(path.join(epDir, 'words.json'), []);
+    const ep = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
+    const fps = ep?.fps || 30;
+    const fmt = (w, i) => `[${i}@${Number(w.s).toFixed(2)}s|f${Math.round(Number(w.s) * fps)}] ${w.w}${w.p || ''}`;
+
+    if (!ep || !Array.isArray(ep.cuts) || !ep.cuts.length) {
+      return {
+        ok: true,
+        slug,
+        totalWords: words.length,
+        words: words.map((w, i) => fmt(w, i)).join(' '),
+      };
+    }
+
+    const filterIds = Array.isArray(args.cutIds) && args.cutIds.length ? new Set(args.cutIds) : null;
+    const byCut = [];
+    for (const c of ep.cuts) {
+      if (filterIds && !filterIds.has(c.id)) continue;
+      const inCut = [];
+      words.forEach((w, i) => {
+        const mid = (Number(w.s) + Number(w.e)) * 0.5;
+        if (mid >= c.startSec && mid <= c.endSec) inCut.push(fmt(w, i));
+      });
+      byCut.push({
+        id: c.id,
+        startSec: c.startSec,
+        endSec: c.endSec,
+        durationSec: +(c.endSec - c.startSec).toFixed(2),
+        words: inCut.join(' '),
+      });
+    }
+    return { ok: true, slug, totalWords: words.length, cuts: byCut };
+  }
+
+  if (name === 'studio3d_stage_shots') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    const cards = Array.isArray(args.cards) ? args.cards : [];
+    if (!cards.length) throw new Error('cards[] must be a non-empty array');
+
+    const VAGUE_VERBS = /\b(regarde|réagit|reacts|listens|écoutes?|stand|debout|rien|statique)\b/i;
+    const issues = [];
+    const doesCount = new Map();
+    let totalPeopleSlots = 0;
+
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      if (!c.id || !c.see || !c.subject) {
+        issues.push(`${c.id || `#${i + 1}`}: missing id, see, or subject`);
+      }
+      if (i > 0) {
+        const prev = cards[i - 1];
+        if (c.cam && prev.cam && c.cam === prev.cam && (c.angle || 'level') === (prev.angle || 'level') && c.room === prev.room) {
+          issues.push(`${c.id}: consecutive identical cam+angle (${c.cam}/${c.angle || 'level'}) in same room "${c.room}"`);
+        }
+      }
+      if ((c.durationSec || 0) > 3.0 && (c.beatsCount || 0) < 1) {
+        issues.push(`${c.id}: duration ${c.durationSec}s > 3.0s requires beatsCount >= 1`);
+      }
+      for (const p of (c.people || [])) {
+        totalPeopleSlots++;
+        const d = String(p.does || '').trim();
+        if (!d || VAGUE_VERBS.test(d)) {
+          issues.push(`${c.id} (${p.who || 'actor'}): vague or missing 'does' verb ("${d}") — describe concrete physical action`);
+        }
+        const key = `${p.who || 'actor'}::${d.toLowerCase()}`;
+        doesCount.set(key, (doesCount.get(key) || 0) + 1);
+      }
+    }
+
+    if (totalPeopleSlots >= 6) {
+      for (const [k, cnt] of doesCount.entries()) {
+        if (cnt > Math.ceil(totalPeopleSlots / 3)) {
+          issues.push(`Monotony: "${k}" repeated ${cnt}/${totalPeopleSlots} times (> 1/3)`);
+        }
+      }
+    }
+
+    const outPath = path.join(epDir, 'staging_cards.json');
+    fs.writeFileSync(outPath, JSON.stringify({ slug, cards, issues, savedAt: new Date().toISOString() }, null, 2));
+    return { ok: issues.length === 0, path: outPath, cardsCount: cards.length, issues };
   }
 
   if (name === 'studio3d_create_episode') {
@@ -710,12 +910,29 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     for (const sp of (ep.dialogueSpans || [])) {
       if (!castIds.has(sp.speaker)) throw new Error(`dialogueSpan speaker "${sp.speaker}" not in cast`);
     }
+    const gestureExists = (gName) => {
+      if (!gName) return true;
+      const clean = String(gName).replace(/^\/+/, '');
+      const candidates = [
+        path.join(GESTURES_DIR, `${clean}.vrma`),
+        path.join(GESTURES_DIR, 'external', `${clean}.vrma`),
+        path.join(GESTURES_DIR, 'external', `${clean}.glb`),
+        path.join(GESTURES_DIR, clean),
+      ];
+      return candidates.some((p) => fs.existsSync(p));
+    };
+
     for (const cut of (ep.cuts || [])) {
       if (!scenes[cut.room]) throw new Error(`Cut ${cut.id} references unknown room "${cut.room}"`);
       for (const a of (cut.actors || [])) {
         if (!castIds.has(a.id)) throw new Error(`Cut ${cut.id} references unknown actor "${a.id}"`);
-        if (a.gesture && !fs.existsSync(path.join(GESTURES_DIR, `${a.gesture}.vrma`))) {
+        if (a.gesture && !gestureExists(a.gesture)) {
           throw new Error(`Cut ${cut.id} references unknown gesture "${a.gesture}"`);
+        }
+        for (const b of (a.beats || [])) {
+          if (b.gesture && !gestureExists(b.gesture)) {
+            throw new Error(`Cut ${cut.id} beat references unknown gesture "${b.gesture}"`);
+          }
         }
       }
     }
@@ -748,7 +965,14 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     );
     const qaPath = path.join(epDir, 'out', 'qa_summary.json');
     const qa = readJsonSafe(qaPath, {});
-    return { ok: true, qaSummary: qa, boardPath: path.join(epDir, 'out', 'board.png'), logTail: stdout.slice(-600) };
+    const msPath = path.join(epDir, 'out', 'motion_strips.png');
+    return {
+      ok: true,
+      qaSummary: qa,
+      boardPath: path.join(epDir, 'out', 'board.png'),
+      ...(fs.existsSync(msPath) ? { motionStripsPath: msPath } : {}),
+      logTail: stdout.slice(-600),
+    };
   }
 
   if (name === 'studio3d_request_review') {
@@ -758,7 +982,9 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
     const qa = readJsonSafe(path.join(epDir, 'out', 'qa_summary.json'), null);
     const ep = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
     const scenes = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), null);
-    if (!ep || !scenes || !qa || !fs.existsSync(path.join(epDir, 'out', 'board.png'))) {
+    const boardPath = path.join(epDir, 'out', 'board.png');
+    const motionStripsPath = path.join(epDir, 'out', 'motion_strips.png');
+    if (!ep || !scenes || !qa || !fs.existsSync(boardPath)) {
       throw new Error('Missing episode_3d.json, scenes_compiled.json, or out/board.png — run studio3d_render_board first');
     }
 
@@ -774,9 +1000,11 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
       if ((rData.collisions || []).length > 0) blocking.push(`ROOM_COLLISION in ${rName}`);
       if (rData.audit && !rData.audit.ok) blocking.push(`ROOM_AUDIT_FAIL in ${rName}`);
     }
-    if ((ep.cuts || []).length >= 3) {
-      const uniqueRooms = new Set(ep.cuts.map((c) => c.room));
-      const uniqueLight = new Set(ep.cuts.map((c) => c.lighting || 'day'));
+
+    const cuts = ep.cuts || [];
+    if (cuts.length >= 3) {
+      const uniqueRooms = new Set(cuts.map((c) => c.room));
+      const uniqueLight = new Set(cuts.map((c) => c.lighting || 'day'));
       if (uniqueRooms.size === 1 && uniqueLight.size === 1) {
         warnings.push('MONOTONY_RISK: all cuts share same room & lighting');
       }
@@ -786,6 +1014,148 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
       blocking.push('CAST_DUPLICATE_VRM: two cast members share identical vrmFile');
     }
 
+    // Structural anti-monotony & dynamism audits (2D-parity)
+    const actorAppearances = new Map();
+    const actorStaticStand = new Map();
+    let totalActorSlots = 0;
+    let cameraStareSlots = 0;
+
+    for (let i = 0; i < cuts.length; i++) {
+      const c = cuts[i];
+      const dur = Number(c.endSec || 0) - Number(c.startSec || 0);
+      const actors = c.actors || [];
+      const hasCamBeats = Array.isArray(c.camera?.beats) && c.camera.beats.length > 0;
+      const hasActorBeats = actors.some((a) => Array.isArray(a.beats) && a.beats.length > 0);
+      const hasWalk = actors.some((a) => ['walk_navmesh', 'walk_line', 'walk_to'].includes(a.action));
+      const hasDuoAnim = !!(c.handover || c.duo);
+
+      if (dur > 3.0 && actors.length > 0 && !c.overlay && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
+        blocking.push(`STATIC_LONG_CUT (${c.id}): ${dur.toFixed(2)}s cut with actors has no actor beats, no camera beats, no walk, and no duo/handover`);
+      }
+
+      for (const a of actors) {
+        totalActorSlots++;
+        actorAppearances.set(a.id, (actorAppearances.get(a.id) || 0) + 1);
+        const act = a.action || 'stand';
+        if (act === 'stand' && !a.gesture && !(Array.isArray(a.beats) && a.beats.length)) {
+          actorStaticStand.set(a.id, (actorStaticStand.get(a.id) || 0) + 1);
+        }
+        if (a.lookAt === 'camera') cameraStareSlots++;
+      }
+
+      if (i > 0) {
+        const prev = cuts[i - 1];
+        const fp1 = c.camera?.from?.pos;
+        const fp0 = prev.camera?.from?.pos;
+        if (c.room === prev.room && fp1 && fp0) {
+          const dist = Math.hypot(fp1[0] - fp0[0], fp1[1] - fp0[1], fp1[2] - fp0[2]);
+          if (dist < 0.35 && Math.abs((c.camera?.from?.fov || 40) - (prev.camera?.from?.fov || 40)) < 4) {
+            warnings.push(`DUPLICATE_FRAMING (${prev.id} -> ${c.id}): consecutive cuts in "${c.room}" have nearly identical camera (${dist.toFixed(2)}m apart)`);
+          }
+        }
+      }
+    }
+
+    for (const [aid, cnt] of actorAppearances.entries()) {
+      const st = actorStaticStand.get(aid) || 0;
+      if (cnt >= 3 && st / cnt > 0.4) {
+        blocking.push(`MONOTONOUS_ACTING (${aid}): ${st}/${cnt} appearances (>40%) are static 'stand' with no gesture or beats`);
+      }
+    }
+    if (totalActorSlots >= 4 && cameraStareSlots / totalActorSlots > 0.35) {
+      warnings.push(`CAMERA_STARE_OVERUSE: ${cameraStareSlots}/${totalActorSlots} actor slots (>35%) stare directly at 'camera'`);
+    }
+
+    // Check cloned faces in cast catalog
+    const castCat = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
+    const catByFile = new Map((castCat.characters || []).map((x) => [x.file, x]));
+    const faceSigs = new Map();
+    for (const c of (ep.cast || [])) {
+      const entry = catByFile.get(c.vrmFile);
+      const faceSet = entry?.recipe?.face?.faceSet;
+      const morphKeys = Object.keys(entry?.recipe?.morphs || {}).sort().join(',');
+      if (faceSet) {
+        const sig = `${faceSet}::${morphKeys}`;
+        if (faceSigs.has(sig)) {
+          warnings.push(`CLONED_FACES: "${c.id}" and "${faceSigs.get(sig)}" share identical faceSet & morphs`);
+        } else {
+          faceSigs.set(sig, c.id);
+        }
+      }
+    }
+
+    // Optional independent LLM Vision review (Gemini / OpenAI / Anthropic)
+    let visionReviewUsed = false;
+    let shotFeedback = [];
+    const geminiKey = process.env.GEMINI_API_KEY || '';
+    const openaiKey = process.env.OPENAI_API_KEY || '';
+    const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
+
+    if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
+      try {
+        const parts = [
+          {
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png) and motion strips (if provided). Flag frozen statue shots, bad framing, hair-clipping FX, empty backgrounds, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })) })}`,
+          },
+          { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
+        ];
+        if (fs.existsSync(motionStripsPath)) {
+          parts.push({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(motionStripsPath).toString('base64') } });
+        }
+        const gResp = await fetchJson(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+          },
+          45000
+        );
+        const rawTxt = gResp?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = JSON.parse(rawTxt);
+        visionReviewUsed = true;
+        if (Array.isArray(parsed.blocking)) blocking.push(...parsed.blocking.map((s) => `VISION: ${s}`));
+        if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings.map((s) => `VISION: ${s}`));
+        if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
+      } catch (err) {
+        warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
+      }
+    } else if ((prefProvider === 'openai' || (!prefProvider && !geminiKey && openaiKey)) && openaiKey) {
+      try {
+        const content = [
+          {
+            type: 'text',
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard and motion strips. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}.`,
+          },
+          { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
+        ];
+        if (fs.existsSync(motionStripsPath)) {
+          content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}` } });
+        }
+        const oResp = await fetchJson(
+          'https://api.openai.com/v1/chat/completions',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openaiKey}` },
+            body: JSON.stringify({
+              model: process.env.WHATIF_REVIEW_MODEL || 'gpt-4o-mini',
+              response_format: { type: 'json_object' },
+              messages: [{ role: 'user', content }],
+            }),
+          },
+          45000
+        );
+        const rawTxt = oResp?.choices?.[0]?.message?.content || '';
+        const parsed = JSON.parse(rawTxt);
+        visionReviewUsed = true;
+        if (Array.isArray(parsed.blocking)) blocking.push(...parsed.blocking.map((s) => `VISION: ${s}`));
+        if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings.map((s) => `VISION: ${s}`));
+        if (Array.isArray(parsed.shotFeedback)) shotFeedback = parsed.shotFeedback;
+      } catch (err) {
+        warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
+      }
+    }
+
     const pass = blocking.length === 0;
     const artifactHash = computeEpisodeArtifactHash(epDir);
     const payload = {
@@ -793,6 +1163,8 @@ print(json.dumps({"ok": True, "title": vid.get("title"), "video": vid}))
       pass,
       blocking,
       warnings,
+      shotFeedback,
+      visionReviewUsed,
       artifactHash,
       qaPassCount: qa.passCount,
       qaTotal: qa.total,

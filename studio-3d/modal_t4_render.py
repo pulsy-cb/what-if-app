@@ -224,6 +224,8 @@ def render_sheets_remote(
                     for filename, js_expr in sheet_calls:
                         t_s = time.time()
                         data_url = page.evaluate(js_expr)
+                        if not data_url:
+                            continue
                         png_bytes = base64.b64decode(data_url.split(",", 1)[1])
                         out_files[filename] = png_bytes
                         print(f"[T4 sheet] {filename} ({len(png_bytes)//1024} KB) in {time.time()-t_s:.2f}s", flush=True)
@@ -511,14 +513,22 @@ def main(
         res = render_sheets_remote.remote(
             z,
             "episode.html",
-            [("board.png", "() => window.renderEpisodeBoard()")],
+            [
+                ("board.png", "() => window.renderEpisodeBoard()"),
+                ("motion_strips.png", "() => window.renderEpisodeMotionStrips ? window.renderEpisodeMotionStrips() : null"),
+            ],
         )
         board_path = out_dir / "board.png"
         board_path.write_bytes(res["files"]["board.png"])
+        motion_strips_path = out_dir / "motion_strips.png"
+        if "motion_strips.png" in res["files"]:
+            motion_strips_path.write_bytes(res["files"]["motion_strips.png"])
         qa = res.get("qa_summary") or {}
         qa["webgl_renderer"] = res["webgl_renderer"]
         qa["elapsed_s"] = res["elapsed_s"]
         qa["board_path"] = str(board_path)
+        if motion_strips_path.is_file():
+            qa["motion_strips_path"] = str(motion_strips_path)
         qa["errors"] = res.get("errors") or []
         (out_dir / "qa_summary.json").write_text(json.dumps(qa, indent=2), encoding="utf-8")
         print("EPISODE_BOARD_RESULT:" + json.dumps(qa), flush=True)
