@@ -1939,7 +1939,8 @@ async function handleTool(name, args = {}) {
       }
     } else if ((prefProvider === 'openai' || (!prefProvider && !geminiKey && openaiKey)) && openaiKey) {
       const promptText = `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
-      const callOpenAiVision = async (includeExtras, timeoutMs) => {
+      const isOfficialOpenAi = /^https:\/\/api\.openai\.com(\/|$)/i.test(openaiBase);
+      const callOpenAiVision = async (includeExtras, timeoutMs, disableThinking = !isOfficialOpenAi) => {
         const boardImg = await encodeVisionImage(boardPath, 1280);
         const content = [
           { type: 'text', text: promptText },
@@ -1955,16 +1956,20 @@ async function handleTool(name, args = {}) {
             content.push({ type: 'image_url', image_url: { url: `data:${bmImg.mimeType};base64,${bmImg.data}`, detail: 'low' } });
           }
         }
+        const reqBody = {
+          model: process.env.WHATIF_REVIEW_MODEL || 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content }],
+        };
+        if (disableThinking) {
+          reqBody.chat_template_kwargs = { enable_thinking: false };
+        }
         const oResp = await fetchJson(
           `${openaiBase}/chat/completions`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openaiKey}` },
-            body: JSON.stringify({
-              model: process.env.WHATIF_REVIEW_MODEL || 'gpt-4o-mini',
-              response_format: { type: 'json_object' },
-              messages: [{ role: 'user', content }],
-            }),
+            body: JSON.stringify(reqBody),
           },
           timeoutMs
         );
@@ -1973,10 +1978,11 @@ async function handleTool(name, args = {}) {
       };
       try {
         try {
-          recordVisionReview(await callOpenAiVision(true, 50000));
+          recordVisionReview(await callOpenAiVision(true, 55000, !isOfficialOpenAi));
         } catch (firstErr) {
-          // Fallback to board.png only if multi-image payload timed out or failed (total <=95s < 120s MCP limit)
-          recordVisionReview(await callOpenAiVision(false, 45000));
+          // Fallback to board.png only if multi-image payload timed out or failed (total <=105s < 120s MCP limit)
+          const retryDisableThinking = !isOfficialOpenAi && !String(firstErr?.message || '').includes('400');
+          recordVisionReview(await callOpenAiVision(false, 50000, retryDisableThinking));
           warnings.push(`VISION_REVIEW_FALLBACK_BOARD_ONLY: ${String(firstErr.message || firstErr).slice(0, 80)}`);
         }
       } catch (err) {
