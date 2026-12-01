@@ -83,6 +83,16 @@ function extractConvexHullCollider(group) {
   ).setTranslation(ct.x, ct.y, ct.z);
 }
 
+function mergeRoomInteractions(base, extra) {
+  if (!base && !extra) return null;
+  const out = {};
+  for (const key of ['walkCorridors', 'handovers', 'graspables', 'seating', 'cameraZones']) {
+    const arr = [...(base?.[key] || []), ...(extra?.[key] || [])];
+    if (arr.length) out[key] = arr;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function simulateRoom(recipe, catalog, factories, totalVideoFrames = 270) {
   const layout = compileRoom(recipe, catalog, factories);
   if (layout.collisions.length) {
@@ -90,6 +100,9 @@ function simulateRoom(recipe, catalog, factories, totalVideoFrames = 270) {
   }
   if (!layout.audit.ok) {
     throw new Error(`Layout audit failed in ${layout.name}: ${JSON.stringify(layout.audit.issues)}`);
+  }
+  if (layout.interactions && !layout.interactions.ok) {
+    throw new Error(`Interaction contract failed in ${layout.name}: ${JSON.stringify(layout.interactions.issues)}`);
   }
 
   const dynItems = layout.items.filter((it) => it.dynamic);
@@ -203,6 +216,8 @@ function simulateRoom(recipe, catalog, factories, totalVideoFrames = 270) {
     collisions: layout.collisions,
     audit: layout.audit,
     sockets: layout.sockets,
+    interactions: layout.interactions || { ok: true, checkedCount: 0, issues: [], relocated: [] },
+    actionAnchors: layout.actionAnchors || { corridors: {}, handovers: {}, graspables: {}, seats: {}, cameraZones: {} },
     nav: {
       cell: layout.nav.cell,
       cols: layout.nav.cols,
@@ -231,7 +246,24 @@ if (fs.existsSync(roomsCfgPath)) {
   roomSpecs = JSON.parse(fs.readFileSync(roomsCfgPath, 'utf8'));
 }
 
-const resolvedRecipes = roomSpecs.map((entry) => loadRoomRecipe(entry, ROOMS_LIB_DIR));
+const readJsonOpt = (p) => {
+  try {
+    return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
+  } catch {
+    return null;
+  }
+};
+const planInteractions = readJsonOpt(path.join(epDir, 'plan.json'))?.roomInteractions || {};
+const fileInteractions = readJsonOpt(path.join(epDir, 'interactions.json')) || {};
+
+const resolvedRecipes = roomSpecs.map((entry) => {
+  const recipe = loadRoomRecipe(entry, ROOMS_LIB_DIR);
+  const merged = mergeRoomInteractions(
+    mergeRoomInteractions(recipe.interactions, planInteractions[recipe.name]),
+    fileInteractions[recipe.name]
+  );
+  return merged ? { ...recipe, interactions: merged } : recipe;
+});
 const allAssetIds = [];
 for (const r of resolvedRecipes) {
   for (const it of (r.items || [])) {
@@ -264,6 +296,8 @@ for (const recipe of resolvedRecipes) {
       dynamic: !!it.dynamic,
     })),
     sockets: sim.sockets,
+    interactions: sim.interactions,
+    actionAnchors: sim.actionAnchors,
   };
 }
 

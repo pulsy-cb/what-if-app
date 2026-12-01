@@ -423,6 +423,7 @@ export const studio3dTools: Tool[] = [
         cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
         shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
+        roomInteractions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
         append: { type: 'boolean', description: 'Append window to existing plan.json.' },
         finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
       },
@@ -480,6 +481,7 @@ export const studio3dTools: Tool[] = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         rooms: { type: 'array', description: 'Array of preset names or custom Polyfork room recipe objects.', items: {} },
+        interactions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
         frames: { type: 'integer', description: 'Physics simulation frames (default 270).' },
       },
       required: ['slug'],

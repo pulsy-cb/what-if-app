@@ -91,3 +91,14 @@ For a continuous handover, declare the donor, recipient and timing in the first 
   - `SUBJECT_DARK` / `LOW_SUBJECT_CONTRAST` (warning when actor blends into background luma).
 - **3×2 Beat Contact Sheets (`studio3d_preview_contact_sheet`)**:
   - Use `studio3d_preview_contact_sheet` on complex cuts (walks, handovers, multi-beat acting) to inspect 6 beat-sampled frames in a 3×2 grid with exact sightline & lighting metrics before or during review fixes.
+
+## Interactions First (Interaction-First Room Layout)
+
+When a script involves walking, sitting, grasping props on tables, or handovers between two actors:
+1. Declare `roomInteractions` in `studio3d_plan_shots` (or `interactions` in `studio3d_compile_rooms`) per room:
+   - `walkCorridors`: `[{ id, from, to, width? }]` (`from`/`to` accept `[x, z]` or `{ anchor: itemId, offset: [dx, dz] }`)
+   - `handovers`: `[{ id, tableId?, maxTableDepth?, standGap? }]`
+   - `graspables`: `[{ id, propId, surfaceId?, edge?, maxEdgeDist? }]` (automatically clamps prop placement within 0.30 m of the reachable table edge)
+   - `seating`: `[{ id, seatId? }]`
+   - `cameraZones`: `[{ id, pos: [x,y,z], lookAt: [x,y,z], clearanceRadius? }]`
+2. `studio3d_compile_rooms` automatically relocates conflicting decorative props out of `walkCorridors` and `cameraZones`, verifies reach/depth, and returns `actionAnchors` (also exposed in `studio3d_episode_pin` under `roomsSummary`) so `studio3d_edit_shot` can snap actors and cameras directly to verified coordinates.

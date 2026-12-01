@@ -205,6 +205,11 @@ export function planEpisodeShots(epDir, args = {}) {
     aspect,
     durationSec,
     specs: baseSpecs,
+    ...(args.roomInteractions && typeof args.roomInteractions === 'object'
+      ? { roomInteractions: args.roomInteractions }
+      : prevPlan?.roomInteractions
+        ? { roomInteractions: prevPlan.roomInteractions }
+        : {}),
     cuts: plannedCuts,
     updatedAt: new Date().toISOString(),
   };
@@ -307,12 +312,24 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     };
   });
 
+  const roomsSummary = Object.fromEntries(
+    Object.entries(scenes || {}).map(([rName, rData]) => [
+      rName,
+      {
+        sockets: rData?.sockets || null,
+        actionAnchors: rData?.actionAnchors || null,
+        interactionIssues: rData?.interactions?.issues || [],
+      },
+    ])
+  );
+
   return {
     ok: true,
     slug: epMeta?.slug || meta.slug || ep?.slug || path.basename(epDir),
     title: epMeta?.title || meta.title || ep?.title || path.basename(epDir),
     lang: meta.lang || 'fr',
     aspect: epMeta?.aspect || meta.aspect || ep?.aspect || '9:16',
+    roomsSummary,
     fps: epMeta?.fps || ep?.fps || 30,
     durationSec: epMeta?.durationSec ?? meta.durationSec ?? ep?.durationSec ?? 0,
     pov,

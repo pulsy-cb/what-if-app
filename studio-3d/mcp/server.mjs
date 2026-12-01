@@ -400,6 +400,10 @@ const TOOLS = [
           description: 'Array of preset names ("classroom", "bedroom") or custom Polyfork room recipe objects.',
           items: {},
         },
+        interactions: {
+          type: 'object',
+          description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }) to reserve action zones before decor placement.',
+        },
         frames: { type: 'integer', description: 'Physics simulation frames (default 270).' },
       },
       required: ['slug'],
@@ -424,6 +428,10 @@ const TOOLS = [
           type: 'array',
           description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].',
           items: { type: 'object' },
+        },
+        roomInteractions: {
+          type: 'object',
+          description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }) saved into plan.json for studio3d_compile_rooms.',
         },
         append: { type: 'boolean', description: 'Append window to existing plan.json (default false).' },
         finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
@@ -1109,6 +1117,9 @@ async function handleTool(name, args = {}) {
     if (Array.isArray(args.rooms) && args.rooms.length) {
       fs.writeFileSync(path.join(epDir, 'rooms.json'), JSON.stringify(args.rooms, null, 2));
     }
+    if (args.interactions && typeof args.interactions === 'object') {
+      fs.writeFileSync(path.join(epDir, 'interactions.json'), JSON.stringify(args.interactions, null, 2));
+    }
     const cliArgs = [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', epDir];
     if (args.frames) cliArgs.push('--frames', String(args.frames));
     const { stdout } = await execFileAsync('node', cliArgs, { cwd: STUDIO_DIR, timeout: 120000 });
@@ -1317,6 +1328,13 @@ async function handleTool(name, args = {}) {
     for (const [rName, rData] of Object.entries(scenes)) {
       if ((rData.collisions || []).length > 0) blocking.push(`ROOM_COLLISION in ${rName}`);
       if (rData.audit && !rData.audit.ok) blocking.push(`ROOM_AUDIT_FAIL in ${rName}`);
+      for (const iss of (rData.interactions?.issues || [])) {
+        if (iss.severity === 'error') {
+          blocking.push(`ROOM_INTERACTION_FAIL (${rName}): ${iss.code} ${iss.detail || iss.id || ''}`.trim());
+        } else {
+          warnings.push(`ROOM_INTERACTION_WARN (${rName}): ${iss.code} ${iss.id || ''}`.trim());
+        }
+      }
     }
 
     for (const cq of (qa.cuts || [])) {

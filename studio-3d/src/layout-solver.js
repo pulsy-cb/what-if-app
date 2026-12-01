@@ -1,5 +1,10 @@
 // Declarative 3D Constraint Solver + Raycast Surface Grounding + Vertical Audit + VRM Smart Sockets + A* NavMesh
 import * as THREE from 'three';
+import {
+  clampGraspableLocalOffset,
+  relocateConflictingDecor,
+  evaluateInteractionContract,
+} from './interaction-layout.js';
 
 export function buildAssetMetrics(factories, items = []) {
   const metrics = {};
@@ -84,6 +89,34 @@ export function compileRoom(recipe, catalog, factories) {
   const placed = {};
   const list = [];
 
+  const graspableByProp = new Map();
+  for (const gr of recipe.interactions?.graspables || []) {
+    if (gr?.propId) graspableByProp.set(gr.propId, gr);
+  }
+  const protectedIds = new Set();
+  for (const it of recipe.items || []) {
+    if (['seat', 'bed', 'surface', 'door'].includes(it.role) || it.interactive === true || it.graspable === true) {
+      protectedIds.add(it.id);
+    }
+    if (it.nextTo) protectedIds.add(it.nextTo);
+    if (it.inFrontOf) protectedIds.add(it.inFrontOf);
+    if (it.onSurfaceOf) protectedIds.add(it.onSurfaceOf);
+  }
+  for (const cor of recipe.interactions?.walkCorridors || []) {
+    if (cor?.from?.anchor) protectedIds.add(cor.from.anchor);
+    if (cor?.to?.anchor) protectedIds.add(cor.to.anchor);
+  }
+  for (const ho of recipe.interactions?.handovers || []) {
+    if (ho?.tableId) protectedIds.add(ho.tableId);
+  }
+  for (const gr of recipe.interactions?.graspables || []) {
+    if (gr?.propId) protectedIds.add(gr.propId);
+    if (gr?.surfaceId) protectedIds.add(gr.surfaceId);
+  }
+  for (const se of recipe.interactions?.seating || []) {
+    if (se?.seatId) protectedIds.add(se.seatId);
+  }
+
   const wallRot = (wall) => {
     if (wall === 'north') return 0; // +Z faces into room
     if (wall === 'south') return Math.PI; // -Z faces into room
@@ -160,14 +193,23 @@ export function compileRoom(recipe, catalog, factories) {
       if (!ref) throw new Error(`Unknown onSurfaceOf target: ${item.onSurfaceOf}`);
       const refM = ref.metrics;
       const edgePad = 0.02;
-      const clampedDX = Math.max(
+      let clampedDX = Math.max(
         refM.minX + Math.min(m.size.x / 2, refM.size.x / 3) + edgePad,
         Math.min(refM.maxX - Math.min(m.size.x / 2, refM.size.x / 3) - edgePad, item.dx ?? 0)
       );
-      const clampedDZ = Math.max(
+      let clampedDZ = Math.max(
         refM.minZ + Math.min(m.size.z / 2, refM.size.z / 3) + edgePad,
         Math.min(refM.maxZ - Math.min(m.size.z / 2, refM.size.z / 3) - edgePad, item.dz ?? 0)
       );
+      const graspSpec = graspableByProp.get(item.id) || (item.graspable ? {} : null);
+      if (graspSpec) {
+        const reach = clampGraspableLocalOffset(refM, m, clampedDX, clampedDZ, {
+          edge: graspSpec.edge || 'nearest',
+          maxEdgeDist: graspSpec.maxEdgeDist ?? 0.30,
+        });
+        clampedDX = reach.dx;
+        clampedDZ = reach.dz;
+      }
       const cx = Math.cos(ref.rotY);
       const sx = Math.sin(ref.rotY);
       x = ref.x + clampedDX * cx + clampedDZ * sx;
@@ -214,6 +256,17 @@ export function compileRoom(recipe, catalog, factories) {
     placed[item.id] = entry;
     list.push(entry);
   }
+
+  // Relocate conflicting decorative props out of reserved walkCorridors & cameraZones before collision/nav checks
+  const relocated = recipe.interactions
+    ? relocateConflictingDecor({
+        interactions: recipe.interactions,
+        list,
+        placed,
+        roomSize: recipe.size,
+        isProtectedId: (id) => protectedIds.has(id),
+      })
+    : [];
 
   // Exact world-AABB collision check on floor-standing items
   const collisions = [];
@@ -371,6 +424,14 @@ export function compileRoom(recipe, catalog, factories) {
     return [];
   }
 
+  const interactionEval = evaluateInteractionContract({
+    interactions: recipe.interactions,
+    list,
+    placed,
+    nav: { cell, cols, rows, grid, findPath },
+    relocated,
+  });
+
   // Strip live Three.js objects before JSON serialization
   const serializableItems = list.map(({ metrics, ...rest }) => rest);
 
@@ -382,6 +443,8 @@ export function compileRoom(recipe, catalog, factories) {
     collisions,
     audit: { ok: auditIssues.length === 0, issues: auditIssues, checked: list.filter((it) => !it.dynamic).length },
     sockets,
+    interactions: interactionEval.report,
+    actionAnchors: interactionEval.actionAnchors,
     nav: { cell, cols, rows, grid, findPath },
   };
 }
