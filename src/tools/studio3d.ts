@@ -162,25 +162,38 @@ function makeTool(
 
       const artifacts: Artifact[] = [];
       const mirroredPaths: string[] = [];
+      const seenSrc = new Set<string>();
+      const mirrorImageFile = (srcPath: unknown) => {
+        if (typeof srcPath !== 'string' || !srcPath) return;
+        const resolved = path.resolve(srcPath);
+        if (seenSrc.has(resolved)) return;
+        seenSrc.add(resolved);
+        const ext = path.extname(srcPath).toLowerCase();
+        if (ext !== '.png' && ext !== '.jpg' && ext !== '.jpeg') return;
+        try {
+          if (!fs.existsSync(srcPath)) return;
+          const rel = `out/3d/${path.basename(srcPath)}`;
+          const destPath = path.join(ctx.projectRoot, rel);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.copyFileSync(srcPath, destPath);
+          const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
+          artifacts.push({ kind: 'image', path: rel, mime });
+          mirroredPaths.push(rel);
+        } catch {
+          /* ignore non-fatal mirror failure */
+        }
+      };
+
       if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
-        const imgKeys = ['board_path', 'motion_strips_path', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'imagePath'];
+        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'imagePath'];
         for (const k of imgKeys) {
-          const srcPath = parsed[k];
-          if (typeof srcPath !== 'string' || !srcPath) continue;
-          const ext = path.extname(srcPath).toLowerCase();
-          if (ext !== '.png' && ext !== '.jpg' && ext !== '.jpeg') continue;
-          try {
-            if (!fs.existsSync(srcPath)) continue;
-            const rel = `out/3d/${path.basename(srcPath)}`;
-            const destPath = path.join(ctx.projectRoot, rel);
-            fs.mkdirSync(path.dirname(destPath), { recursive: true });
-            fs.copyFileSync(srcPath, destPath);
-            const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
-            artifacts.push({ kind: 'image', path: rel, mime });
-            mirroredPaths.push(rel);
-          } catch {
-            /* ignore non-fatal mirror failure */
-          }
+          mirrorImageFile(parsed[k]);
+        }
+        if (Array.isArray(parsed.sheetPaths)) {
+          for (const p of parsed.sheetPaths) mirrorImageFile(p);
+        }
+        if (Array.isArray(parsed.sheets)) {
+          for (const s of parsed.sheets) mirrorImageFile(s?.path);
         }
       }
 
@@ -515,6 +528,21 @@ export const studio3dTools: Tool[] = [
       additionalProperties: false,
     },
     { timeoutMs: 300_000 },
+  ),
+  makeTool(
+    'studio3d_preview_contact_sheet',
+    'Render 3x2 (or 4x2) beat-aware contact sheets (6 frames per cut) on Modal GPU T4 with sightline & lighting telemetry to inspect complex cuts.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cutIds: { type: 'array', items: { type: 'string' }, description: 'Optional cut IDs (1-6).' },
+        framesPerCut: { type: 'integer', description: 'Frames per cut (4-8, default 6).' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 300_000, mutating: false },
   ),
   makeTool(
     'studio3d_request_review',

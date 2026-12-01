@@ -78,3 +78,16 @@ For an existing 2D production, use `fromProject` to import its voice, word timin
 For a continuous handover, declare the donor, recipient and timing in the first cut, then set `handover: { "continueFrom": "S1" }` on following cuts with both participants active. Set `releaseDonor: true` in the original transfer to let the donor return to the authored pose once the paper has changed hands.
 
 `walk_to` plans a route on the compiled room grid. The `from` and `walkTo` points accept `[x, z]` or an object such as `{ "anchor": "desk_fl", "offset": [0.5, 0.8] }`. The offset must put the actor in a free cell next to the furniture. Use `walk_line` to author a straight trajectory explicitly.
+
+## Wave-1 Deterministic Vision & QA Signals
+
+`studio3d_render_board` and `studio3d_request_review` automatically run deterministic geometric & pixel checks before/alongside LLM Vision:
+- **Sightline & 180°-Rule (`sightline-qa.js`)**:
+  - `HEAD_OCCLUDED` / `SUBJECT_OCCLUDED` (error when head is blocked or >= 50% of actor points are occluded; warning at 25–49%) — reports the exact blocking `propId` so you know which prop or camera angle to adjust.
+  - `AXIS_JUMP_180` (warning) — flags consecutive cuts in the same room that cross the 180° action line between the same two actors.
+- **Real-Pixel Lighting & Contrast (`lighting-qa.js`)**:
+  - `TOO_DARK` (error if `meanLuma < 0.14` or `crushedPct > 55%`; warning if `meanLuma < 0.20` outside `night` lighting).
+  - `CLIPPED_HIGHLIGHTS` (error > 35% clipped pixels, warning > 18%).
+  - `SUBJECT_DARK` / `LOW_SUBJECT_CONTRAST` (warning when actor blends into background luma).
+- **3×2 Beat Contact Sheets (`studio3d_preview_contact_sheet`)**:
+  - Use `studio3d_preview_contact_sheet` on complex cuts (walks, handovers, multi-beat acting) to inspect 6 beat-sampled frames in a 3×2 grid with exact sightline & lighting metrics before or during review fixes.

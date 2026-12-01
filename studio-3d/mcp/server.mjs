@@ -502,6 +502,28 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_preview_contact_sheet',
+    description:
+      'Render 3x2 (or 4x2) beat-aware contact sheets (6 frames per cut) for 1-6 cuts on Modal GPU T4, returning PNG paths + deterministic sightline & lighting telemetry.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cutIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional cut IDs (1-6). Defaults to longest cuts >= 1.5s.',
+        },
+        framesPerCut: {
+          type: 'integer',
+          description: 'Frames per cut (4-8, default 6 for 3x2 grid).',
+        },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_request_review',
     description:
       'Run the Independent Reviewer audit on the current 3D episode (checks board QA, 0 narrator lip-sync leaks, 0 room collisions, cast diversity, set variety) and store an HMAC-SHA256 signed authoritative verdict outside the episode.',
@@ -1225,6 +1247,48 @@ async function handleTool(name, args = {}) {
     }
   }
 
+  if (name === 'studio3d_preview_contact_sheet') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    if (!fs.existsSync(path.join(epDir, 'episode_3d.json'))) {
+      throw new Error('episode_3d.json missing — call studio3d_write_episode first');
+    }
+    const cutIds = Array.isArray(args.cutIds) ? args.cutIds.map((x) => String(x).trim()).filter(Boolean).slice(0, 6) : [];
+    const framesPerCut = Math.max(4, Math.min(8, Number.isFinite(Number(args.framesPerCut)) ? Number(args.framesPerCut) : 6));
+    await buildEpisode(epDir);
+    const snapshot = createRenderSnapshot(epDir);
+    try {
+      const modalArgs = [
+        'run', 'modal_t4_render.py', '--mode', 'episode-contact-sheet',
+        '--episode-dir', snapshot.root, '--frames-per-cut', String(framesPerCut),
+      ];
+      if (cutIds.length) modalArgs.push('--cuts', cutIds.join(','));
+      const { stdout } = await execFileAsync('modal', modalArgs, {
+        cwd: STUDIO_DIR,
+        timeout: 300000,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+      const marker = stdout.split('\n').find((l) => l.startsWith('CONTACT_SHEET_RESULT:'));
+      const parsed = marker ? JSON.parse(marker.slice('CONTACT_SHEET_RESULT:'.length)) : {};
+      const out = path.join(epDir, 'out');
+      fs.mkdirSync(out, { recursive: true });
+      const sheetPaths = [];
+      const sheets = [];
+      for (const src of parsed.files || []) {
+        const fname = path.basename(src);
+        const dest = path.join(out, fname);
+        if (fs.existsSync(src)) fs.copyFileSync(src, dest);
+        sheetPaths.push(dest);
+        const cid = fname.replace(/^contact_/, '').replace(/\.png$/i, '');
+        sheets.push({ cutId: cid, path: dest, ...(parsed.meta?.[cid] || {}) });
+      }
+      return { ok: true, slug, sheets, sheetPaths, logTail: stdout.slice(-400) };
+    } finally {
+      snapshot.dispose();
+    }
+  }
+
   if (name === 'studio3d_request_review') {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
@@ -1253,6 +1317,30 @@ async function handleTool(name, args = {}) {
     for (const [rName, rData] of Object.entries(scenes)) {
       if ((rData.collisions || []).length > 0) blocking.push(`ROOM_COLLISION in ${rName}`);
       if (rData.audit && !rData.audit.ok) blocking.push(`ROOM_AUDIT_FAIL in ${rName}`);
+    }
+
+    for (const cq of (qa.cuts || [])) {
+      for (const iss of (cq.issues || [])) {
+        if (iss.startsWith('HEAD_OCCLUDED') || iss.startsWith('SUBJECT_OCCLUDED:error')) {
+          blocking.push(`SIGHTLINE_BLOCKED (${cq.id}): ${iss}`);
+        } else if (iss.startsWith('SUBJECT_OCCLUDED:warning')) {
+          warnings.push(`SIGHTLINE_PARTIAL (${cq.id}): ${iss}`);
+        } else if (iss.startsWith('TOO_DARK:error') || iss.startsWith('CLIPPED_HIGHLIGHTS:error')) {
+          blocking.push(`EXPOSURE_FAIL (${cq.id}): ${iss}`);
+        } else if (
+          iss.startsWith('TOO_DARK:warning') ||
+          iss.startsWith('CLIPPED_HIGHLIGHTS:warning') ||
+          iss.startsWith('SUBJECT_DARK') ||
+          iss.startsWith('LOW_SUBJECT_CONTRAST')
+        ) {
+          warnings.push(`LIGHTING_WARN (${cq.id}): ${iss}`);
+        }
+      }
+    }
+    for (const j of (qa.axisJumps || [])) {
+      warnings.push(
+        `AXIS_JUMP_180 (${j.prevCutId} -> ${j.cutId}): camera crossed 180° axis between ${j.pair.join(' & ')} (${j.fromSide} -> ${j.toSide})`
+      );
     }
 
     const cuts = ep.cuts || [];
@@ -1395,11 +1483,22 @@ async function handleTool(name, args = {}) {
     const openaiBase = (process.env.WHATIF_REVIEW_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
 
+    const deterministicQa = {
+      axisJumps: qa.axisJumps || [],
+      cuts: (qa.cuts || []).map((cq) => ({
+        id: cq.id,
+        ok: cq.ok,
+        issues: cq.issues,
+        sightline: cq.sightline || null,
+        lighting: cq.lighting ? { meanLuma: cq.lighting.meanLuma, clippedPct: cq.lighting.clippedPct, crushedPct: cq.lighting.crushedPct } : null,
+      })),
+    };
+
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
         const parts = [
           {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png) and motion strips (if provided). Flag frozen statue shots, bad framing, hair-clipping FX, empty backgrounds, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })) })}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
           },
           { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
         ];
@@ -1425,7 +1524,7 @@ async function handleTool(name, args = {}) {
         const content = [
           {
             type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard and motion strips. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}.`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, and deterministic QA telemetry. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
           },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
         ];

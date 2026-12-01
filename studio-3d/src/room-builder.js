@@ -50,6 +50,9 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   scene.add(hemi, key, rim, fill);
 
   const shell = buildRoomShell(roomData.size[0], roomData.size[1], roomData.height || 2.85, roomData.shell);
+  shell.userData.propId = 'room_shell';
+  shell.userData.propAsset = 'shell';
+  shell.traverse((o) => { if (!o.userData.propId) o.userData.propId = 'room_shell'; });
   scene.add(shell);
 
   const refs = {};
@@ -58,6 +61,12 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
     const fn = factoriesMap[it.asset];
     if (!fn) continue;
     const obj = fn(it.params || {});
+    obj.userData.propId = it.id;
+    obj.userData.propAsset = it.asset;
+    obj.traverse((o) => {
+      if (!o.userData.propId) o.userData.propId = it.id;
+      if (!o.userData.propAsset) o.userData.propAsset = it.asset;
+    });
     captureRigRestTransforms(obj);
     stylizePolyfork25D(obj, 'medium');
     obj.position.set(it.x, it.y, it.z);

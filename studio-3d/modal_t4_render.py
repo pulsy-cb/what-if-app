@@ -233,6 +233,7 @@ def render_sheets_remote(
 
                     if qa_summary is None:
                         qa_summary = page.evaluate("() => window.__QA_SUMMARY__ || null")
+                    contact_meta = page.evaluate("() => window.__CONTACT_SHEETS_META__ || null")
 
                     return {
                         "files": out_files,
@@ -240,6 +241,7 @@ def render_sheets_remote(
                         "elapsed_s": round(time.time() - t0, 2),
                         "qa_summary": qa_summary,
                         "char_meta": char_meta,
+                        "contact_meta": contact_meta,
                         "errors": errors,
                     }
                 finally:
@@ -446,6 +448,8 @@ def main(
     audio: str = "",
     episode_dir: str = "",
     room_name: str = "all",
+    cuts: str = "",
+    frames_per_cut: int = 6,
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = pathlib.Path(os.environ.get("WHATIF_3D_REPO_ROOT") or studio_dir.parent).resolve()
@@ -525,6 +529,48 @@ def main(
             "webgl_renderer": res["webgl_renderer"],
             "elapsed_s": res["elapsed_s"],
             "files": saved,
+            "errors": res.get("errors") or [],
+        }), flush=True)
+        return
+
+    if mode == "episode-contact-sheet":
+        if not episode_dir:
+            raise ValueError("--episode-dir is required for mode=episode-contact-sheet")
+        ep_path = pathlib.Path(episode_dir).resolve()
+        out_dir = ep_path / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cut_ids = [c.strip() for c in cuts.split(",") if c.strip()]
+        if not cut_ids:
+            ep_data = json.loads((ep_path / "episode_3d.json").read_text(encoding="utf-8"))
+            all_cuts = ep_data.get("cuts") or []
+            long_cuts = sorted(
+                [c for c in all_cuts if float(c.get("endSec", 0)) - float(c.get("startSec", 0)) >= 1.5],
+                key=lambda c: float(c.get("endSec", 0)) - float(c.get("startSec", 0)),
+                reverse=True,
+            )
+            chosen = (long_cuts[:4] if long_cuts else all_cuts[:3])
+            cut_ids = [c["id"] for c in chosen if c.get("id")]
+        if not cut_ids:
+            raise ValueError("No cuts found for episode-contact-sheet")
+        z = _zip_episode_bundle(studio_dir, chars_dir, ep_path)
+        n_frames = max(4, min(8, int(frames_per_cut)))
+        calls = [
+            (f"contact_{cid}.png", f"() => window.renderCutContactSheet({json.dumps(cid)}, {n_frames})")
+            for cid in cut_ids[:6]
+        ]
+        print(f"Uploading contact-sheet bundle ({len(z)/1e6:.2f} MB) to Modal T4 ({len(calls)} cuts)...", flush=True)
+        res = render_sheets_remote.remote(z, "episode.html", calls)
+        saved = []
+        for fname, b in res["files"].items():
+            p = out_dir / fname
+            p.write_bytes(b)
+            saved.append(str(p))
+        print("CONTACT_SHEET_RESULT:" + json.dumps({
+            "ok": True,
+            "webgl_renderer": res["webgl_renderer"],
+            "elapsed_s": res["elapsed_s"],
+            "files": saved,
+            "meta": res.get("contact_meta") or {},
             "errors": res.get("errors") or [],
         }), flush=True)
         return

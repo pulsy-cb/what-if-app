@@ -49,6 +49,19 @@ import {
   analyzeShot,
   createSlopSmartphoneProp,
 } from '../vendor/kimodo-interaction.js';
+import {
+  extractActorSamplePoints,
+  measureOcclusionThree,
+  auditAxisContinuity,
+} from './sightline-qa.js';
+import {
+  measureFrameLighting,
+  evaluateLightingDiagnostics,
+} from './lighting-qa.js';
+import {
+  sampleCutBeatTimes,
+  computeContactSheetGrid,
+} from './contact-sheet.js';
 
 const outCanvas = document.getElementById('out');
 const octx = outCanvas.getContext('2d');
@@ -944,6 +957,71 @@ window.renderEpisodeFrame = function (frameIdx) {
   return outCanvas.toDataURL('image/jpeg', 0.92);
 };
 
+const lightingProbeCanvas = document.createElement('canvas');
+const lightingProbeCtx = lightingProbeCanvas.getContext('2d', { willReadFrequently: true });
+
+function projectActorPixelBox(actor, cam, width, height) {
+  if (!actor?.vrm?.scene) return null;
+  actor.vrm.scene.updateMatrixWorld(true);
+  const head = getHeadWorld(actor);
+  const feet = actor.vrm.scene.position.clone();
+  const torso = feet.clone().lerp(head, 0.55);
+  const h = actor.heightM || 1.65;
+  const sideOffset = h * 0.22;
+  const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).multiplyScalar(sideOffset);
+
+  const pts = [
+    head.clone().add(new THREE.Vector3(0, 0.16, 0)),
+    feet.clone(),
+    torso.clone().add(camRight),
+    torso.clone().sub(camRight),
+  ];
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let inFront = false;
+  for (const p of pts) {
+    const ndc = p.clone().project(cam);
+    if (ndc.z >= -1 && ndc.z <= 1) inFront = true;
+    const px = (ndc.x * 0.5 + 0.5) * width;
+    const py = (-ndc.y * 0.5 + 0.5) * height;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+  if (!inFront || maxX < 0 || maxY < 0 || minX >= width || minY >= height) return null;
+  return {
+    id: actor.id,
+    x0: Math.max(0, minX),
+    y0: Math.max(0, minY),
+    x1: Math.min(width - 1, maxX),
+    y1: Math.min(height - 1, maxY),
+  };
+}
+
+function probeOutCanvasLighting(cut, cam) {
+  const pw = Math.min(270, MW);
+  const ph = Math.max(16, Math.round(pw * (MH / MW)));
+  if (lightingProbeCanvas.width !== pw || lightingProbeCanvas.height !== ph) {
+    lightingProbeCanvas.width = pw;
+    lightingProbeCanvas.height = ph;
+  }
+  lightingProbeCtx.drawImage(outCanvas, 0, 0, pw, ph);
+  const imgData = lightingProbeCtx.getImageData(0, 0, pw, ph);
+  const boxes = [];
+  for (const a of cut?.actors || []) {
+    if (!ACTORS[a.id]) continue;
+    const box = projectActorPixelBox(ACTORS[a.id], cam, pw, ph);
+    if (box) boxes.push(box);
+  }
+  const stats = measureFrameLighting(imgData.data, pw, ph, boxes);
+  const diag = evaluateLightingDiagnostics(stats, {
+    lighting: cut?.lighting || 'day',
+    isInsert2d: cut?.subject === 'insert2d',
+  });
+  return { stats, diag };
+}
+
 window.renderEpisodeBoard = function () {
   const cuts = EPISODE.cuts || [];
   const fps = EPISODE.fps || 30;
@@ -975,12 +1053,14 @@ window.renderEpisodeBoard = function () {
   }
 
   const qaResults = [];
+  const axisSnapshots = [];
   cuts.forEach((cut, idx) => {
     const midSec = (cut.startSec + cut.endSec) * 0.5;
     const midFrame = Math.min(totalFrames - 1, Math.round(midSec * fps));
     const { inst } = renderFrameToOutCanvas(midFrame);
 
     let qa = { ok: true, issues: [] };
+    let sightlineSummary = null;
     if (cut.subject && cut.subject !== 'insert2d' && ACTORS[cut.subject]) {
       qa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[cut.subject], true)], {
         occluderRoots: inst.occluders,
@@ -993,12 +1073,44 @@ window.renderEpisodeBoard = function () {
         qa.issues.push({ code: 'HEAD_CROPPED', severity: 'error' });
         qa.ok = false;
       }
+      const pts = extractActorSamplePoints(THREE, ACTORS[cut.subject]);
+      const sightline = measureOcclusionThree(THREE, camera, pts, inst.occluders || []);
+      sightlineSummary = {
+        occludedShare: sightline.occludedShare,
+        headBlocked: sightline.headBlocked,
+        blockers: sightline.blockers,
+      };
+      for (const iss of sightline.issues) {
+        qa.issues.push(iss);
+        if (iss.severity === 'error') qa.ok = false;
+      }
     }
+
+    const { stats: lightingStats, diag: lightingDiag } = probeOutCanvasLighting(cut, camera);
+    for (const iss of lightingDiag.issues) {
+      qa.issues.push(iss);
+      if (iss.severity === 'error') qa.ok = false;
+    }
+
+    axisSnapshots.push({
+      cutId: cut.id,
+      room: cut.room,
+      cameraPos: camera.position.toArray(),
+      actors: (cut.actors || [])
+        .filter((a) => ACTORS[a.id])
+        .map((a) => ({ id: a.id, pos: ACTORS[a.id].vrm.scene.position.toArray() })),
+    });
+
+    const warningsCount = qa.issues.filter((i) => i.severity === 'warning').length;
+    const errorsCount = qa.issues.filter((i) => i.severity !== 'warning').length;
     qaResults.push({
       id: cut.id,
       label: cut.label || cut.id,
       ok: qa.ok,
-      issues: qa.issues.map((i) => `${i.code}:${i.severity}`),
+      warningsCount,
+      issues: qa.issues.map((i) => i.detail ? `${i.code}:${i.severity} (${i.detail})` : `${i.code}:${i.severity}`),
+      sightline: sightlineSummary,
+      lighting: lightingStats,
     });
 
     const col = idx % cols;
@@ -1007,20 +1119,26 @@ window.renderEpisodeBoard = function () {
     const y = hh + row * (lh + ch + gap);
 
     ctx.font = 'bold 14px sans-serif';
-    ctx.fillStyle = qa.ok ? '#4CE09A' : '#F59E0B';
+    ctx.fillStyle = !qa.ok ? '#F59E0B' : (warningsCount ? '#FACC15' : '#4CE09A');
     ctx.fillText(String(cut.label || cut.id).slice(0, 52), x, y + 24);
     ctx.drawImage(outCanvas, x, y + lh, cw, ch);
-    ctx.strokeStyle = qa.ok ? '#22C55E' : '#F59E0B';
+    ctx.strokeStyle = !qa.ok ? '#F59E0B' : (warningsCount ? '#EAB308' : '#22C55E');
     ctx.lineWidth = 3;
     ctx.strokeRect(x, y + lh, cw, ch);
 
-    ctx.fillStyle = qa.ok ? 'rgba(22, 101, 52, 0.9)' : 'rgba(180, 83, 9, 0.9)';
-    ctx.fillRect(x + 8, y + lh + 8, 128, 26);
+    ctx.fillStyle = !qa.ok
+      ? 'rgba(180, 83, 9, 0.9)'
+      : (warningsCount ? 'rgba(161, 98, 7, 0.9)' : 'rgba(22, 101, 52, 0.9)');
+    ctx.fillRect(x + 8, y + lh + 8, 142, 26);
     ctx.font = 'bold 13px monospace';
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(qa.ok ? 'QA: PASS' : `QA: ${qa.issues.length} err`, x + 16, y + lh + 26);
+    const badgeTxt = !qa.ok
+      ? `QA: ${errorsCount} err`
+      : (warningsCount ? `QA: ${warningsCount} warn` : 'QA: PASS');
+    ctx.fillText(badgeTxt, x + 16, y + lh + 26);
   });
 
+  const axisReport = auditAxisContinuity(axisSnapshots);
   const passCount = qaResults.filter((r) => r.ok).length;
   window.__QA_SUMMARY__ = {
     slug: EPISODE.slug,
@@ -1029,6 +1147,7 @@ window.renderEpisodeBoard = function () {
     unauthorizedMouthFrames,
     authorizedDialogueFrames,
     lastPhoneSolve: window.__LAST_PHONE_SOLVE__ || null,
+    axisJumps: axisReport.jumps,
     cuts: qaResults,
   };
 
@@ -1043,44 +1162,135 @@ window.renderEpisodeBoard = function () {
 };
 
 /**
- * Render 4-frame temporal motion strips (10%, 35%, 65%, 90%) for every cut >= 2.0s
- * so the Independent Reviewer can immediately spot frozen/statue shots.
+ * Render 3x2 (6-frame) beat-aware motion contact strips for long cuts (>= 1.8s, top 6 longest)
+ * so the Independent Reviewer can inspect movement, timing, and beats across time.
  */
 window.renderEpisodeMotionStrips = function () {
-  const cuts = (EPISODE.cuts || []).filter((c) => (c.endSec - c.startSec) >= 2.0);
-  if (!cuts.length) return null;
+  const candidates = (EPISODE.cuts || []).filter((c) => (c.endSec - c.startSec) >= 1.8);
+  if (!candidates.length) return null;
+  const cuts = [...candidates]
+    .sort((a, b) => (b.endSec - b.startSec) - (a.endSec - a.startSec))
+    .slice(0, 6)
+    .sort((a, b) => a.startSec - b.startSec);
+
   const fps = EPISODE.fps || 30;
   const totalFrames = Math.max(1, Math.round((EPISODE.durationSec || 18) * fps));
-  const tw = MW > MH ? 320 : 240;
+  const cols = 3;
+  const rowsPerCut = 2;
+  const tw = MW > MH ? 340 : 250;
   const th = Math.round(tw * (MH / MW));
-  const pad = 20, gap = 10, lh = 32;
+  const pad = 20, gap = 10, lh = 34, cutGap = 18;
+  const blockH = lh + rowsPerCut * th + gap;
 
   const sheet = document.createElement('canvas');
-  sheet.width = pad * 2 + tw * 4 + gap * 3;
-  sheet.height = pad * 2 + cuts.length * (lh + th + gap);
+  sheet.width = pad * 2 + cols * tw + (cols - 1) * gap;
+  sheet.height = pad * 2 + cuts.length * blockH + Math.max(0, cuts.length - 1) * cutGap;
   const ctx = sheet.getContext('2d');
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  cuts.forEach((cut, rowIdx) => {
-    const y = pad + rowIdx * (lh + th + gap);
+  cuts.forEach((cut, cutIdx) => {
+    const blockY = pad + cutIdx * (blockH + cutGap);
     ctx.font = 'bold 16px sans-serif';
     ctx.fillStyle = '#E2E8F0';
-    ctx.fillText(`${cut.id} (${(cut.endSec - cut.startSec).toFixed(2)}s) · ${cut.label || ''}`, pad, y + 22);
+    ctx.fillText(`${cut.id} (${(cut.endSec - cut.startSec).toFixed(2)}s) · ${cut.label || ''}`, pad, blockY + 22);
 
-    [0.10, 0.35, 0.65, 0.90].forEach((frac, colIdx) => {
-      const sec = cut.startSec + (cut.endSec - cut.startSec) * frac;
-      const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(sec * fps)));
+    const samples = sampleCutBeatTimes(cut, { count: 6, words: WORDS });
+    samples.forEach((s, idx) => {
+      const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(s.sec * fps)));
       renderFrameToOutCanvas(fIdx);
-      const x = pad + colIdx * (tw + gap);
-      ctx.drawImage(outCanvas, x, y + lh, tw, th);
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillRect(x + 6, y + lh + 6, 76, 22);
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = pad + col * (tw + gap);
+      const y = blockY + lh + row * (th + gap);
+      ctx.drawImage(outCanvas, x, y, tw, th);
+
+      const isBeat = s.kind === 'beat';
+      ctx.fillStyle = isBeat ? 'rgba(120, 53, 15, 0.85)' : 'rgba(0,0,0,0.68)';
+      ctx.fillRect(x + 6, y + 6, isBeat ? 148 : 112, 22);
       ctx.font = 'bold 12px monospace';
-      ctx.fillStyle = '#FDE047';
-      ctx.fillText(`${Math.round(frac * 100)}%`, x + 12, y + lh + 21);
+      ctx.fillStyle = isBeat ? '#FDE047' : '#E2E8F0';
+      const tag = isBeat ? ` BEAT` : '';
+      ctx.fillText(`${s.sec.toFixed(2)}s ${Math.round(s.frac * 100)}%${tag}`, x + 11, y + 21);
     });
   });
+
+  return sheet.toDataURL('image/png');
+};
+
+/**
+ * Render an on-demand 3x2 (or 4x2) beat-aware contact sheet for a single cut,
+ * storing deterministic sightline & lighting metadata on window.__CONTACT_SHEETS_META__.
+ */
+window.renderCutContactSheet = function (cutId, count = 6) {
+  const cut = (EPISODE.cuts || []).find((c) => c.id === cutId);
+  if (!cut) throw new Error(`Unknown cutId: ${cutId}`);
+  const fps = EPISODE.fps || 30;
+  const totalFrames = Math.max(1, Math.round((EPISODE.durationSec || 18) * fps));
+  const samples = sampleCutBeatTimes(cut, { count, words: WORDS });
+  const grid = computeContactSheetGrid({
+    count: samples.length,
+    tileAspect: MW / MH,
+    maxWidth: 1600,
+    maxHeight: 1200,
+  });
+
+  const sheet = document.createElement('canvas');
+  sheet.width = grid.width;
+  sheet.height = grid.height;
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = '#0D0F14';
+  ctx.fillRect(0, 0, sheet.width, sheet.height);
+
+  let midSightline = null;
+  let midLighting = null;
+  const midIdx = Math.floor(samples.length / 2);
+
+  samples.forEach((s, idx) => {
+    const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(s.sec * fps)));
+    const { inst } = renderFrameToOutCanvas(fIdx);
+    const cell = grid.cells[idx];
+
+    if (idx === midIdx) {
+      if (cut.subject && cut.subject !== 'insert2d' && ACTORS[cut.subject]) {
+        const pts = extractActorSamplePoints(THREE, ACTORS[cut.subject]);
+        midSightline = measureOcclusionThree(THREE, camera, pts, inst.occluders || []);
+      }
+      midLighting = probeOutCanvasLighting(cut, camera);
+    }
+
+    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = s.kind === 'beat' ? '#FDE047' : '#CBD5E1';
+    const beatTxt = s.kind === 'beat' ? ` · BEAT (${s.label})` : '';
+    ctx.fillText(`${s.sec.toFixed(2)}s (${Math.round(s.frac * 100)}%)${beatTxt}`, cell.x, cell.y + 16);
+
+    ctx.drawImage(outCanvas, cell.x, cell.y + grid.labelH, grid.tileW, grid.tileH);
+    ctx.strokeStyle = s.kind === 'beat' ? '#FACC15' : '#334155';
+    ctx.lineWidth = s.kind === 'beat' ? 2 : 1;
+    ctx.strokeRect(cell.x, cell.y + grid.labelH, grid.tileW, grid.tileH);
+  });
+
+  const lumaStr = midLighting ? `luma=${midLighting.stats.meanLuma}` : 'luma=n/a';
+  const sightStr = midSightline
+    ? (midSightline.headBlocked ? 'HEAD_OCCLUDED' : `occ=${Math.round(midSightline.occludedShare * 100)}%`)
+    : 'sight=n/a';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillStyle = '#FAF5EC';
+  ctx.fillText(
+    `${cut.id} (${(cut.endSec - cut.startSec).toFixed(2)}s) · ${cut.room} · ${lumaStr} · ${sightStr}`,
+    20,
+    32
+  );
+
+  window.__CONTACT_SHEETS_META__ = window.__CONTACT_SHEETS_META__ || {};
+  window.__CONTACT_SHEETS_META__[cutId] = {
+    cutId,
+    room: cut.room,
+    durationSec: Number((cut.endSec - cut.startSec).toFixed(2)),
+    samples,
+    sightline: midSightline,
+    lighting: midLighting ? { ...midLighting.stats, issues: midLighting.diag.issues } : null,
+  };
 
   return sheet.toDataURL('image/png');
 };
