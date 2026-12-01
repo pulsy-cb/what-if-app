@@ -8,6 +8,7 @@ const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
 
 function routePoint(input, room, context) {
   if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
+  if (Array.isArray(input) && input.length === 3 && input.every(Number.isFinite)) return [input[0], input[2]];
   if (typeof input === 'string') {
     const anchor = (room.items || []).find((item) => item.id === input);
     if (anchor) return [anchor.centerX, anchor.centerZ];

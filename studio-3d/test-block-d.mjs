@@ -367,4 +367,19 @@ test('Hardening: overlap QA, fromWord/fromSec, prop_recipe pieces, missing size 
     { count: 6, beatOffsetSec: 0.22 }
   );
   assert.ok(shifted.some((s) => s.kind === 'beat' && Math.abs(s.sec - 1.22) < 0.01));
+
+  // 9. routePoint accepts 3-element [x, y, z] coordinates (e.g. walkTo: [0, 0, 0.5])
+  const epWalk3d = {
+    durationSec: 2,
+    cuts: [{
+      id: 'C01',
+      startSec: 0,
+      endSec: 2,
+      room: 'bedroom',
+      actors: [{ id: 'pere', pos: [-1.2, 0, 1.0], beats: [{ atWord: 0, walkTo: [0, 0, 0.5] }] }],
+    }],
+  };
+  validateEpisodeTimeline(epWalk3d, { bedroom: room }, [{ w: 'Go', s: 0.1, e: 0.3 }], new Set(['pere']));
+  assert.equal(epWalk3d.cuts[0].actors[0].beats[0].action, 'walk_to');
+  assert.ok(epWalk3d.cuts[0].actors[0].beats[0].route.length >= 2);
 });

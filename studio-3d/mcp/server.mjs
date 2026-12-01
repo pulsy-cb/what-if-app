@@ -1844,6 +1844,14 @@ async function handleTool(name, args = {}) {
     fs.writeFileSync(roundsPath, JSON.stringify({ inputHash, count: roundCount, at: new Date().toISOString() }, null, 2));
 
     const epMetaData = readJsonSafe(path.join(epDir, 'meta.json'), {});
+    const deterministicQa = {
+      axisJumps: qa.axisJumps || [],
+      cuts: (qa.cuts || []).map((cq) => ({
+        id: cq.id,
+        status: cq.status,
+        issues: cq.issues || [],
+      })),
+    };
     const visionContext = {
       title: ep.title,
       narrationExcerpt: String(epMetaData?.script || '').slice(0, 600),
