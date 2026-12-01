@@ -325,6 +325,19 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
   else if (preset === 'close') { dist = 0.92; fov = 32; }
   else if (preset === 'deep') { dist = 2.25; fov = 44; }
   else if (preset === 'ots') { dist = 1.48; fov = 35; }
+  else if (preset === 'pov' && targetActor) {
+    const head = getHeadWorld(targetActor);
+    const pFrom = head.clone().add(fwd.clone().multiplyScalar(0.16)).add(new THREE.Vector3(0, 0.04, 0));
+    const pTgt = head.clone().add(fwd.clone().multiplyScalar(1.8));
+    const clampedFrom = clampCameraToRoom([pFrom.x, pFrom.y, pFrom.z], inst?.data);
+    return {
+      from: { pos: clampedFrom, target: [pTgt.x, pTgt.y, pTgt.z], fov: 50 },
+      to: { pos: clampedFrom, target: [pTgt.x, pTgt.y, pTgt.z], fov: 48 },
+      tilt: camSpec.tilt ?? 0,
+      moveCurve: 'smooth',
+      targetActorId: targetActor.id,
+    };
+  }
   fov = resolveCamFov(camSpec, fov);
 
   let yOff = 0.04;
@@ -432,9 +445,11 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
     moveCurve = 'snap';
   }
 
+  const clampedFrom = clampCameraToRoom([basePos.x, basePos.y, basePos.z], inst?.data);
+  const clampedTo = clampCameraToRoom([toPos.x, toPos.y, toPos.z], inst?.data);
   return {
-    from: { pos: [basePos.x, basePos.y, basePos.z], target: [anchor.x, anchor.y, anchor.z], fov },
-    to: { pos: [toPos.x, toPos.y, toPos.z], target: [anchor.x, anchor.y, anchor.z], fov: toFov },
+    from: { pos: clampedFrom, target: [anchor.x, anchor.y, anchor.z], fov },
+    to: { pos: clampedTo, target: [anchor.x, anchor.y, anchor.z], fov: toFov },
     tilt: camSpec.tilt ?? 0,
     moveCurve,
     targetActorId: targetActor?.id || null,
@@ -1122,7 +1137,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
           });
         }
       }
-      if (sp.ik.groundFeet === true && !['sit_chair', 'sit_floor', 'lie_bed', 'kneel'].includes(action)) {
+      if (sp.ik.groundFeet === true && !['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed'].includes(action)) {
         groundVrmFeet(THREE, actor, { floorY: sp.pos?.[1] ?? 0 });
       }
     }
@@ -1221,6 +1236,9 @@ function evaluateEpisodeAtFrame(frameIdx) {
     } else if (ACTORS[sp.lookAt]) {
       const h = getHeadWorld(ACTORS[sp.lookAt]);
       tgt = [h.x, h.y, h.z];
+    } else if (typeof sp.lookAt === 'string' && inst.byId?.[sp.lookAt]) {
+      const it = inst.byId[sp.lookAt];
+      tgt = [it.centerX, (it.worldMinY + it.worldMaxY) * 0.5, it.centerZ];
     }
     if (tgt) applyHeadLookAt(actor, tgt, sp.lookWeight ?? 0.72);
   }
@@ -1249,7 +1267,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
     renderer,
     baseExposure: EPISODE.exposure ?? 1.05,
     override: pipSpec.lightingOverride || null,
-    tSec: tSecPre,
+    tSec,
   });
 
   detachAllActors();
@@ -1509,6 +1527,10 @@ window.renderEpisodeBoard = function () {
 
     let qa = { ok: true, issues: [] };
     let sightlineSummary = null;
+    if ((cut.actors || []).length === 0 && cut.subject !== 'insert2d' && !cut.overlay) {
+      qa.issues.push({ code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors and is not an insert2d/overlay' });
+      qa.ok = false;
+    }
     const subjectId = cut.subject === 'insert2d'
       ? null
       : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
@@ -1558,7 +1580,7 @@ window.renderEpisodeBoard = function () {
       if (!actor?.vrm?.scene) continue;
       actor.vrm.scene.updateMatrixWorld(true);
       const act = aSpec.action || 'stand';
-      const skipFeet = ['sit_chair', 'sit_floor', 'lie_bed', 'kneel'].includes(act);
+      const skipFeet = ['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed'].includes(act);
       const lFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('leftFoot');
       const rFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('rightFoot');
       if (lFoot && rFoot) {
@@ -1799,7 +1821,7 @@ window.renderEpisodeMotionStrips = function () {
     ctx.fillStyle = '#E2E8F0';
     ctx.fillText(`${cut.id} (${(cut.endSec - cut.startSec).toFixed(2)}s) · ${cut.label || ''}`, pad, blockY + 22);
 
-    const samples = sampleCutBeatTimes(cut, { count: 6, words: WORDS });
+    const samples = sampleCutBeatTimes(cut, { count: 6, words: WORDS, beatOffsetSec: 0.22 });
     samples.forEach((s, idx) => {
       const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(s.sec * fps)));
       renderFrameToOutCanvas(fIdx);
@@ -1831,7 +1853,7 @@ window.renderCutContactSheet = function (cutId, count = 6) {
   if (!cut) throw new Error(`Unknown cutId: ${cutId}`);
   const fps = EPISODE.fps || 30;
   const totalFrames = Math.max(1, Math.round((EPISODE.durationSec || 18) * fps));
-  const samples = sampleCutBeatTimes(cut, { count, words: WORDS });
+  const samples = sampleCutBeatTimes(cut, { count, words: WORDS, beatOffsetSec: 0.22 });
   const grid = computeContactSheetGrid({
     count: samples.length,
     tileAspect: MW / MH,

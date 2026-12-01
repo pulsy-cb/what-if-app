@@ -41,6 +41,9 @@ def build_search_dirs(repo_root: pathlib.Path) -> list[pathlib.Path]:
     env_dir = os.environ.get("WHATIF_SFX_LIB_DIR", "").strip()
     if env_dir:
         add_dir(pathlib.Path(env_dir))
+    skill_dir = os.environ.get("WHATIF_SKILL_DIR", "").strip()
+    if skill_dir:
+        add_dir(pathlib.Path(skill_dir) / "studio" / "library" / "sfx")
 
     data_roots: list[pathlib.Path] = []
     whatif_data = os.environ.get("WHATIF_DATA", "").strip()
@@ -164,31 +167,42 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
                     pos = act.get("pos") or [0, 0, 0]
                     start = act.get("from") or [pos[0], pos[2]]
                     end = act.get("walkTo") or act.get("to") or [0, 0.5]
-                    steps = max(2, math.ceil(math.dist(start, end) / 0.36))
-                    for step in range(1, steps + 1):
-                        # Invert the same final-step easing used by episode-runtime.js.
-                        target = step / steps
-                        low, high = 0.0, 1.0
-                        for _ in range(20):
-                            middle = (low + high) / 2
-                            braking = max(0, (middle - 0.72) / 0.28)
-                            if middle + 0.28 * braking**2 * (1 - braking) < target:
-                                low = middle
-                            else:
-                                high = middle
-                        t = w_start + max(0.25, w_dur) * high
-                        if c_start <= t < c_end:
+                    if (
+                        isinstance(start, (list, tuple)) and len(start) == 2 and all(isinstance(v, (int, float)) for v in start)
+                        and isinstance(end, (list, tuple)) and len(end) == 2 and all(isinstance(v, (int, float)) for v in end)
+                    ):
+                        steps = max(2, math.ceil(math.dist(start, end) / 0.36))
+                        for step in range(1, steps + 1):
+                            # Invert the same final-step easing used by episode-runtime.js.
+                            target = step / steps
+                            low, high = 0.0, 1.0
+                            for _ in range(20):
+                                middle = (low + high) / 2
+                                braking = max(0, (middle - 0.72) / 0.28)
+                                if middle + 0.28 * braking**2 * (1 - braking) < target:
+                                    low = middle
+                                else:
+                                    high = middle
+                            t = w_start + max(0.25, w_dur) * high
+                            if c_start <= t < c_end:
+                                spots.append({"atSec": t, "clip": "step", "vol": 0.14})
+                    else:
+                        t = max(c_start, w_start + 0.15)
+                        while t < min(c_end, w_start + w_dur - 0.1):
                             spots.append({"atSec": t, "clip": "step", "vol": 0.14})
+                            t += 0.42
                 else:
                     t = max(c_start, w_start + 0.15)
                     while t < min(c_end, w_start + w_dur - 0.1):
                         spots.append({"atSec": t, "clip": "step", "vol": 0.14})
                         t += 0.42
-            if act.get("release"):
+            if isinstance(act.get("release"), dict):
                 rel = act["release"]
                 rt = float(rel.get("atSec") if rel.get("atSec") is not None else (c_start + c_dur * 0.5))
                 spots.append({"atSec": rt, "clip": "land", "vol": 0.22})
             for fx in act.get("charFx") or []:
+                if not isinstance(fx, dict):
+                    continue
                 ft = float(fx.get("startSec") if fx.get("startSec") is not None else c_start)
                 ftype = str(fx.get("type") or "")
                 if ftype == "shock_excl":

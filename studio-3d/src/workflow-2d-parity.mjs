@@ -170,7 +170,8 @@ export function planEpisodeShots(epDir, args = {}) {
     const cam = s.cam || (i === 0 ? 'wide' : 'medium');
     const angle = s.angle || 'level';
     const move = s.move || (cam === 'close' ? 'snap' : 'push');
-    const lighting = s.lighting || (time === 'night' ? 'night' : 'day');
+    const VALID_TIMES = new Set(['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm']);
+    const lighting = s.lighting || (VALID_TIMES.has(time) ? time : 'day');
 
     plannedCuts.push({
       id: s.id,

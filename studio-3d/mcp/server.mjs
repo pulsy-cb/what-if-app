@@ -122,6 +122,14 @@ function signReviewVerdict(payload) {
   return crypto.createHmac('sha256', REVIEW_HMAC_SECRET).update(JSON.stringify(payload)).digest('hex');
 }
 
+function verifyReviewHmac(payload, signature) {
+  if (typeof signature !== 'string' || !signature) return false;
+  const expected = signReviewVerdict(payload);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 async function mixEpisodeAudio(epDir) {
   if (!fs.existsSync(path.join(epDir, 'audio.wav'))) return null;
   const { stdout } = await execFileAsync(
@@ -1486,12 +1494,11 @@ async function handleTool(name, args = {}) {
     }
     const epCheck = readJsonSafe(epFile, {});
     if (
-      epCheck?.allowEmptyCast !== true &&
-      (epCheck?.cast || []).length === 0 &&
+      (epCheck?.cast || []).length === 0 ||
       (epCheck?.cuts || []).every((c) => !(c.actors || []).length && c.subject !== 'insert2d')
     ) {
       throw new Error(
-        'Episode has empty cast[] and 0 actors across all cuts — run studio3d_stage_shots and stage actors via studio3d_edit_shot (or studio3d_write_episode) before rendering the board'
+        'Episode has empty cast[] or 0 actors across all cuts — run studio3d_stage_shots and stage actors via studio3d_edit_shot (or studio3d_write_episode) before rendering the board'
       );
     }
     await buildEpisode(epDir);
@@ -1669,17 +1676,19 @@ async function handleTool(name, args = {}) {
       blocking.push(`MISSING_DIRECTOR: DIRECTOR.md missing or < 200 chars (${dirText.trim().length})`);
     }
     const staging = readJsonSafe(path.join(epDir, 'staging_cards.json'), null);
-    if (!staging || !Array.isArray(staging.cards) || !staging.cards.length || (staging.issues || []).length > 0) {
-      blocking.push('MISSING_STAGING_CARDS: run studio3d_stage_shots with clean cards before requesting review');
+    const minCards = Math.max(1, Math.ceil(cuts.length * 0.75));
+    if (!staging || !Array.isArray(staging.cards) || staging.cards.length < minCards || (staging.issues || []).length > 0) {
+      blocking.push(`MISSING_STAGING_CARDS: run studio3d_stage_shots cleanly (${staging?.cards?.length || 0}/${minCards} required cards) before requesting review`);
     }
-    if (ep.allowEmptyCast !== true) {
-      if ((ep.cast || []).length === 0) {
-        blocking.push('EMPTY_CAST: episode cast[] is empty — characters must be created and staged');
-      }
-      const stagedCuts = cuts.filter((c) => (c.actors || []).length > 0 || c.subject === 'insert2d' || Boolean(c.overlay)).length;
-      if (cuts.length > 0 && stagedCuts < Math.ceil(cuts.length * 0.5)) {
-        blocking.push(`EMPTY_EPISODE_ACTORS: only ${stagedCuts}/${cuts.length} cuts have staged actors — populate cut.actors via studio3d_edit_shot`);
-      }
+    if ((ep.cast || []).length === 0) {
+      blocking.push('EMPTY_CAST: episode cast[] is empty — characters must be created and staged');
+    }
+    const stagedCuts = cuts.filter((c) =>
+      (c.actors || []).length > 0 ||
+      (c.subject === 'insert2d' && ((c.pieces || []).length > 0 || Boolean(c.overlay?.type || c.overlay?.phoneScene || (c.overlays || []).length)))
+    ).length;
+    if (cuts.length > 0 && stagedCuts < Math.ceil(cuts.length * 0.75)) {
+      blocking.push(`EMPTY_EPISODE_ACTORS: only ${stagedCuts}/${cuts.length} cuts have staged actors (>= 75% required) — populate cut.actors via studio3d_edit_shot`);
     }
     if (cuts.length >= 3) {
       const uniqueRooms = new Set(cuts.map((c) => c.room));
@@ -1813,30 +1822,50 @@ async function handleTool(name, args = {}) {
     }
     const parseVisionJson = (raw) => {
       const cleaned = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-      return JSON.parse(cleaned);
+      try {
+        return JSON.parse(cleaned);
+      } catch {
+        const start = cleaned.indexOf('{');
+        const end = cleaned.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+          return JSON.parse(cleaned.slice(start, end + 1));
+        }
+        throw new Error('Could not parse JSON from Vision reviewer response');
+      }
+    };
+    const roundsPath = path.join(REVIEWS_3D_DIR, `${slug}.rounds.json`);
+    const maxReviewRounds = Math.max(1, Number(process.env.WHATIF_REVIEW_MAX_ROUNDS || 4) || 4);
+    const prevRounds = readJsonSafe(roundsPath, { inputHash: '', count: 0 });
+    const roundCount = prevRounds.inputHash === inputHash ? (Number(prevRounds.count || 0) + 1) : 1;
+    if (roundCount > maxReviewRounds) {
+      throw new Error(`Review round limit (${maxReviewRounds}) reached for unchanged board inputHash — edit shots via studio3d_edit_shot and re-run studio3d_render_board before requesting review again`);
+    }
+    fs.mkdirSync(REVIEWS_3D_DIR, { recursive: true });
+    fs.writeFileSync(roundsPath, JSON.stringify({ inputHash, count: roundCount, at: new Date().toISOString() }, null, 2));
+
+    const epMetaData = readJsonSafe(path.join(epDir, 'meta.json'), {});
+    const visionContext = {
+      title: ep.title,
+      narrationExcerpt: String(epMetaData?.script || '').slice(0, 600),
+      directorExcerpt: dirText.slice(0, 600),
+      cuts: cuts.map((x) => ({
+        id: x.id,
+        dur: +(x.endSec - x.startSec).toFixed(2),
+        room: x.room,
+        actors: (x.actors || []).map((a) => ({ id: a.id, pos: a.pos || null, action: a.action || 'stand', gesture: a.gesture || null })),
+      })),
+      deterministicQa,
     };
     const geminiKey = process.env.GEMINI_API_KEY || '';
     const openaiKey = process.env.WHATIF_REVIEW_API_KEY || process.env.OPENAI_API_KEY || '';
     const openaiBase = (process.env.WHATIF_REVIEW_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
 
-    const deterministicQa = {
-      axisJumps: qa.axisJumps || [],
-      cuts: (qa.cuts || []).map((cq) => ({
-        id: cq.id,
-        ok: cq.ok,
-        issues: cq.issues,
-        sightline: cq.sightline || null,
-        lighting: cq.lighting ? { meanLuma: cq.lighting.meanLuma, clippedPct: cq.lighting.clippedPct, crushedPct: cq.lighting.crushedPct } : null,
-        mechanics: cq.mechanics || null,
-      })),
-    };
-
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
         const parts = [
           {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
           },
           { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
         ];
@@ -1865,7 +1894,7 @@ async function handleTool(name, args = {}) {
         const content = [
           {
             type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
           },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
         ];
@@ -1947,12 +1976,17 @@ async function handleTool(name, args = {}) {
       String(process.env.WHATIF_SKIP_RENDER || process.env.WHATIF_3D_SKIP_RENDER || '').trim()
     );
     if (skipRender && !preview) {
+      const verdict = readJsonSafe(path.join(REVIEWS_3D_DIR, slug + '.verdict.json'), null);
+      if (!verdict) throw new Error('Run studio3d_render_board and studio3d_request_review first');
+      const { signature, ...payload } = verdict;
+      if (!verifyReviewHmac(payload, signature) || verdict.slug !== slug) throw new Error('Reviewer verdict signature mismatch');
+      if (!verdict.pass || !verdict.visionReviewUsed) throw new Error('Reviewer verdict failed: ' + JSON.stringify(verdict.blocking));
       await buildEpisode(epDir);
       return {
         ok: true,
         skipped: true,
         reason: 'WHATIF_SKIP_RENDER is active (preview-only mode)',
-        previewUrl: `http://127.0.0.1:3105/?slug=${slug}`,
+        previewUrl: `http://127.0.0.1:3105/preview/${slug}/`,
       };
     }
     if (preview) await buildEpisode(epDir);
@@ -1968,7 +2002,7 @@ async function handleTool(name, args = {}) {
         const verdict = readJsonSafe(path.join(REVIEWS_3D_DIR, slug + '.verdict.json'), null);
         if (!verdict) throw new Error('Run studio3d_render_board and studio3d_request_review first');
         const { signature, ...payload } = verdict;
-        if (signReviewVerdict(payload) !== signature || verdict.slug !== slug) throw new Error('Reviewer verdict signature mismatch');
+        if (!verifyReviewHmac(payload, signature) || verdict.slug !== slug) throw new Error('Reviewer verdict signature mismatch');
         if (!verdict.pass || !verdict.visionReviewUsed) throw new Error('Reviewer verdict failed: ' + JSON.stringify(verdict.blocking));
         for (const name of ['board.png', 'motion_strips.png', 'qa_summary.json', 'review-audio.wav']) {
           const source = path.join(out, name);
@@ -1983,7 +2017,8 @@ async function handleTool(name, args = {}) {
       }
       const kind = preview ? 'preview' : 'final';
       const mode = preview ? 'episode-preview' : 'episode-render';
-      const cliArgs = ['run', 'modal_t4_render.py', '--mode', mode, '--episode-dir', snapshot.root, '--frames', String(args.frames || 0)];
+      const previewFrames = preview ? Math.min(180, Math.max(1, Number(args.frames) || 180)) : 0;
+      const cliArgs = ['run', 'modal_t4_render.py', '--mode', mode, '--episode-dir', snapshot.root, '--frames', String(previewFrames)];
       if (audioArg) cliArgs.push('--audio', audioArg);
       const { stdout } = await execFileAsync('modal', cliArgs, { cwd: STUDIO_DIR, timeout: 900000, maxBuffer: 10 * 1024 * 1024 });
       fs.mkdirSync(out, { recursive: true });

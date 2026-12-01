@@ -2,6 +2,9 @@ import { episodeActorLists, gestureAsset } from './episode-assets.mjs';
 import { handoverTrack } from './src/handover-track.js';
 import { findNavRoute } from './src/nav-route.js';
 import { validateSpeedEnvelope } from './src/speed-envelope.js';
+import { LIGHTING_PRESETS } from './src/cinema-lighting.js';
+
+const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
 
 function routePoint(input, room, context) {
   if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
@@ -86,10 +89,21 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     }
     end = cut.endSec;
     if (!Object.hasOwn(scenes, cut.room)) throw new Error(`${context}: unknown room "${cut.room}"`);
+    if (cut.lighting !== undefined && !VALID_LIGHTING.has(String(cut.lighting))) {
+      throw new Error(`${context}: unknown lighting "${cut.lighting}" (valid: ${[...VALID_LIGHTING].join(', ')})`);
+    }
     const pieces = new Set((cut.pieces || []).map((p) => p.id));
     const roomProps = new Set((scenes[cut.room].items || []).map((p) => p.id));
     const checkMotion = (motion) => {
       validateBeat(motion, context, words, cut);
+      if (motion.pos !== undefined) {
+        if (!Array.isArray(motion.pos) || motion.pos.length !== 3 || !motion.pos.every(Number.isFinite)) {
+          throw new Error(`${context}: actor pos must be a 3-number [x, y, z] array`);
+        }
+      }
+      if (motion.yaw !== undefined && !Number.isFinite(Number(motion.yaw))) {
+        throw new Error(`${context}: actor yaw must be a number in radians (e.g. 0, 0.6, -0.6, 3.14), or use faceActor (got ${JSON.stringify(motion.yaw)})`);
+      }
       if (motion.gesture && !gestureAsset(motion.gesture)) throw new Error(`${context}: unknown gesture "${motion.gesture}"`);
       if (motion.heldPiece && !pieces.has(motion.heldPiece.id)) throw new Error(`${context}: unknown piece "${motion.heldPiece.id}"`);
       for (const key of ['holdPropId', 'seatItem']) {
@@ -139,6 +153,18 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
           motion = { ...motion, ...beat };
           if (index === 0 && ['action', 'walkTo', 'from', 'pos'].some((key) => Object.hasOwn(beat, key))) {
             prepareWalkRoute(motion, beat, scenes[cut.room], context);
+          }
+        }
+      }
+      if (index === 0 && actors.length >= 2) {
+        const staticPlaced = actors.filter((a) => !a.seatItem && !['walk_to', 'walk_line', 'walk_navmesh'].includes(a.action || ''));
+        for (let i = 0; i < staticPlaced.length; i++) {
+          for (let j = i + 1; j < staticPlaced.length; j++) {
+            const pa = staticPlaced[i].pos || [0, 0, 0];
+            const pb = staticPlaced[j].pos || [0, 0, 0];
+            if (Math.hypot(pa[0] - pb[0], pa[2] - pb[2]) < 0.15) {
+              throw new Error(`${context}: actors "${staticPlaced[i].id}" and "${staticPlaced[j].id}" share the same static pos (${JSON.stringify(pa)}) — set distinct [x, 0, z] positions >= 0.45m apart`);
+            }
           }
         }
       }

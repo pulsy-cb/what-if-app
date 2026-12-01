@@ -20,7 +20,7 @@ function resolveBeatSec(beat, cutStartSec, words = []) {
  * Sample `count` (default 6) chronological timestamps inside a cut, prioritizing
  * explicit actor & camera beats and padding remaining slots evenly between start and end anchors.
  */
-export function sampleCutBeatTimes(cut, { count = 6, words = [] } = {}) {
+export function sampleCutBeatTimes(cut, { count = 6, words = [], beatOffsetSec = 0 } = {}) {
   const n = Math.max(2, Math.floor(count));
   const startSec = Number(cut?.startSec || 0);
   const endSec = Math.max(startSec + 0.05, Number(cut?.endSec || startSec + 1));
@@ -29,21 +29,22 @@ export function sampleCutBeatTimes(cut, { count = 6, words = [] } = {}) {
   const anchorStart = startSec + dur * 0.06;
   const anchorEnd = endSec - dur * 0.06;
   const minGap = dur / (n * 2.5);
+  const interiorLow = startSec + dur * 0.08;
+  const interiorHigh = endSec - dur * 0.08;
+  const shiftBeat = (t) => Math.min(interiorHigh - 1e-4, Math.max(interiorLow + 1e-4, t + (Number(beatOffsetSec) || 0)));
 
   const rawBeats = [];
   for (const b of cut?.camera?.beats || []) {
     const t = resolveBeatSec(b, startSec, words);
-    if (Number.isFinite(t)) rawBeats.push({ sec: t, label: b.label || b.cam || 'cam-beat' });
+    if (Number.isFinite(t)) rawBeats.push({ sec: shiftBeat(t), label: b.label || b.cam || 'cam-beat' });
   }
   for (const a of cut?.actors || []) {
     for (const b of a?.beats || []) {
       const t = resolveBeatSec(b, startSec, words);
-      if (Number.isFinite(t)) rawBeats.push({ sec: t, label: b.gesture || b.emotion || b.action || 'beat' });
+      if (Number.isFinite(t)) rawBeats.push({ sec: shiftBeat(t), label: b.gesture || b.emotion || b.action || 'beat' });
     }
   }
 
-  const interiorLow = startSec + dur * 0.08;
-  const interiorHigh = endSec - dur * 0.08;
   rawBeats.sort((a, b) => a.sec - b.sec);
 
   const dedupedBeats = [];

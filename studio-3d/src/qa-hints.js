@@ -97,7 +97,7 @@ export function buildQaFixHint(issue, context = {}) {
     case 'TOO_DARK':
     case 'SUBJECT_DARK':
     case 'EXPOSURE_FAIL':
-      hint = 'Switch to a brighter lighting preset ("interior", "day", "golden"), raise lightingOverride.exposure, or add a warm key/fill light in cut.lights aimed at the subject.';
+      hint = 'Switch to a brighter lighting preset ("day", "golden", "afternoon"), raise lightingOverride.exposure, or add a warm key/fill light in cut.lights aimed at the subject.';
       break;
     case 'CLIPPED_HIGHLIGHTS':
       hint = 'Lower lightingOverride.exposure (around 0.85-0.95) or reduce intensity on bright cut.lights to recover blown highlights.';
@@ -152,6 +152,9 @@ export function buildQaFixHint(issue, context = {}) {
       break;
     case 'EMPTY_EPISODE_ACTORS':
       hint = 'Stage actors with pos, action, gesture, and beats in cut.actors via studio3d_edit_shot on each story cut.';
+      break;
+    case 'NO_ACTORS_STAGED':
+      hint = 'Add at least one actor with pos, action, and beats in cut.actors (or mark cut.subject: "insert2d" with overlay/pieces).';
       break;
     case 'MISSING_STAGING_CARDS':
       hint = 'Call studio3d_stage_shots with concrete physical actions for every cut before editing shots and requesting review.';

@@ -17,6 +17,8 @@ import { normalizeDialogueSpans, buildStrictDialogueLipSync } from './src/facial
 import { assembleEpisodeFromShots } from './src/workflow-2d-parity.mjs';
 import { auditActorOverlap } from './src/motion-qa.js';
 import { createSetPiece } from './src/episode-set-pieces.js';
+import { sampleCutBeatTimes } from './src/contact-sheet.js';
+import { planEpisodeShots } from './src/workflow-2d-parity.mjs';
 
 test('D1: buildQaFixHint and collectCutFixHints produce deduplicated actionable hints', () => {
   const h1 = buildQaFixHint({ code: 'HEAD_OCCLUDED', blockers: ['lamp_1'] }, { cutId: 'C02' });
@@ -315,8 +317,54 @@ test('Hardening: overlap QA, fromWord/fromSec, prop_recipe pieces, missing size 
   assert.equal(ep.cuts[0].actors[0].beats[0].action, 'walk_to');
   assert.ok(ep.cuts[0].actors[0].beats[0].route.length >= 2);
 
-  for (const code of ['EMPTY_CAST', 'EMPTY_EPISODE_ACTORS', 'MISSING_STAGING_CARDS', 'MISSING_DIRECTOR']) {
+  for (const code of ['EMPTY_CAST', 'EMPTY_EPISODE_ACTORS', 'MISSING_STAGING_CARDS', 'MISSING_DIRECTOR', 'NO_ACTORS_STAGED']) {
     const h = buildQaFixHint({ code });
     assert.ok(h && h.hint.length > 10, `Expected fixHint for ${code}`);
   }
+
+  // 7. Strict validation: reject string yaw, unknown lighting, and stacked static actors
+  assert.throws(
+    () => validateEpisodeTimeline({
+      durationSec: 2,
+      cuts: [{ id: 'C01', startSec: 0, endSec: 2, room: 'bedroom', actors: [{ id: 'pere', yaw: 'back' }] }],
+    }, { bedroom: room }, [], new Set(['pere'])),
+    /yaw must be a number/
+  );
+  assert.throws(
+    () => validateEpisodeTimeline({
+      durationSec: 2,
+      cuts: [{ id: 'C01', startSec: 0, endSec: 2, room: 'bedroom', lighting: 'dusk_sodium', actors: [{ id: 'pere', pos: [0, 0, 0] }] }],
+    }, { bedroom: room }, [], new Set(['pere'])),
+    /unknown lighting/
+  );
+  assert.throws(
+    () => validateEpisodeTimeline({
+      durationSec: 2,
+      cuts: [{ id: 'C01', startSec: 0, endSec: 2, room: 'bedroom', actors: [{ id: 'pere' }, { id: 'lucas' }] }],
+    }, { bedroom: room }, [], new Set(['pere', 'lucas'])),
+    /share the same static pos/
+  );
+
+  // 8. planEpisodeShots preserves time: 'dusk' and sampleCutBeatTimes supports beatOffsetSec
+  const tmpPlan = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-dusk-'));
+  try {
+    fs.writeFileSync(path.join(tmpPlan, 'words.json'), JSON.stringify([
+      { w: 'Un', s: 0.0, e: 0.3 },
+      { w: 'deux', s: 0.5, e: 0.9 },
+      { w: 'trois', s: 1.2, e: 1.8 },
+    ]));
+    fs.writeFileSync(path.join(tmpPlan, 'meta.json'), JSON.stringify({ slug: 'dusk', durationSec: 2.0 }));
+    const resPlan = planEpisodeShots(tmpPlan, { time: 'dusk', shots: [{ fromWord: 0 }] });
+    const c01 = JSON.parse(fs.readFileSync(path.join(tmpPlan, 'shots', 'C01.json'), 'utf8'));
+    assert.equal(resPlan.ok, true);
+    assert.equal(c01.lighting, 'dusk');
+  } finally {
+    fs.rmSync(tmpPlan, { recursive: true, force: true });
+  }
+
+  const shifted = sampleCutBeatTimes(
+    { id: 'C01', startSec: 0, endSec: 4, actors: [{ id: 'p', beats: [{ atLocalSec: 1.0, gesture: 'wave' }] }] },
+    { count: 6, beatOffsetSec: 0.22 }
+  );
+  assert.ok(shifted.some((s) => s.kind === 'beat' && Math.abs(s.sec - 1.22) < 0.01));
 });
