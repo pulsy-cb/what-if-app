@@ -55,7 +55,11 @@ export function assembleEpisodeFromShots(epDir, { fallbackMeta = {}, orderedIds 
   const seenSpan = new Set();
   const pushSpan = (sp) => {
     if (!sp || typeof sp !== 'object' || !sp.speaker) return;
-    const key = JSON.stringify([sp.speaker, sp.start ?? sp.startSec ?? sp.startWord, sp.end ?? sp.endSec ?? sp.endWord]);
+    const key = JSON.stringify([
+      sp.speaker,
+      sp.start ?? sp.startSec ?? sp.fromSec ?? sp.startWord ?? sp.fromWord,
+      sp.end ?? sp.endSec ?? sp.toSec ?? sp.endWord ?? sp.toWord,
+    ]);
     if (seenSpan.has(key)) return;
     seenSpan.add(key);
     mergedSpans.push(sp);

@@ -901,7 +901,13 @@ async function handleTool(name, args = {}) {
       throw new Error(`Base character "${baseId}" has no stored :8787 recipe (use a character created via :8787)`);
     }
 
-    const mergedRecipe = deepMerge(baseRecipe, args.patch || {});
+    const cleanBaseRecipe = JSON.parse(JSON.stringify(baseRecipe));
+    if (args.patch?.outfit?.clothingSet && cleanBaseRecipe.outfit) {
+      for (const slot of ['tops', 'bottoms', 'onepiece']) {
+        if (args.patch.outfit[slot] === undefined) delete cleanBaseRecipe.outfit[slot];
+      }
+    }
+    const mergedRecipe = deepMerge(cleanBaseRecipe, args.patch || {});
     delete mergedRecipe.outlineWidth;
     mergedRecipe.style = {
       outlineWidth: 1.0,
@@ -922,6 +928,21 @@ async function handleTool(name, args = {}) {
     const destPath = path.join(CHARS_DIR, fileName);
     fs.writeFileSync(destPath, buf);
 
+    const previewsDir = path.join(CHARS_DIR, 'previews');
+    let previewFullPath = null;
+    let previewPortraitPath = null;
+    try {
+      fs.mkdirSync(previewsDir, { recursive: true });
+      const rawFull = created.urls?.previewFull || `/api/characters/${charId}/preview_full.png`;
+      const rawPort = created.urls?.previewPortrait || `/api/characters/${charId}/preview_portrait.png`;
+      const fullBuf = await fetchBuffer(rawFull.startsWith('http') ? rawFull : `${VROID_API}${rawFull}`, 30000);
+      previewFullPath = path.join(previewsDir, `${variantId}_full.png`);
+      fs.writeFileSync(previewFullPath, fullBuf);
+      const portBuf = await fetchBuffer(rawPort.startsWith('http') ? rawPort : `${VROID_API}${rawPort}`, 30000);
+      previewPortraitPath = path.join(previewsDir, `${variantId}_portrait.png`);
+      fs.writeFileSync(previewPortraitPath, portBuf);
+    } catch {}
+
     const entry = {
       id: variantId,
       baseId,
@@ -931,11 +952,25 @@ async function handleTool(name, args = {}) {
       sourceCharId: charId,
       source: `${VROID_API}/api/characters/${charId}`,
       recipe: mergedRecipe,
+      resolvedState: created.resolvedState || null,
+      previewFullPath,
+      previewPortraitPath,
       description: `Variant of ${baseId} via :8787 (${charId})`,
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== variantId), entry];
     fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
-    return { ok: true, baseId, variantId, file: fileName, bytes: buf.length, path: destPath, sourceCharId: charId };
+    return {
+      ok: true,
+      baseId,
+      variantId,
+      file: fileName,
+      bytes: buf.length,
+      path: destPath,
+      sourceCharId: charId,
+      previewFullPath,
+      previewPortraitPath,
+      resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
+    };
   }
 
   if (name === 'studio3d_list_gestures') {
@@ -1290,17 +1325,44 @@ async function handleTool(name, args = {}) {
     }
     const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
     const words = readJsonSafe(path.join(epDir, 'words.json'), []);
-    const epMeta = readJsonSafe(path.join(epDir, 'episode_meta.json'), null)
+    const epMetaPath = path.join(epDir, 'episode_meta.json');
+    const epMeta = readJsonSafe(epMetaPath, null)
       || readJsonSafe(path.join(epDir, 'episode_3d.json'), {});
+    const castList = Array.isArray(epMeta?.cast) ? epMeta.cast.map((c) => ({ ...c })) : [];
+    const castUpdated = [];
+    for (const a of (args.cut?.actors || [])) {
+      const reqVrm = a?.vrmFile || a?.vrm;
+      if (!a?.id || !reqVrm) continue;
+      const vp = resolveInside(CHARS_DIR, reqVrm);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) {
+        throw new Error(`VRM file not found: ${reqVrm}`);
+      }
+      const existing = castList.find((c) => c.id === a.id);
+      if (existing) {
+        if (existing.vrmFile !== reqVrm) {
+          existing.vrmFile = reqVrm;
+          castUpdated.push({ id: a.id, vrmFile: reqVrm });
+        }
+      } else {
+        castList.push({ id: a.id, label: a.id, vrmFile: reqVrm });
+        castUpdated.push({ id: a.id, vrmFile: reqVrm });
+      }
+    }
+    if (castUpdated.length) {
+      const { cuts: _omitCuts, ...metaSave } = epMeta;
+      fs.writeFileSync(epMetaPath, JSON.stringify({ ...metaSave, cast: castList }, null, 2));
+    }
+
     const castIds = new Set();
-    for (const c of (epMeta?.cast || [])) {
+    for (const c of castList) {
       if (!c.id || !c.vrmFile) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
       const vp = resolveInside(CHARS_DIR, c.vrmFile);
       if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
       castIds.add(c.id);
     }
     const preparedCut = inlineCustomPropsInCut(args.cut, PROPS_DIR);
-    return editEpisodeShot(epDir, { id: args.id, cut: preparedCut, scenes, words, castIds });
+    const res = editEpisodeShot(epDir, { id: args.id, cut: preparedCut, scenes, words, castIds });
+    return castUpdated.length ? { ...res, castUpdated } : res;
   }
 
   if (name === 'studio3d_undo_edit') {
@@ -1520,14 +1582,16 @@ async function handleTool(name, args = {}) {
         } else if (
           iss.startsWith('IK_REACH_GAP:error') ||
           iss.startsWith('FOOT_FLOATING:error') ||
-          iss.startsWith('ACTOR_PROP_PENETRATION:error')
+          iss.startsWith('ACTOR_PROP_PENETRATION:error') ||
+          iss.startsWith('ACTOR_ACTOR_OVERLAP:error')
         ) {
           blocking.push(`MECHANICS_FAIL (${cq.id}): ${iss}`);
         } else if (
           iss.startsWith('IK_REACH_GAP:warning') ||
           iss.startsWith('FOOT_FLOATING:warning') ||
           iss.startsWith('FOOT_SINKING') ||
-          iss.startsWith('ACTOR_PROP_PENETRATION:warning')
+          iss.startsWith('ACTOR_PROP_PENETRATION:warning') ||
+          iss.startsWith('ACTOR_ACTOR_OVERLAP:warning')
         ) {
           warnings.push(`MECHANICS_WARN (${cq.id}): ${iss}`);
         }

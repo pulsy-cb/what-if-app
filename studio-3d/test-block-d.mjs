@@ -15,6 +15,8 @@ import { compileRoom } from './src/layout-solver.js';
 import { validateEpisodeTimeline } from './validate-episode.mjs';
 import { normalizeDialogueSpans, buildStrictDialogueLipSync } from './src/facial-driver.js';
 import { assembleEpisodeFromShots } from './src/workflow-2d-parity.mjs';
+import { auditActorOverlap } from './src/motion-qa.js';
+import { createSetPiece } from './src/episode-set-pieces.js';
 
 test('D1: buildQaFixHint and collectCutFixHints produce deduplicated actionable hints', () => {
   const h1 = buildQaFixHint({ code: 'HEAD_OCCLUDED', blockers: ['lamp_1'] }, { cutId: 'C02' });
@@ -225,4 +227,91 @@ test('Dialogue lip-sync: supports start/end, startSec/endSec, startWord/endWord 
   } finally {
     fs.rmSync(tmpEp, { recursive: true, force: true });
   }
+});
+
+test('Hardening: overlap QA, fromWord/fromSec, prop_recipe pieces, missing size error & walkTo string anchor', () => {
+  // 1. auditActorOverlap
+  const ovErr = auditActorOverlap([
+    { id: 'pere', pos: [0, 0, 0] },
+    { id: 'lucas', pos: [0, 0, 0] },
+  ]);
+  assert.equal(ovErr.ok, false);
+  assert.equal(ovErr.issues[0].code, 'ACTOR_ACTOR_OVERLAP');
+  assert.equal(ovErr.issues[0].severity, 'error');
+  assert.ok(buildQaFixHint({ code: 'ACTOR_ACTOR_OVERLAP' }).hint.includes('0.55m'));
+
+  const ovOk = auditActorOverlap([
+    { id: 'pere', pos: [-0.4, 0, 0] },
+    { id: 'lucas', pos: [0.4, 0, 0] },
+  ]);
+  assert.equal(ovOk.ok, true);
+  assert.equal(ovOk.issues.length, 0);
+
+  // 2. fromWord/toWord & fromSec/toSec
+  const words = [
+    { w: 'Un', s: 0.0, e: 0.2 },
+    { w: 'test', s: 0.3, e: 0.6 },
+  ];
+  const norm = normalizeDialogueSpans([
+    { speaker: 'pere', fromWord: 0, toWord: 1 },
+    { speaker: 'lucas', fromSec: 1.0, toSec: 1.8 },
+  ], words);
+  assert.equal(norm.length, 2);
+  assert.equal(norm[0].start, 0.0);
+  assert.equal(norm[0].end, 0.6);
+  assert.equal(norm[1].start, 1.0);
+
+  // 3. validatePropRecipe missing size gives clear error (not "fallback is not iterable")
+  assert.throws(
+    () => validatePropRecipe({ parts: [{ shape: 'box' }] }),
+    /parts\[0\]\.size is required/
+  );
+
+  // 4. createSetPiece accepts asset:"prop_recipe" without kind:"recipe"
+  const piece = createSetPiece({ id: 'bill_1', asset: 'prop_recipe', preset: 'banknote' });
+  assert.ok(piece && piece.children.length > 0);
+
+  // 5. inlineCustomPropsInCut expands asset:"prop_recipe" custom preset
+  const tmpProps = fs.mkdtempSync(path.join(os.tmpdir(), 'props-inline-'));
+  try {
+    savePropRecipe('custom_melon', {
+      parts: [{ shape: 'box', size: [0.2, 0.05, 0.12], color: '#ef4444' }],
+    }, tmpProps);
+    const inlined = inlineCustomPropsInCut({
+      id: 'C01',
+      pieces: [{ id: 'm1', asset: 'prop_recipe', preset: 'custom_melon' }],
+    }, tmpProps);
+    assert.equal(inlined.pieces[0].kind, 'recipe');
+    assert.ok(Array.isArray(inlined.pieces[0].recipe.parts));
+  } finally {
+    fs.rmSync(tmpProps, { recursive: true, force: true });
+  }
+
+  // 6. validateEpisodeTimeline resolves walkTo: "bed" string anchor even when action is omitted
+  const room = compileRoom(
+    {
+      name: 'bedroom',
+      size: [5, 5],
+      shell: { type: 'interior' },
+      items: [{ id: 'bed', asset: 'bed', x: 1.2, z: -1.0 }],
+    },
+    { bed: { role: 'bed', size: [1.8, 0.6, 1.0] } },
+    { bed: () => new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.6, 1.0)) }
+  );
+  const ep = {
+    durationSec: 2.0,
+    fps: 30,
+    cuts: [
+      {
+        id: 'C01',
+        startSec: 0,
+        endSec: 2.0,
+        room: 'bedroom',
+        actors: [{ id: 'pere', pos: [-1.2, 0, 1.0], beats: [{ atWord: 0, walkTo: 'bed' }] }],
+      },
+    ],
+  };
+  validateEpisodeTimeline(ep, { bedroom: room }, [{ w: 'Go', s: 0.1, e: 0.3 }], new Set(['pere']));
+  assert.equal(ep.cuts[0].actors[0].beats[0].action, 'walk_to');
+  assert.ok(ep.cuts[0].actors[0].beats[0].route.length >= 2);
 });

@@ -128,8 +128,15 @@ export function createSetPiece(spec) {
       group.add(createPropFromRecipe(targetRecipe));
       break;
     }
-    default:
+    default: {
+      if (spec.asset === 'prop_recipe' || spec.recipe || spec.preset) {
+        const targetRecipe = spec.recipe || spec.params || (spec.preset ? spec : null);
+        if (!targetRecipe) return null;
+        group.add(createPropFromRecipe(targetRecipe));
+        break;
+      }
       return null;
+    }
   }
   group.position.fromArray(spec.pos ?? [0, 0, 0]);
   group.rotation.y = spec.yaw ?? 0;

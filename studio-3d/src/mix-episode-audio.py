@@ -113,9 +113,15 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
 
         # VFX spot sounds
         for vfx in cut.get("vfx") or []:
-            v_type = str(vfx.get("type") or "")
-            timing = vfx.get("atSec", vfx.get("startSec"))
-            v_t = float(timing if timing is not None else c_start)
+            if isinstance(vfx, str):
+                v_type = vfx
+                v_t = c_start
+            elif isinstance(vfx, dict):
+                v_type = str(vfx.get("type") or "")
+                timing = vfx.get("atSec", vfx.get("startSec"))
+                v_t = float(timing if timing is not None else c_start)
+            else:
+                continue
             if v_type in ("impact_flash", "burst", "camera_shake"):
                 spots.append({"atSec": v_t, "clip": "boom_impact" if v_type == "impact_flash" else "whoosh_fast", "vol": 0.28})
             elif v_type == "speed_lines":
@@ -126,6 +132,8 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
         if cam.get("move") == "whip":
             spots.append({"atSec": c_start, "clip": "whoosh_fast", "vol": 0.20})
         for cb in cam.get("beats") or []:
+            if not isinstance(cb, dict):
+                continue
             bt = _resolve_beat_time(cb, c_start, words)
             if cb.get("shake"):
                 spots.append({"atSec": bt, "clip": "boom_impact", "vol": 0.28})
@@ -134,10 +142,10 @@ def extract_auto_sfx_events(ep_json: dict, words: list[dict]) -> tuple[list[dict
 
         # Overlays
         ov_list = []
-        if cut.get("overlay"):
+        if isinstance(cut.get("overlay"), dict):
             ov_list.append(cut["overlay"])
         if isinstance(cut.get("overlays"), list):
-            ov_list.extend(cut["overlays"])
+            ov_list.extend(ov for ov in cut["overlays"] if isinstance(ov, dict))
         for ov in ov_list:
             otype = str(ov.get("type") or "")
             ot = float(ov.get("atSec") if ov.get("atSec") is not None else c_start)

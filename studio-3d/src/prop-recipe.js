@@ -27,7 +27,10 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const DEG2RAD = Math.PI / 180;
 
 function readVec3(val, fallback, maxAbs, label) {
-  if (val === undefined) return [...fallback];
+  if (val === undefined) {
+    if (Array.isArray(fallback)) return [...fallback];
+    throw new Error(`${label} is required and must be a 3-number array`);
+  }
   if (!Array.isArray(val) || val.length !== 3 || !val.every(Number.isFinite)) {
     throw new Error(`${label} must be a 3-number array`);
   }

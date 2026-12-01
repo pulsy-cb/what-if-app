@@ -163,14 +163,16 @@ export function inlineCustomPropsInCut(cut, propsDir) {
   if (!cut || typeof cut !== 'object' || !Array.isArray(cut.pieces) || !cut.pieces.length) return cut;
   let changed = false;
   const nextPieces = cut.pieces.map((pc) => {
-    if (!pc || pc.kind !== 'recipe') return pc;
-    const spec = pc.recipe || (pc.preset ? pc : null);
+    if (!pc || typeof pc !== 'object') return pc;
+    const isRecipeLike = pc.kind === 'recipe' || pc.asset === 'prop_recipe' || pc.preset || pc.recipe?.preset || pc.params?.preset;
+    if (!isRecipeLike) return pc;
+    const spec = pc.recipe || pc.params || (pc.preset ? pc : null);
     if (!spec) return pc;
     const presetName = typeof spec === 'string' ? spec.trim() : (typeof spec.preset === 'string' ? spec.preset.trim() : null);
     if (!presetName || Object.hasOwn(PROP_PRESETS, presetName)) return pc;
     const resolved = loadPropRecipe(spec, propsDir);
     changed = true;
-    return { ...pc, recipe: resolved };
+    return { ...pc, kind: 'recipe', recipe: resolved };
   });
   return changed ? { ...cut, pieces: nextPieces } : cut;
 }

@@ -120,6 +120,9 @@ export function buildQaFixHint(issue, context = {}) {
         ? `Shift actor${actorRef} pos away from colliding prop${propRef} using actionAnchors/sockets, or bind seatItem/holdPropId if interacting with it.`
         : `Shift actor${actorRef} pos away from colliding furniture using actionAnchors/sockets, or bind seatItem/holdPropId.`;
       break;
+    case 'ACTOR_ACTOR_OVERLAP':
+      hint = 'Set distinct pos: [x, 0, z] at least 0.55m apart for each actor in cut.actors (using actionAnchors/sockets) so characters do not clip through each other.';
+      break;
     case 'STATIC_LONG_CUT':
       hint = 'Add actor.beats, camera.beats, walk_to/walk_line, or handover/duo so the long cut has visible progression.';
       break;

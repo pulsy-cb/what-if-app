@@ -71,6 +71,7 @@ import {
   auditReachError,
   auditFootSupportGap,
   auditActorFurniturePenetration,
+  auditActorOverlap,
 } from './motion-qa.js';
 import {
   parseLensMm,
@@ -292,9 +293,16 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
       targetActorId: null,
     };
   }
-  const preset = camSpec.cam || 'medium';
+  const preset = camSpec.cam || camSpec.preset || 'medium';
   const angle = camSpec.angle || 'level';
-  const move = camSpec.move || 'push';
+  const rawMove = camSpec.move || 'push';
+  const move = rawMove === 'slow_push' || rawMove === 'dolly_in'
+    ? 'push'
+    : rawMove === 'dolly_out'
+      ? 'pull'
+      : rawMove === 'static'
+        ? 'still'
+        : rawMove;
 
   const onId = camSpec.on || activeSpecs[0]?.id;
   const targetActor = onId && ACTORS[onId] ? ACTORS[onId] : null;
@@ -568,7 +576,18 @@ function syncOrbitFromLastCam() {
 }
 
 function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec } = {}) {
-  const camRoot = cut.camera || {};
+  const rawCam = cut.camera || {};
+  const camRoot = {
+    ...rawCam,
+    cam: rawCam.cam || rawCam.preset || cut.cam || cut.preset,
+    angle: rawCam.angle || cut.angle,
+    side: rawCam.side || cut.side,
+    on: rawCam.on || cut.on,
+    over: rawCam.over || cut.over,
+    move: rawCam.move || cut.move,
+    lensMm: rawCam.lensMm ?? cut.lensMm,
+    fov: rawCam.fov ?? cut.fov,
+  };
   const beats = Array.isArray(camRoot.beats)
     ? camRoot.beats.map((b) => ({ b, t: resolveBeatTime(b, cut.startSec) })).sort((a, b) => a.t - b.t)
     : [];
@@ -863,7 +882,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec, lastBeatSec, beatIndex } = activeActors[ai];
     const warpedActionLocalT = warpedElapsedSince(tSec - actionLocalT);
     const warpedGestureLocalT = warpedElapsedSince(tSec - gestureLocalT);
-    const action = sp.action || 'stand';
+    const action = sp.action || (sp.walkTo ? 'walk_to' : 'stand');
     let rightArmBusy = !!(sp.report || sp.heldPiece);
     let isSeated = false;
 
@@ -890,7 +909,16 @@ function evaluateEpisodeAtFrame(frameIdx) {
       }
     } else if (action === 'walk_line' || (action === 'walk_to' && sp.walkTo)) {
       const p0 = sp.from || [sp.pos?.[0] ?? 0, sp.pos?.[2] ?? 0];
-      const p1 = sp.walkTo || sp.to || [0, 0.5];
+      const rawDest = sp.walkTo || sp.to || [0, 0.5];
+      let p1 = [0, 0.5];
+      if (Array.isArray(rawDest) && rawDest.length >= 2) {
+        p1 = rawDest;
+      } else if (typeof rawDest === 'string' && inst.byId?.[rawDest]) {
+        p1 = [inst.byId[rawDest].centerX, inst.byId[rawDest].centerZ];
+      } else if (rawDest && typeof rawDest === 'object' && typeof rawDest.anchor === 'string' && inst.byId?.[rawDest.anchor]) {
+        const off = rawDest.offset || [0, 0];
+        p1 = [inst.byId[rawDest.anchor].centerX + (off[0] || 0), inst.byId[rawDest.anchor].centerZ + (off[1] || 0)];
+      }
       const walkStart = sp.fromSec ?? tSec - actionLocalT;
       const walkDur = Math.max(0.25, sp.durSec ?? animDur);
       const wu = Math.max(0, Math.min(1, warpedElapsedSince(walkStart) / walkDur));
@@ -1481,19 +1509,22 @@ window.renderEpisodeBoard = function () {
 
     let qa = { ok: true, issues: [] };
     let sightlineSummary = null;
-    if (cut.subject && cut.subject !== 'insert2d' && ACTORS[cut.subject]) {
-      qa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[cut.subject], true)], {
+    const subjectId = cut.subject === 'insert2d'
+      ? null
+      : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
+    if (subjectId && ACTORS[subjectId]) {
+      qa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[subjectId], true)], {
         occluderRoots: inst.occluders,
         minCharacterHeightFrac: 0.14,
         minFacingDot: -0.35,
       });
-      const headTop = getHeadWorld(ACTORS[cut.subject]).add(new THREE.Vector3(0, 0.18, 0));
+      const headTop = getHeadWorld(ACTORS[subjectId]).add(new THREE.Vector3(0, 0.18, 0));
       const ndc = headTop.project(camera);
       if (ndc.y > 0.94 || ndc.y < -0.95) {
         qa.issues.push({ code: 'HEAD_CROPPED', severity: 'error' });
         qa.ok = false;
       }
-      const pts = extractActorSamplePoints(THREE, ACTORS[cut.subject]);
+      const pts = extractActorSamplePoints(THREE, ACTORS[subjectId]);
       const sightline = measureOcclusionThree(THREE, camera, pts, inst.occluders || []);
       sightlineSummary = {
         occludedShare: sightline.occludedShare,
@@ -1512,8 +1543,8 @@ window.renderEpisodeBoard = function () {
       if (iss.severity === 'error') qa.ok = false;
     }
 
-    // Wave-3 Mechanical QA (IK reach, foot support gap, actor-furniture penetration)
-    const mechanics = { ikGaps: [], footGaps: [], penetrations: [] };
+    // Wave-3 Mechanical QA (IK reach, foot support gap, actor-furniture penetration, actor-actor overlap)
+    const mechanics = { ikGaps: [], footGaps: [], penetrations: [], overlaps: [] };
     for (const ikRep of (window.__LAST_IK_REPORTS__ || [])) {
       const rCheck = auditReachError(ikRep.endWorld, ikRep.targetPos, { label: `${ikRep.actorId}.${ikRep.limb}` });
       mechanics.ikGaps.push({ actorId: ikRep.actorId, limb: ikRep.limb, gapM: rCheck.gapM });
@@ -1568,6 +1599,16 @@ window.renderEpisodeBoard = function () {
         qa.issues.push(iss);
         if (iss.severity === 'error') qa.ok = false;
       }
+    }
+    const overlapCheck = auditActorOverlap(
+      (cut.actors || [])
+        .filter((a) => ACTORS[a.id]?.vrm?.scene)
+        .map((a) => ({ id: a.id, pos: ACTORS[a.id].vrm.scene.position.toArray() }))
+    );
+    mechanics.overlaps.push(...overlapCheck.overlaps);
+    for (const iss of overlapCheck.issues) {
+      qa.issues.push(iss);
+      if (iss.severity === 'error') qa.ok = false;
     }
 
     axisSnapshots.push({
@@ -1815,8 +1856,11 @@ window.renderCutContactSheet = function (cutId, count = 6) {
     const cell = grid.cells[idx];
 
     if (idx === midIdx) {
-      if (cut.subject && cut.subject !== 'insert2d' && ACTORS[cut.subject]) {
-        const pts = extractActorSamplePoints(THREE, ACTORS[cut.subject]);
+      const sheetSubjId = cut.subject === 'insert2d'
+        ? null
+        : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
+      if (sheetSubjId && ACTORS[sheetSubjId]) {
+        const pts = extractActorSamplePoints(THREE, ACTORS[sheetSubjId]);
         midSightline = measureOcclusionThree(THREE, camera, pts, inst.occluders || []);
       }
       midLighting = probeOutCanvasLighting(cut, camera);

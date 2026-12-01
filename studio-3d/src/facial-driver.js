@@ -79,13 +79,15 @@ export function normalizeDialogueSpans(dialogueSpans = [], words = []) {
   const seen = new Set();
   for (const raw of dialogueSpans || []) {
     if (!raw || typeof raw !== 'object' || !raw.speaker) continue;
-    let start = Number(raw.start ?? raw.startSec);
-    let end = Number(raw.end ?? raw.endSec);
-    if (!Number.isFinite(start) && Number.isInteger(raw.startWord) && words[raw.startWord]) {
-      start = Number(words[raw.startWord].s);
+    let start = Number(raw.start ?? raw.startSec ?? raw.fromSec);
+    let end = Number(raw.end ?? raw.endSec ?? raw.toSec);
+    const sw = raw.startWord ?? raw.fromWord;
+    const ew = raw.endWord ?? raw.toWord;
+    if (!Number.isFinite(start) && Number.isInteger(sw) && words[sw]) {
+      start = Number(words[sw].s);
     }
-    if (!Number.isFinite(end) && Number.isInteger(raw.endWord) && words[raw.endWord]) {
-      end = Number(words[raw.endWord].e);
+    if (!Number.isFinite(end) && Number.isInteger(ew) && words[ew]) {
+      end = Number(words[ew].e);
     }
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
     const key = `${raw.speaker}|${start.toFixed(3)}|${end.toFixed(3)}`;

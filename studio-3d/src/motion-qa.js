@@ -113,3 +113,35 @@ export function auditActorFurniturePenetration(
     issues,
   };
 }
+
+/**
+ * Audit minimum XZ separation between active actors in the same cut so characters do not merge at [0,0,0].
+ */
+export function auditActorOverlap(actorsList = [], { minWarnM = 0.42, minErrM = 0.28 } = {}) {
+  const overlaps = [];
+  const issues = [];
+  for (let i = 0; i < actorsList.length; i++) {
+    const a = actorsList[i];
+    if (!a?.pos || a.pos.length < 3) continue;
+    for (let j = i + 1; j < actorsList.length; j++) {
+      const b = actorsList[j];
+      if (!b?.pos || b.pos.length < 3) continue;
+      if (Math.abs((a.pos[1] ?? 0) - (b.pos[1] ?? 0)) > 1.2) continue;
+      const dist = round(Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]), 3);
+      if (dist < minWarnM) {
+        const severity = dist < minErrM ? 'error' : 'warning';
+        overlaps.push({ a: a.id, b: b.id, distM: dist, severity });
+        issues.push({
+          code: 'ACTOR_ACTOR_OVERLAP',
+          severity,
+          detail: `${a.id} & ${b.id} only ${Math.round(dist * 100)}cm apart`,
+        });
+      }
+    }
+  }
+  return {
+    ok: !issues.some((i) => i.severity === 'error'),
+    overlaps,
+    issues,
+  };
+}

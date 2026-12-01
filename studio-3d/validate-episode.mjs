@@ -5,6 +5,10 @@ import { validateSpeedEnvelope } from './src/speed-envelope.js';
 
 function routePoint(input, room, context) {
   if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
+  if (typeof input === 'string') {
+    const anchor = (room.items || []).find((item) => item.id === input);
+    if (anchor) return [anchor.centerX, anchor.centerZ];
+  }
   if (input && typeof input === 'object' && typeof input.anchor === 'string') {
     const anchor = (room.items || []).find((item) => item.id === input.anchor);
     const offset = input.offset || [0, 0];
@@ -16,10 +20,38 @@ function routePoint(input, room, context) {
 }
 
 function prepareWalkRoute(motion, target, room, context) {
-  if (motion.action !== 'walk_to' || !motion.walkTo) return;
+  if (!motion.walkTo || (motion.action && motion.action !== 'walk_to')) return;
+  if (!motion.action) target.action = 'walk_to';
   const from = routePoint(motion.from || [motion.pos?.[0] ?? 0, motion.pos?.[2] ?? 0], room, context);
   const to = routePoint(motion.walkTo, room, context);
-  target.route = findNavRoute(room, from, to);
+  let route = findNavRoute(room, from, to);
+  if (!route.length && typeof motion.walkTo === 'string') {
+    const anchor = (room.items || []).find((item) => item.id === motion.walkTo);
+    if (anchor) {
+      const minX = anchor.worldMinX ?? anchor.fp?.minX ?? (anchor.centerX - 0.4);
+      const maxX = anchor.worldMaxX ?? anchor.fp?.maxX ?? (anchor.centerX + 0.4);
+      const minZ = anchor.worldMinZ ?? anchor.fp?.minZ ?? (anchor.centerZ - 0.4);
+      const maxZ = anchor.worldMaxZ ?? anchor.fp?.maxZ ?? (anchor.centerZ + 0.4);
+      const cx = anchor.centerX;
+      const cz = anchor.centerZ;
+      const pad = 0.35;
+      const perimeter = [
+        [cx, maxZ + pad],
+        [cx, minZ - pad],
+        [maxX + pad, cz],
+        [minX - pad, cz],
+        [maxX + pad, maxZ + pad],
+        [minX - pad, maxZ + pad],
+        [maxX + pad, minZ - pad],
+        [minX - pad, minZ - pad],
+      ];
+      for (const cand of perimeter) {
+        route = findNavRoute(room, from, cand);
+        if (route.length) break;
+      }
+    }
+  }
+  target.route = route;
   if (!target.route.length) throw new Error(`${context}: no clear route to the destination`);
 }
 
