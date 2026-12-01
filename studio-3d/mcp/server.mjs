@@ -1883,19 +1883,39 @@ async function handleTool(name, args = {}) {
     const openaiBase = (process.env.WHATIF_REVIEW_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
 
+    // Downscale & JPEG-encode review PNGs so Vision APIs respond well within the 120s MCP timeout
+    const encodeVisionImage = async (filePath, maxWidth = 1280) => {
+      try {
+        const { stdout } = await execFileAsync(
+          'ffmpeg',
+          ['-y', '-loglevel', 'error', '-i', filePath, '-vf', `scale='min(${maxWidth},iw)':-2`, '-q:v', '6', '-f', 'mjpeg', 'pipe:1'],
+          { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 8000 }
+        );
+        if (stdout && stdout.length > 0) {
+          return { mimeType: 'image/jpeg', data: stdout.toString('base64') };
+        }
+      } catch {
+        // Fallback to original PNG if ffmpeg fails
+      }
+      return { mimeType: 'image/png', data: fs.readFileSync(filePath).toString('base64') };
+    };
+
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
+        const boardImg = await encodeVisionImage(boardPath, 1280);
         const parts = [
           {
             text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
           },
-          { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
+          { inlineData: { mimeType: boardImg.mimeType, data: boardImg.data } },
         ];
         if (fs.existsSync(motionStripsPath)) {
-          parts.push({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(motionStripsPath).toString('base64') } });
+          const msImg = await encodeVisionImage(motionStripsPath, 1024);
+          parts.push({ inlineData: { mimeType: msImg.mimeType, data: msImg.data } });
         }
         if (fs.existsSync(blockingMapPath)) {
-          parts.push({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(blockingMapPath).toString('base64') } });
+          const bmImg = await encodeVisionImage(blockingMapPath, 1024);
+          parts.push({ inlineData: { mimeType: bmImg.mimeType, data: bmImg.data } });
         }
         const gResp = await fetchJson(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -1910,7 +1930,7 @@ async function handleTool(name, args = {}) {
               },
             }),
           },
-          90000
+          60000
         );
         const rawTxt = gResp?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         recordVisionReview(parseVisionJson(rawTxt));
@@ -1920,16 +1940,19 @@ async function handleTool(name, args = {}) {
     } else if ((prefProvider === 'openai' || (!prefProvider && !geminiKey && openaiKey)) && openaiKey) {
       const promptText = `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
       const callOpenAiVision = async (includeExtras, timeoutMs) => {
+        const boardImg = await encodeVisionImage(boardPath, 1280);
         const content = [
           { type: 'text', text: promptText },
-          { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}`, detail: 'high' } },
+          { type: 'image_url', image_url: { url: `data:${boardImg.mimeType};base64,${boardImg.data}`, detail: 'high' } },
         ];
         if (includeExtras) {
           if (fs.existsSync(motionStripsPath)) {
-            content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}`, detail: 'low' } });
+            const msImg = await encodeVisionImage(motionStripsPath, 1024);
+            content.push({ type: 'image_url', image_url: { url: `data:${msImg.mimeType};base64,${msImg.data}`, detail: 'low' } });
           }
           if (fs.existsSync(blockingMapPath)) {
-            content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(blockingMapPath).toString('base64')}`, detail: 'low' } });
+            const bmImg = await encodeVisionImage(blockingMapPath, 1024);
+            content.push({ type: 'image_url', image_url: { url: `data:${bmImg.mimeType};base64,${bmImg.data}`, detail: 'low' } });
           }
         }
         const oResp = await fetchJson(
@@ -1950,10 +1973,10 @@ async function handleTool(name, args = {}) {
       };
       try {
         try {
-          recordVisionReview(await callOpenAiVision(true, 90000));
+          recordVisionReview(await callOpenAiVision(true, 50000));
         } catch (firstErr) {
-          // Fallback to board.png only if multi-image payload timed out or failed
-          recordVisionReview(await callOpenAiVision(false, 60000));
+          // Fallback to board.png only if multi-image payload timed out or failed (total <=95s < 120s MCP limit)
+          recordVisionReview(await callOpenAiVision(false, 45000));
           warnings.push(`VISION_REVIEW_FALLBACK_BOARD_ONLY: ${String(firstErr.message || firstErr).slice(0, 80)}`);
         }
       } catch (err) {
