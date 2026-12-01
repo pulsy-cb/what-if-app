@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createOutlineComposer } from './stylize-25d.js';
-import { buildRoomInstance, applyRoomLighting, setRigPartAdditive } from './room-builder.js';
+import { buildRoomInstance, applyRoomLighting, applyCutPracticalLights, setRigPartAdditive } from './room-builder.js';
 import { createSetPiece } from './episode-set-pieces.js';
 import { handoverTrack } from './handover-track.js';
 import { sampleNavRoute } from './nav-route.js';
@@ -709,11 +709,16 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
 
   // 2. Room lighting
-  let nightMix = 0;
+  let nightMix = 1.0;
   if (cut.lighting === 'night') {
     nightMix = cut.nightRampSec ? Math.min(1, localT / cut.nightRampSec) : (cut.nightMix ?? 1.0);
   }
-  applyRoomLighting(inst, cut.lighting || 'day', nightMix);
+  applyRoomLighting(inst, cut.lighting || 'day', nightMix, {
+    renderer,
+    baseExposure: EPISODE.exposure ?? 1.05,
+    override: cut.lightingOverride || null,
+    tSec,
+  });
 
   // 3. Rigged props (e.g. doors, laptop lids)
   for (const report of DESK_REPORTS.values()) report.visible = false;
@@ -995,6 +1000,43 @@ function evaluateEpisodeAtFrame(frameIdx) {
     }
   }
 
+  // 5b2. Practical cut lights (spot / point with actor/prop tracking & deterministic flicker)
+  const resolveLightPos = (p) => {
+    if (Array.isArray(p) && p.length >= 3) return p;
+    if (p && typeof p === 'object' && p.actor && ACTORS[p.actor]) {
+      const actor = ACTORS[p.actor];
+      actor.vrm.scene.updateMatrixWorld(true);
+      const head = getHeadWorld(actor);
+      const fwd = getForwardWorld(actor);
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+      const off = p.offset || [0, -0.1, 0.32];
+      const world = head.clone()
+        .add(right.multiplyScalar(Number(off[0]) || 0))
+        .add(new THREE.Vector3(0, Number(off[1]) || 0, 0))
+        .add(fwd.multiplyScalar(Number(off[2]) || 0));
+      return [world.x, world.y, world.z];
+    }
+    return [0, 1.6, 0];
+  };
+  const resolveLightAim = (a) => {
+    if (Array.isArray(a) && a.length >= 3) return a;
+    if (typeof a === 'string') {
+      if (ACTORS[a]) {
+        const h = getHeadWorld(ACTORS[a]);
+        return [h.x, h.y, h.z];
+      }
+      if (inst.byId?.[a]) {
+        const it = inst.byId[a];
+        return [it.centerX, (it.worldMinY + it.worldMaxY) * 0.5, it.centerZ];
+      }
+    }
+    return [0, 1.2, 0];
+  };
+  applyCutPracticalLights(inst, cut.lights || [], tSec, {
+    resolvePos: resolveLightPos,
+    resolveAim: resolveLightAim,
+  });
+
   // Apply camera after actors are posed so preset framing ("close", "ots", etc.) tracks real head/body pos
   const activeCamSpec = applyCameraForCut(cut, u, tSec, inst, baseSpecs);
 
@@ -1039,7 +1081,12 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
   const fps = EPISODE.fps || 30;
   const cutDur = Math.max(1e-4, parentCut.endSec - parentCut.startSec);
 
-  applyRoomLighting(inst, pipSpec.lighting || 'day', pipSpec.nightMix ?? 0);
+  applyRoomLighting(inst, pipSpec.lighting || 'day', pipSpec.nightMix ?? 1.0, {
+    renderer,
+    baseExposure: EPISODE.exposure ?? 1.05,
+    override: pipSpec.lightingOverride || null,
+    tSec: tSecPre,
+  });
 
   detachAllActors();
   const baseSpecs = pipSpec.actors || [];

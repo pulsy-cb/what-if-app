@@ -111,3 +111,9 @@ When a script involves walking, sitting, grasping props on tables, or handovers 
 - **Multi-subject framing (`camera.subjects`)**: array of `>= 2` actor/prop IDs on a preset camera to automatically pull back and center all subjects in frame.
 - **Body-hold auto-reframing (`camera.holdBody`)**: keeps posed joints inside the frame (auto-enabled on `rail`/`followActor` with a target actor; set `holdBody: true` on any cut where an actor crouches or reaches high).
 - **Transactional undo (`studio3d_undo_edit`)**: reverts the latest (or `editId`) `studio3d_edit_shot` if a camera or acting tweak worsens QA.
+
+## Wave-2b Cinema Lighting & Practical Lights
+
+- **9 lighting presets (`cut.lighting`)**: `day`, `afternoon`, `overcast`, `golden` (low raking sun), `dusk` (twilight backlight), `night`, `interior`, `stage` (theatrical spot), `storm` (with lightning key flicker). Each moves the 3D key light, adjusts exposure, and enables depth fog where appropriate.
+- **Per-cut lighting overrides (`cut.lightingOverride`)**: optional `{ exposure, keyPos, keyIntensity, keyColor, fogEnabled, fogNear, fogFar, fogColor }`.
+- **Animated practical lights (`cut.lights`, max 6 per cut)**: `{ type: 'point'|'spot', pos: [x,y,z] | { actor, offset?: [right, up, fwd] }, aimAt?: [x,y,z] | actorId | propId, color?, altColor?, intensity?, distance?, angle?, penumbra?, flicker?: 'candle'|'neon'|'phone'|'police'|'lightning'|0..1, onAtSec?, offAtSec? }`.

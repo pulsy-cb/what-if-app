@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { stylizePolyfork25D, buildRoomShell, addContactShadow } from './stylize-25d.js';
 import { FACTORIES as EPISODE_FACTORIES } from './factories-episode.js';
+import { resolveLightingRecipe, evalLightFlicker } from './cinema-lighting.js';
 
 export function captureRigRestTransforms(root) {
   root.traverse((o) => {
@@ -121,83 +122,134 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   }
 
   const byId = Object.fromEntries(roomData.items.map((it) => [it.id, it]));
-  return { scene, hemi, key, rim, fill, shell, refs, byId, occluders, nightLights, lampGlowMeshes, data: roomData };
+  return { scene, hemi, key, rim, fill, shell, refs, byId, occluders, nightLights, lampGlowMeshes, cutLightPool: [], data: roomData };
 }
 
-export function applyRoomLighting(inst, lightingMode = 'day', nightMix = 0) {
+export function applyRoomLighting(inst, lightingMode = 'day', nightMix = 1, { renderer = null, baseExposure = 1.05, override = null, tSec = 0 } = {}) {
   const glass = inst.shell.getObjectByName('windowGlass');
   const skyDome = inst.shell.getObjectByName('skyDome');
   const isExt = inst.data?.shell?.type === 'exterior';
+  const r = resolveLightingRecipe(lightingMode, { nightMix, isExterior: isExt, override });
+
   if (skyDome?.material?.uniforms) {
     const u = skyDome.material.uniforms;
-    if (lightingMode === 'day') {
-      u.uHorizon.value.setHex(0xd7ecfc);
-      u.uMid.value.setHex(0x9fd4f8);
-      u.uZenith.value.setHex(0x5ea5e6);
-    } else if (lightingMode === 'afternoon') {
-      u.uHorizon.value.setHex(0xfde3bd);
-      u.uMid.value.setHex(0xf4b686);
-      u.uZenith.value.setHex(0x7c97cf);
-    } else {
-      const nm = Math.max(0, Math.min(1, nightMix));
-      u.uHorizon.value.copy(new THREE.Color(0xfde3bd).lerp(new THREE.Color(0x283868), nm));
-      u.uMid.value.copy(new THREE.Color(0xf4b686).lerp(new THREE.Color(0x162248), nm));
-      u.uZenith.value.copy(new THREE.Color(0x7c97cf).lerp(new THREE.Color(0x090f24), nm));
-    }
+    u.uHorizon.value.setHex(r.sky.horizon);
+    u.uMid.value.setHex(r.sky.mid);
+    u.uZenith.value.setHex(r.sky.zenith);
   }
-  if (lightingMode === 'day') {
-    inst.scene.background.setHex(isExt ? 0x9fd4f8 : 0xe6f4fc);
-    inst.hemi.color.setHex(0xffffff);
-    inst.hemi.groundColor.setHex(0xd4ccc0);
-    inst.hemi.intensity = 1.05;
-    inst.key.color.setHex(0xfff8ee);
-    inst.key.intensity = 1.45;
-    inst.rim.color.setHex(0xdfeaff);
-    inst.rim.intensity = 0.48;
-    if (inst.fill) { inst.fill.color.setHex(0xf6f8ff); inst.fill.intensity = 0.42; }
-    if (glass) glass.material.color.setHex(0xccecff);
-    inst.nightLights.forEach((n) => (n.light.intensity = 0));
-    inst.lampGlowMeshes.forEach((m) => {
-      if (m.material && !Array.isArray(m.material)) {
-        m.material.emissive.setHex(0x000000);
-        m.material.emissiveIntensity = 0;
-      }
-    });
-  } else if (lightingMode === 'afternoon') {
-    inst.scene.background.setHex(0xf8f0e2);
-    inst.hemi.color.setHex(0xfffbf4);
-    inst.hemi.groundColor.setHex(0xd4c7b8);
-    inst.hemi.intensity = 1.02;
-    inst.key.color.setHex(0xfff0d8);
-    inst.key.intensity = 1.40;
-    inst.rim.color.setHex(0xdce8ff);
-    inst.rim.intensity = 0.46;
-    if (inst.fill) { inst.fill.color.setHex(0xfff5e8); inst.fill.intensity = 0.40; }
-    if (glass) glass.material.color.setHex(0xffebd0);
-    inst.nightLights.forEach((n) => (n.light.intensity = 0));
-    inst.lampGlowMeshes.forEach((m) => {
-      if (m.material && !Array.isArray(m.material)) {
-        m.material.emissive.setHex(0x000000);
-        m.material.emissiveIntensity = 0;
-      }
-    });
+
+  inst.scene.background.setHex(r.bg);
+  inst.hemi.color.setHex(r.hemi.sky);
+  inst.hemi.groundColor.setHex(r.hemi.ground);
+  inst.hemi.intensity = r.hemi.intensity;
+
+  inst.key.position.set(r.key.pos[0], r.key.pos[1], r.key.pos[2]);
+  inst.key.color.setHex(r.key.color);
+  let keyInt = r.key.intensity;
+  if (r.lightning) {
+    keyInt *= evalLightFlicker('lightning', tSec).mul;
+  }
+  inst.key.intensity = keyInt;
+
+  inst.rim.color.setHex(r.rim.color);
+  inst.rim.intensity = r.rim.intensity;
+  if (inst.fill) {
+    inst.fill.color.setHex(r.fill.color);
+    inst.fill.intensity = r.fill.intensity;
+  }
+  if (glass) glass.material.color.setHex(r.glass);
+
+  if (r.fog.enabled) {
+    if (inst.scene.fog && inst.scene.fog.isFog) {
+      inst.scene.fog.color.setHex(r.fog.color);
+      inst.scene.fog.near = r.fog.near;
+      inst.scene.fog.far = r.fog.far;
+    } else {
+      inst.scene.fog = new THREE.Fog(r.fog.color, r.fog.near, r.fog.far);
+    }
   } else {
-    const nm = Math.max(0, Math.min(1, nightMix));
-    inst.scene.background.copy(new THREE.Color(0xf8f0e2).lerp(new THREE.Color(0x1a2648), nm));
-    inst.hemi.color.copy(new THREE.Color(0xfffbf4).lerp(new THREE.Color(0x92ace6), nm));
-    inst.hemi.groundColor.copy(new THREE.Color(0xd4c7b8).lerp(new THREE.Color(0x455175), nm));
-    inst.hemi.intensity = 1.02 - 0.34 * nm;
-    inst.key.color.copy(new THREE.Color(0xfff0d8).lerp(new THREE.Color(0xb6d0ff), nm));
-    inst.key.intensity = 1.40 - 0.78 * nm;
-    inst.rim.intensity = 0.46 - 0.04 * nm;
-    if (inst.fill) { inst.fill.color.setHex(0xd8e4ff); inst.fill.intensity = 0.40 - 0.10 * nm; }
-    if (glass) glass.material.color.copy(new THREE.Color(0xffebd0).lerp(new THREE.Color(0x243a6b), nm));
-    inst.nightLights.forEach((n) => (n.light.intensity = nm * n.target));
-    inst.lampGlowMeshes.forEach((m) => {
-      if (m.material && !Array.isArray(m.material)) {
-        m.material.emissive.setHex(0xffd296);
-        m.material.emissiveIntensity = 0.45 * nm;
-      }
+    inst.scene.fog = null;
+  }
+
+  const nStrength = r.nightLightsStrength || 0;
+  inst.nightLights.forEach((n) => (n.light.intensity = nStrength * n.target));
+  inst.lampGlowMeshes.forEach((m) => {
+    if (m.material && !Array.isArray(m.material)) {
+      m.material.emissive.setHex(nStrength > 0.01 ? 0xffd296 : 0x000000);
+      m.material.emissiveIntensity = 0.45 * nStrength;
+    }
+  });
+
+  if (renderer) {
+    renderer.toneMappingExposure = r.exposure * (baseExposure / 1.05);
+  }
+}
+
+export function applyCutPracticalLights(inst, cutLights = [], tSec = 0, { resolvePos = null, resolveAim = null } = {}) {
+  const pool = inst.cutLightPool || (inst.cutLightPool = []);
+  for (const slot of pool) {
+    slot.point.intensity = 0;
+    slot.point.visible = false;
+    slot.spot.intensity = 0;
+    slot.spot.visible = false;
+  }
+  if (!Array.isArray(cutLights) || !cutLights.length) return;
+
+  const list = cutLights.slice(0, 6);
+  for (let i = 0; i < list.length; i++) {
+    const spec = list[i];
+    if (!spec) continue;
+    let slot = pool[i];
+    if (!slot) {
+      const point = new THREE.PointLight(0xffdfb8, 0, 6, 1.5);
+      const spot = new THREE.SpotLight(0xffdfb8, 0, 10, Math.PI / 5, 0.45, 1.4);
+      const spotTarget = new THREE.Object3D();
+      point.visible = false;
+      spot.visible = false;
+      spot.target = spotTarget;
+      inst.scene.add(point, spot, spotTarget);
+      slot = { point, spot, spotTarget };
+      pool.push(slot);
+    }
+
+    const pos = resolvePos ? resolvePos(spec.pos) : (Array.isArray(spec.pos) ? spec.pos : [0, 1.6, 0]);
+    if (!pos) continue;
+
+    const { mul, useAltColor } = evalLightFlicker(spec.flicker, tSec, {
+      seed: i * 1.73,
+      onAtSec: spec.onAtSec,
+      offAtSec: spec.offAtSec,
+      fadeSec: spec.fadeSec ?? 0.08,
     });
+    const baseInt = Number.isFinite(Number(spec.intensity)) ? Number(spec.intensity) : 1.6;
+    const finalInt = baseInt * mul;
+    if (finalInt <= 0.001) continue;
+
+    const colorStr = useAltColor && spec.altColor ? spec.altColor : (spec.color || '#ffdfb8');
+    const dist = Number.isFinite(Number(spec.distance)) ? Number(spec.distance) : 6.0;
+    const decay = Number.isFinite(Number(spec.decay)) ? Number(spec.decay) : 1.45;
+
+    if (spec.type === 'spot') {
+      slot.spot.visible = true;
+      slot.spot.color.set(colorStr);
+      slot.spot.intensity = finalInt;
+      slot.spot.distance = dist;
+      slot.spot.decay = decay;
+      slot.spot.angle = Number.isFinite(Number(spec.angle)) ? Number(spec.angle) : Math.PI / 5;
+      slot.spot.penumbra = Number.isFinite(Number(spec.penumbra)) ? Number(spec.penumbra) : 0.45;
+      slot.spot.position.set(pos[0], pos[1], pos[2]);
+      const aim = resolveAim ? resolveAim(spec.aimAt) : (Array.isArray(spec.aimAt) ? spec.aimAt : [0, 1.2, 0]);
+      if (aim) {
+        slot.spotTarget.position.set(aim[0], aim[1], aim[2]);
+        slot.spotTarget.updateMatrixWorld(true);
+      }
+    } else {
+      slot.point.visible = true;
+      slot.point.color.set(colorStr);
+      slot.point.intensity = finalInt;
+      slot.point.distance = dist;
+      slot.point.decay = decay;
+      slot.point.position.set(pos[0], pos[1], pos[2]);
+    }
   }
 }

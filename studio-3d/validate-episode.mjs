@@ -122,6 +122,27 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
         }
       }
     }
+    if (cut.lights !== undefined) {
+      if (!Array.isArray(cut.lights) || cut.lights.length > 6) {
+        throw new Error(`${context}: cut.lights must be an array of at most 6 lights`);
+      }
+      for (const lt of cut.lights) {
+        if (lt.type !== undefined && lt.type !== 'point' && lt.type !== 'spot') {
+          throw new Error(`${context}: cut.lights type must be "point" or "spot"`);
+        }
+        const validVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+        const validPos = validVec3(lt.pos) || (lt.pos && typeof lt.pos === 'object' && active.has(lt.pos.actor));
+        if (!validPos) {
+          throw new Error(`${context}: invalid cut.lights pos`);
+        }
+        if (lt.aimAt !== undefined) {
+          const validAim = validVec3(lt.aimAt) || (typeof lt.aimAt === 'string' && (active.has(lt.aimAt) || roomProps.has(lt.aimAt)));
+          if (!validAim) {
+            throw new Error(`${context}: invalid cut.lights aimAt "${lt.aimAt}"`);
+          }
+        }
+      }
+    }
     if (cut.handover) {
       const { transfer } = handoverTrack(ep.cuts, cut);
       validateBeat(transfer, context, words);

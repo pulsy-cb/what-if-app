@@ -1,4 +1,5 @@
 // Pure Real-Pixel Lighting, Exposure & Subject-Contrast QA (browser-safe, no Node builtins)
+import { isLowKeyLighting } from './cinema-lighting.js';
 
 const round = (v, digits = 3) => Number(Number(v).toFixed(digits));
 const luma255 = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -130,7 +131,7 @@ export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2
       severity: 'error',
       detail: `meanLuma=${stats.meanLuma} crushed=${stats.crushedPct}%`,
     });
-  } else if (lighting !== 'night' && stats.meanLuma < 0.20) {
+  } else if (!isLowKeyLighting(lighting) && stats.meanLuma < 0.20) {
     issues.push({
       code: 'TOO_DARK',
       severity: 'warning',
