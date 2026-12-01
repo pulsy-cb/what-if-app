@@ -36,6 +36,20 @@ test('D1: buildQaFixHint and collectCutFixHints produce deduplicated actionable 
   assert.equal(hints.length, 5);
   assert.ok(hints.every((line) => line.startsWith('[C04] ')));
   assert.ok(hints.some((line) => line.includes('desk_1')));
+
+  for (const code of [
+    'SUBJECT_AT_EDGE',
+    'SUBJECT_NOT_IN_FRAME',
+    'SUBJECT_TOO_SMALL',
+    'SEEN_FROM_BEHIND',
+    'CAMERA_OUT_OF_BOUNDS',
+    'CAMERA_IN_GEOMETRY',
+    'CAMERA_BELOW_FLOOR',
+    'CAMERA_ROLL',
+  ]) {
+    const res = buildQaFixHint({ code }, { cutId: 'C01' });
+    assert.ok(res && res.hint.length > 10, `Expected fixHint for ${code}`);
+  }
 });
 
 test('D2: evalSpeedEnvelope is monotonic, deterministic, and validateSpeedEnvelope enforces bounds', () => {

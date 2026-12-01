@@ -67,6 +67,30 @@ export function buildQaFixHint(issue, context = {}) {
     case 'HEAD_CROPPED':
       hint = 'Lower camera.lensMm (wider angle), step camera.from back, or set camera.holdBody: true to keep full headroom inside frame.';
       break;
+    case 'SUBJECT_AT_EDGE':
+      hint = 'Recenter camera.target on the subject or set camera.holdBody: true (or widen camera.lensMm) so the subject is not near the frame edge.';
+      break;
+    case 'SUBJECT_NOT_IN_FRAME':
+      hint = 'Aim camera.from.target or camera.on at the subject, or use camera.subjects / camera.holdBody: true to keep them inside frame.';
+      break;
+    case 'SUBJECT_TOO_SMALL':
+      hint = 'Move the camera closer or switch to a tighter lens (camera.lensMm: 50-85mm / lower fov) so the subject fills more of the frame.';
+      break;
+    case 'SEEN_FROM_BEHIND':
+      hint = 'Rotate the actor yaw toward the camera (or use faceActor) or move the camera to the front 3/4 side.';
+      break;
+    case 'CAMERA_OUT_OF_BOUNDS':
+      hint = 'Move camera.from.pos inside the room bounds or use a preset camera (medium/wide/close) that clamps inside walls.';
+      break;
+    case 'CAMERA_IN_GEOMETRY':
+      hint = 'Offset camera.from.pos clear of walls and furniture, or switch to a preset camera.';
+      break;
+    case 'CAMERA_BELOW_FLOOR':
+      hint = 'Raise camera.from.pos[1] above 0.35m so the camera stays cleanly above the floor.';
+      break;
+    case 'CAMERA_ROLL':
+      hint = 'Keep camera.tilt within ±10 degrees unless an intentional Dutch angle is required.';
+      break;
     case 'AXIS_JUMP_180':
       hint = 'Keep camera.side on the same side of the actor-to-actor axis as the previous cut, or insert a neutral establishing/insert cut.';
       break;
