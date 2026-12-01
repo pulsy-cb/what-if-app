@@ -1,5 +1,6 @@
 // Pure Declarative JSON Procedural Prop Recipe Engine (zero eval, browser & Node Three.js safe)
 import * as THREE from 'three';
+import { resolvePropPreset } from './prop-presets.js';
 
 export const PROP_SHAPES = Object.freeze([
   'box',
@@ -47,7 +48,10 @@ function readColor(val, fallback = '#cbd5e1', label = 'color') {
 /**
  * Validate a procedural prop JSON recipe and expand `repeat` and `mirror` directives.
  */
-export function validatePropRecipe(recipe) {
+export function validatePropRecipe(rawRecipe) {
+  const recipe = (typeof rawRecipe === 'string' || (rawRecipe && typeof rawRecipe === 'object' && !Array.isArray(rawRecipe) && typeof rawRecipe.preset === 'string' && !Array.isArray(rawRecipe.parts)))
+    ? resolvePropPreset(rawRecipe)
+    : rawRecipe;
   if (!recipe || typeof recipe !== 'object' || Array.isArray(recipe)) {
     throw new Error('Prop recipe must be an object');
   }

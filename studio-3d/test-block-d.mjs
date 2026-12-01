@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as THREE from 'three';
+
+import { buildQaFixHint, collectCutFixHints } from './src/qa-hints.js';
+import { evalSpeedEnvelope, validateSpeedEnvelope } from './src/speed-envelope.js';
+import { buildBlockingRoomLayouts } from './src/blocking-diagram.js';
+import { PROP_PRESETS, resolvePropPreset } from './src/prop-presets.js';
+import { validatePropRecipe, createPropFromRecipe } from './src/prop-recipe.js';
+import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from './src/prop-library.mjs';
+import { compileRoom } from './src/layout-solver.js';
+import { validateEpisodeTimeline } from './validate-episode.mjs';
+
+test('D1: buildQaFixHint and collectCutFixHints produce deduplicated actionable hints', () => {
+  const h1 = buildQaFixHint({ code: 'HEAD_OCCLUDED', blockers: ['lamp_1'] }, { cutId: 'C02' });
+  assert.equal(h1.code, 'HEAD_OCCLUDED');
+  assert.equal(h1.cutId, 'C02');
+  assert.match(h1.hint, /lamp_1/);
+
+  const h2 = buildQaFixHint('AXIS_JUMP_180 (C02 -> C03): crossed');
+  assert.equal(h2.code, 'AXIS_JUMP_180');
+  assert.match(h2.hint, /camera\.side/i);
+
+  const hints = collectCutFixHints([
+    { code: 'TOO_DARK', severity: 'error' },
+    { code: 'TOO_DARK', severity: 'warning' },
+    { code: 'CLIPPED_HIGHLIGHTS', severity: 'warning' },
+    { code: 'IK_REACH_GAP', actorId: 'hero', severity: 'error' },
+    { code: 'FOOT_FLOATING', actorId: 'hero', severity: 'warning' },
+    { code: 'ACTOR_PROP_PENETRATION', propId: 'desk_1', severity: 'error' },
+  ], { cutId: 'C04' });
+
+  assert.equal(hints.length, 5);
+  assert.ok(hints.every((line) => line.startsWith('[C04] ')));
+  assert.ok(hints.some((line) => line.includes('desk_1')));
+});
+
+test('D2: evalSpeedEnvelope is monotonic, deterministic, and validateSpeedEnvelope enforces bounds', () => {
+  const id = evalSpeedEnvelope(null, 1.5, 3.0);
+  assert.equal(id.active, false);
+  assert.equal(id.speedScale, 1.0);
+  assert.equal(id.warpedLocalT, 1.5);
+  assert.equal(id.warpedU, 0.5);
+
+  const env = { fromSec: 0.8, toSec: 2.0, scale: 0.25, rampSec: 0.1 };
+  const s0 = evalSpeedEnvelope(env, 0.0, 3.0);
+  const sMid = evalSpeedEnvelope(env, 1.4, 3.0);
+  const sEnd = evalSpeedEnvelope(env, 3.0, 3.0);
+
+  assert.equal(s0.active, true);
+  assert.equal(s0.warpedU, 0);
+  assert.ok(sMid.speedScale < 0.35, `Expected slow-mo scale near 0.25, got ${sMid.speedScale}`);
+  assert.ok(sMid.warpedLocalT > s0.warpedLocalT && sMid.warpedLocalT < sEnd.warpedLocalT);
+  assert.ok(sEnd.warpedDur < 3.0, `Expected warpedDur < 3.0, got ${sEnd.warpedDur}`);
+  assert.equal(sEnd.warpedU, 1);
+
+  // Random-order determinism
+  assert.deepEqual(evalSpeedEnvelope(env, 1.4, 3.0), sMid);
+
+  assert.throws(() => validateSpeedEnvelope({ fromSec: 0, toSec: 1, scale: 0.01 }, 3.0), /scale/);
+  assert.throws(() => validateSpeedEnvelope({ fromSec: 2, toSec: 1, scale: 0.5 }, 3.0), /toSec > fromSec/);
+
+  const ep = {
+    durationSec: 2.0,
+    fps: 30,
+    cuts: [
+      {
+        id: 'C01',
+        startSec: 0,
+        endSec: 2.0,
+        room: 'studio',
+        speedEnvelope: { fromFrac: 0.25, toFrac: 0.75, scale: 0.3, rampSec: 0.1 },
+        actors: [{ id: 'hero', pos: [0, 0, 0] }],
+      },
+    ],
+  };
+  const scenes = { studio: { items: [] } };
+  validateEpisodeTimeline(ep, scenes, [], new Set(['hero']));
+});
+
+test('D3: buildBlockingRoomLayouts groups cuts, furniture bounds, camera frustum & actor yaw', () => {
+  const episode = {
+    cuts: [
+      { id: 'C01', room: 'office', actors: [{ id: 'hero', pos: [0, 0, 0.5], yaw: 0.4 }] },
+      { id: 'C02', room: 'office', actors: [{ id: 'mom', pos: [-1, 0, -0.5], yaw: -0.5 }] },
+    ],
+  };
+  const scenesData = {
+    office: {
+      size: [6, 5],
+      shell: { type: 'interior' },
+      items: [
+        { id: 'floor', isFloorFlat: true },
+        { id: 'desk_1', role: 'desk', centerX: 0, centerZ: -1, worldMinX: -0.7, worldMaxX: 0.7, worldMinZ: -1.4, worldMaxZ: -0.6 },
+      ],
+    },
+  };
+  const snapshots = [
+    { cutId: 'C01', room: 'office', cameraPos: [1.2, 1.5, 2.2], cameraTarget: [0, 1.2, 0.5], fovDeg: 42, actors: [{ id: 'hero', pos: [0, 0, 0.5], yaw: 0.4 }] },
+  ];
+
+  const diagram = buildBlockingRoomLayouts(episode, scenesData, snapshots);
+  assert.equal(diagram.rooms.length, 1);
+  assert.equal(diagram.rooms[0].furniture.length, 1);
+  assert.equal(diagram.rooms[0].furniture[0].id, 'desk_1');
+  assert.equal(diagram.rooms[0].cuts.length, 2);
+  assert.equal(diagram.rooms[0].cuts[0].camera.fovDeg, 42);
+  assert.equal(diagram.rooms[0].cuts[1].actors[0].id, 'mom');
+});
+
+test('D4: All 12 built-in prop presets build grounded Three.js meshes and custom props save/load/compile', () => {
+  const names = Object.keys(PROP_PRESETS);
+  assert.equal(names.length, 12);
+
+  for (const name of names) {
+    const validated = validatePropRecipe({ preset: name });
+    assert.ok(validated.ok && validated.partCount >= 2, `${name} should validate`);
+    const group = createPropFromRecipe({ preset: name, color: '#22c55e', accentColor: '#ef4444', scale: 1.25 });
+    const box = new THREE.Box3().setFromObject(group);
+    assert.ok(!box.isEmpty(), `${name} mesh box should be non-empty`);
+    assert.ok(Math.abs(box.min.y) < 0.02, `${name} should be grounded near y=0 (got ${box.min.y})`);
+  }
+
+  const resolved = resolvePropPreset({ preset: 'banknote', color: '#16a34a' });
+  assert.equal(resolved.parts[0].color, '#16a34a');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'props3d-'));
+  try {
+    const saved = savePropRecipe('gold_coin', {
+      parts: [{ shape: 'cylinder', size: [0.04, 0.006, 0.04], color: '#facc15', metalness: 0.9 }],
+    }, tmpDir, { description: 'Shiny coin' });
+    assert.equal(saved.ok, true);
+
+    const list = listPropsLibrary(tmpDir);
+    assert.equal(list.builtinCount, 12);
+    assert.equal(list.customCount, 1);
+
+    const loaded = loadPropRecipe({ preset: 'gold_coin', scale: 2 }, tmpDir);
+    assert.equal(loaded.parts[0].size[0], 0.08);
+
+    const inlined = inlineCustomPropsInCut({
+      id: 'C01',
+      pieces: [{ id: 'p1', kind: 'recipe', preset: 'gold_coin' }],
+    }, tmpDir);
+    assert.ok(Array.isArray(inlined.pieces[0].recipe.parts));
+
+    // Integration with layout-solver compileRoom
+    const room = compileRoom(
+      {
+        name: 'prop_test_room',
+        size: [5, 5],
+        shell: { type: 'interior' },
+        items: [
+          { id: 'desk_1', asset: 'desk', x: 0, z: -1 },
+          { id: 'case_1', asset: 'prop_recipe', params: { preset: 'briefcase', color: '#1e293b' }, onSurfaceOf: 'desk_1' },
+        ],
+      },
+      { desk: { role: 'desk', size: [1.4, 0.75, 0.7] } },
+      {
+        desk: () => new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.75, 0.7)),
+        prop_recipe: createPropFromRecipe,
+      }
+    );
+    assert.equal(room.collisions.length, 0);
+    assert.ok(room.items.some((it) => it.id === 'case_1'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

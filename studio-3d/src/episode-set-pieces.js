@@ -123,8 +123,9 @@ export function createSetPiece(spec) {
       break;
     }
     case 'recipe': {
-      if (!spec.recipe) return null;
-      group.add(createPropFromRecipe(spec.recipe));
+      const targetRecipe = spec.recipe || (spec.preset ? spec : null);
+      if (!targetRecipe) return null;
+      group.add(createPropFromRecipe(targetRecipe));
       break;
     }
     default:

@@ -1,0 +1,150 @@
+// Pure deterministic QA fix-hint generator (browser & Node safe, zero external deps)
+
+const CODE_RE = /^([A-Z][A-Z0-9_]+)/;
+const CUT_RE = /\(([A-Za-z0-9_-]+(?:\s*->\s*[A-Za-z0-9_-]+)?)\)/;
+const BLOCKER_RE = /(?:blocked by|collid(?:ing|es) with|prop[=: ]+)\s*([a-zA-Z0-9_.-]+)/i;
+
+function extractCode(issue) {
+  if (issue && typeof issue === 'object' && issue.code) {
+    return String(issue.code).trim().toUpperCase();
+  }
+  const s = String(issue || '').trim();
+  const m = s.match(CODE_RE);
+  return m ? m[1] : null;
+}
+
+function extractCutId(issue, context = {}) {
+  if (context.cutId) return String(context.cutId);
+  if (issue && typeof issue === 'object' && issue.cutId) return String(issue.cutId);
+  const s = String(issue || '');
+  const m = s.match(CUT_RE);
+  return m ? m[1] : null;
+}
+
+function extractPropId(issue, context = {}) {
+  if (context.propId) return String(context.propId);
+  if (issue && typeof issue === 'object') {
+    if (issue.propId) return String(issue.propId);
+    if (Array.isArray(issue.blockers) && issue.blockers.length) return String(issue.blockers[0]);
+  }
+  const detail = issue && typeof issue === 'object' ? String(issue.detail || '') : String(issue || '');
+  const m = detail.match(BLOCKER_RE);
+  return m ? m[1] : null;
+}
+
+function extractActorId(issue, context = {}) {
+  if (context.actorId) return String(context.actorId);
+  if (issue && typeof issue === 'object' && issue.actorId) return String(issue.actorId);
+  return null;
+}
+
+/**
+ * Build a concise, actionable 1-sentence fix instruction for a QA finding.
+ * @param {object|string} issue
+ * @param {object} [context]
+ * @returns {{ code: string, cutId: string|null, hint: string } | null}
+ */
+export function buildQaFixHint(issue, context = {}) {
+  const code = extractCode(issue);
+  if (!code) return null;
+
+  const cutId = extractCutId(issue, context);
+  const propId = extractPropId(issue, context);
+  const actorId = extractActorId(issue, context);
+  const propRef = propId ? ` "${propId}"` : '';
+  const actorRef = actorId ? ` for "${actorId}"` : '';
+
+  let hint = null;
+  switch (code) {
+    case 'HEAD_OCCLUDED':
+    case 'SUBJECT_OCCLUDED':
+    case 'SIGHTLINE_BLOCKED':
+    case 'SIGHTLINE_PARTIAL':
+      hint = propId
+        ? `Adjust camera.angle/camera.side/camera.from or move blocking prop${propRef} in the room recipe so the subject stays unobstructed.`
+        : 'Adjust camera.angle, camera.side, or camera.from (or move the blocking furniture) so the subject head and torso stay unobstructed.';
+      break;
+    case 'HEAD_CROPPED':
+      hint = 'Lower camera.lensMm (wider angle), step camera.from back, or set camera.holdBody: true to keep full headroom inside frame.';
+      break;
+    case 'AXIS_JUMP_180':
+      hint = 'Keep camera.side on the same side of the actor-to-actor axis as the previous cut, or insert a neutral establishing/insert cut.';
+      break;
+    case 'TOO_DARK':
+    case 'SUBJECT_DARK':
+    case 'EXPOSURE_FAIL':
+      hint = 'Switch to a brighter lighting preset ("interior", "day", "golden"), raise lightingOverride.exposure, or add a warm key/fill light in cut.lights aimed at the subject.';
+      break;
+    case 'CLIPPED_HIGHLIGHTS':
+      hint = 'Lower lightingOverride.exposure (around 0.85-0.95) or reduce intensity on bright cut.lights to recover blown highlights.';
+      break;
+    case 'LOW_SUBJECT_CONTRAST':
+    case 'LIGHTING_WARN':
+      hint = 'Add a contrasting rim or key light in cut.lights aimed at the subject, or shift the camera angle against a darker/lighter background wall.';
+      break;
+    case 'IK_REACH_GAP':
+      hint = `Move the actor${actorRef} closer to the IK target (<= 0.65m) or place the graspable prop nearer the table edge in interactions.graspables.`;
+      break;
+    case 'FOOT_FLOATING':
+    case 'FOOT_SINKING':
+      hint = `Enable ik: { groundFeet: true }${actorRef} or align actor pos[1] with the floor elevation.`;
+      break;
+    case 'ACTOR_PROP_PENETRATION':
+    case 'MECHANICS_FAIL':
+    case 'MECHANICS_WARN':
+      hint = propId
+        ? `Shift actor${actorRef} pos away from colliding prop${propRef} using actionAnchors/sockets, or bind seatItem/holdPropId if interacting with it.`
+        : `Shift actor${actorRef} pos away from colliding furniture using actionAnchors/sockets, or bind seatItem/holdPropId.`;
+      break;
+    case 'STATIC_LONG_CUT':
+      hint = 'Add actor.beats, camera.beats, walk_to/walk_line, or handover/duo so the long cut has visible progression.';
+      break;
+    case 'MONOTONOUS_ACTING':
+      hint = `Replace static "stand"${actorRef} with a concrete gesture, action ("seat", "phone", "walk_to", "bend_inspect"), or beats.`;
+      break;
+    case 'LIP_SYNC_LEAK':
+      hint = 'Restrict dialogueSpans strictly to on-screen spoken lines and never include voiceover narration.';
+      break;
+    case 'DUPLICATE_FRAMING':
+      hint = 'Vary camera.cam, camera.angle (low/level/high), camera.side, or camera.lensMm between consecutive cuts in the same room.';
+      break;
+    case 'FLAT_CAMERA_HEIGHT':
+      hint = 'Vary explicit camera.from.pos[1] or camera.angle across cuts (low ~0.9m, eye ~1.45m, high ~2.0m).';
+      break;
+    case 'CAMERA_STARE_OVERUSE':
+      hint = 'Replace excessive lookAt: "camera" with lookAt aimed at the conversation partner, a prop, or off-axis focal points.';
+      break;
+    case 'FLAT_FRONT_YAW':
+      hint = 'Turn standing actors to a 3/4 angle (yaw ~ ±0.4 to ±0.8 rad) or use faceActor instead of facing straight front (yaw = 0).';
+      break;
+    case 'MONOTONY_RISK':
+      hint = 'Introduce a second room or vary lighting presets/cut.lights across cuts to break visual monotony.';
+      break;
+    default:
+      return null;
+  }
+
+  return { code, cutId, hint };
+}
+
+/**
+ * Collect deduplicated, formatted fix hints for a list of QA issues.
+ * @param {Array<object|string>} issues
+ * @param {object} [context]
+ * @returns {string[]}
+ */
+export function collectCutFixHints(issues, context = {}) {
+  const seen = new Set();
+  const out = [];
+  for (const issue of issues || []) {
+    const built = buildQaFixHint(issue, context);
+    if (!built) continue;
+    const prefix = built.cutId ? `[${built.cutId}] ` : '';
+    const line = `${prefix}${built.code}: ${built.hint}`;
+    const key = `${built.cutId || ''}|${built.code}|${built.hint}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+  return out;
+}

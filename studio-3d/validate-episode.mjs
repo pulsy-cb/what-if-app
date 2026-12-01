@@ -1,6 +1,7 @@
 import { episodeActorLists, gestureAsset } from './episode-assets.mjs';
 import { handoverTrack } from './src/handover-track.js';
 import { findNavRoute } from './src/nav-route.js';
+import { validateSpeedEnvelope } from './src/speed-envelope.js';
 
 function routePoint(input, room, context) {
   if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
@@ -111,6 +112,9 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       }
     }
     for (const beat of cut.camera?.beats || []) validateBeat(beat, context, words, cut);
+    if (cut.speedEnvelope !== undefined) {
+      validateSpeedEnvelope(cut.speedEnvelope, cut.endSec - cut.startSec, context);
+    }
     const active = new Set((cut.actors || []).map((actor) => actor.id));
     if (cut.camera?.lensMm !== undefined) {
       const mm = Number(cut.camera.lensMm);

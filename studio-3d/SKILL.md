@@ -129,6 +129,12 @@ When a script involves walking, sitting, grasping props on tables, or handovers 
 ## Wave-4 Fallback Procedural Props (`prop_recipe`)
 
 - **Polyfork-first**: always prefer Polyfork kits & catalog assets first. When a specific story prop does not exist in Polyfork:
-  1. Author a declarative JSON recipe (`parts`: `box`, `cylinder` with `taper`, `sphere`/`blob`, `capsule`, `torus`/`ring`, `lathe`, `extrude`, plus `repeat` and `mirror: "x"|"z"`).
-  2. Call `studio3d_preview_prop` to inspect its 3-angle close-up (3/4, front, top).
-  3. Use `{ id: "my_prop", asset: "prop_recipe", params: recipe, onSurfaceOf: "desk" }` in rooms, or `{ id: "my_piece", kind: "recipe", recipe }` in `cut.pieces`.
+  1. Check the 12 built-in VRM-scale presets or custom saved props via `studio3d_list_props` (`envelope`, `banknote`, `key`, `dossier`, `smartphone_glow`, `flashlight`, `coffee_cup`, `gift_box`, `briefcase`, `trophy`, `warning_sign`, `medicine_bottle`) and reference them in 1 line with `{ preset: "banknote", color?: "#...", accentColor?: "#...", scale?: 1.2 }`.
+  2. Or author a declarative JSON recipe (`parts`: `box`, `cylinder` with `taper`, `sphere`/`blob`, `capsule`, `torus`/`ring`, `lathe`, `extrude`, plus `repeat` and `mirror: "x"|"z"`), inspect it via `studio3d_preview_prop`, and optionally save it for reuse via `studio3d_save_prop`.
+  3. Use `{ id: "my_prop", asset: "prop_recipe", params: recipeOrPreset, onSurfaceOf: "desk" }` in rooms, or `{ id: "my_piece", kind: "recipe", preset: "key" }` / `{ id: "my_piece", kind: "recipe", recipe }` in `cut.pieces`.
+
+## Block D — QA Fix Hints, Slow-Motion & Top-Down Blocking Map
+
+- **QA `fixHints`**: `window.__QA_SUMMARY__.fixHints` and `studio3d_request_review` attach actionable 1-sentence repair instructions per flagged cut.
+- **Dramatic Slow-Motion (`cut.speedEnvelope`)**: `{ fromSec|fromFrac, toSec|toFrac, scale: 0.05..3.0, rampSec? }` (or array) warps 3D actor animation, Rapier3D physics, camera motion, and 3D VFX while keeping voice audio, lip-sync, and subtitles 100% synced to real wall-clock `tSec`.
+- **2D Top-Down Blocking Map (`out/blocking_map.png`)**: generated automatically by `studio3d_render_board` per room with furniture footprints, actor positions/gaze arrows, and cut camera FOV cones, and passed to the Independent Vision Reviewer.

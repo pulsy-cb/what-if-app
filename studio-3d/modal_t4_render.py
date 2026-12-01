@@ -620,6 +620,7 @@ def main(
             [
                 ("board.png", "() => window.renderEpisodeBoard()"),
                 ("motion_strips.png", "() => window.renderEpisodeMotionStrips ? window.renderEpisodeMotionStrips() : null"),
+                ("blocking_map.png", "() => window.renderEpisodeBlockingMap ? window.renderEpisodeBlockingMap() : null"),
             ],
         )
         board_path = out_dir / "board.png"
@@ -627,12 +628,17 @@ def main(
         motion_strips_path = out_dir / "motion_strips.png"
         if "motion_strips.png" in res["files"]:
             motion_strips_path.write_bytes(res["files"]["motion_strips.png"])
+        blocking_map_path = out_dir / "blocking_map.png"
+        if "blocking_map.png" in res["files"]:
+            blocking_map_path.write_bytes(res["files"]["blocking_map.png"])
         qa = res.get("qa_summary") or {}
         qa["webgl_renderer"] = res["webgl_renderer"]
         qa["elapsed_s"] = res["elapsed_s"]
         qa["board_path"] = str(board_path)
         if motion_strips_path.is_file():
             qa["motion_strips_path"] = str(motion_strips_path)
+        if blocking_map_path.is_file():
+            qa["blocking_map_path"] = str(blocking_map_path)
         qa["errors"] = res.get("errors") or []
         (out_dir / "qa_summary.json").write_text(json.dumps(qa, indent=2), encoding="utf-8")
         print("EPISODE_BOARD_RESULT:" + json.dumps(qa), flush=True)

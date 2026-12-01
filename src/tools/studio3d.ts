@@ -41,6 +41,7 @@ class Studio3DMcpClient {
       STUDIO3D_EPISODES_DIR: process.env.STUDIO3D_EPISODES_DIR || '/data/episodes-3d',
       STUDIO3D_CHARS_DIR: process.env.STUDIO3D_CHARS_DIR || '/data/characters',
       STUDIO3D_ROOMS_DIR: process.env.STUDIO3D_ROOMS_DIR || '/data/rooms-3d',
+      STUDIO3D_PROPS_DIR: process.env.STUDIO3D_PROPS_DIR || '/data/props-3d',
     };
     if (!childEnv.MODAL_TOKEN_ID?.trim()) delete childEnv.MODAL_TOKEN_ID;
     if (!childEnv.MODAL_TOKEN_SECRET?.trim()) delete childEnv.MODAL_TOKEN_SECRET;
@@ -185,7 +186,7 @@ function makeTool(
       };
 
       if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
-        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
+        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'blocking_map_path', 'blockingMapPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
         for (const k of imgKeys) {
           mirrorImageFile(parsed[k]);
         }
@@ -489,6 +490,35 @@ export const studio3dTools: Tool[] = [
       additionalProperties: false,
     },
     { timeoutMs: 180_000 },
+  ),
+  makeTool(
+    'studio3d_list_props',
+    'List built-in Storytime prop_recipe presets (12 VRM-scale props) and custom saved recipes in data/props-3d/. Use { preset: "<name>", color?, accentColor?, scale? } in rooms or cut.pieces.',
+    {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter (name, category, description).' },
+        source: { type: 'string', enum: ['all', 'builtin', 'custom'], description: 'Filter source (default "all").' },
+      },
+      additionalProperties: false,
+    },
+    { timeoutMs: 15_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_save_prop',
+    'Validate and save a reusable custom prop_recipe JSON into data/props-3d/<name>.json so it can be referenced by preset name in rooms and cut.pieces.',
+    {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Prop preset slug (2-48 chars: a-z, 0-9, -, _).' },
+        recipe: { type: 'object', description: 'Declarative JSON recipe ({ parts: [...] }).' },
+        description: { type: 'string', description: 'Optional short description.' },
+        category: { type: 'string', description: 'Optional category label (default "custom").' },
+      },
+      required: ['name', 'recipe'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 15_000 },
   ),
   makeTool(
     'studio3d_preview_prop',

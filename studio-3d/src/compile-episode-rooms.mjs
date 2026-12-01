@@ -17,7 +17,8 @@ import { compileRoom } from './layout-solver.js';
 import { loadNodeFactories } from './polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from './rooms-presets.mjs';
 import { createPropFromRecipe } from './prop-recipe.js';
-import { roomsDir as ROOMS_LIB_DIR } from '../paths.mjs';
+import { loadPropRecipe } from './prop-library.mjs';
+import { roomsDir as ROOMS_LIB_DIR, propsDir as PROPS_LIB_DIR } from '../paths.mjs';
 
 function parseArgs(argv) {
   const out = {};
@@ -259,11 +260,17 @@ const fileInteractions = readJsonOpt(path.join(epDir, 'interactions.json')) || {
 
 const resolvedRecipes = roomSpecs.map((entry) => {
   const recipe = loadRoomRecipe(entry, ROOMS_LIB_DIR);
+  const items = (recipe.items || []).map((it) => {
+    if (it.asset === 'prop_recipe' && (typeof it.params === 'string' || it.params?.preset)) {
+      return { ...it, params: loadPropRecipe(it.params, PROPS_LIB_DIR) };
+    }
+    return it;
+  });
   const merged = mergeRoomInteractions(
     mergeRoomInteractions(recipe.interactions, planInteractions[recipe.name]),
     fileInteractions[recipe.name]
   );
-  return merged ? { ...recipe, interactions: merged } : recipe;
+  return merged ? { ...recipe, items, interactions: merged } : { ...recipe, items };
 });
 const allAssetIds = [];
 for (const r of resolvedRecipes) {

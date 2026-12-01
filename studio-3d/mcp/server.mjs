@@ -20,8 +20,10 @@ import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit } from '../src/workflow-2d-parity.mjs';
 import { validatePropRecipe } from '../src/prop-recipe.js';
+import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
+import { buildQaFixHint } from '../src/qa-hints.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
-import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
+import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, propsDir as PROPS_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -468,6 +470,35 @@ const TOOLS = [
         content: { type: 'string', description: 'Markdown content (>= 200 chars).' },
       },
       required: ['slug', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_list_props',
+    description:
+      'List built-in Storytime prop_recipe presets (12 VRM-scale props) and custom saved recipes in data/props-3d/. Use { preset: "<name>", color?, accentColor?, scale? } in rooms or cut.pieces.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter (name, category, description).' },
+        source: { type: 'string', enum: ['all', 'builtin', 'custom'], description: 'Filter source (default "all").' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_save_prop',
+    description:
+      'Validate and save a reusable custom prop_recipe JSON into data/props-3d/<name>.json so it can be referenced by preset name in rooms and cut.pieces.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Prop preset slug (2-48 chars: a-z, 0-9, -, _).' },
+        recipe: { type: 'object', description: 'Declarative JSON recipe ({ parts: [...] }).' },
+        description: { type: 'string', description: 'Optional short description.' },
+        category: { type: 'string', description: 'Optional category label (default "custom").' },
+      },
+      required: ['name', 'recipe'],
       additionalProperties: false,
     },
   },
@@ -1200,11 +1231,22 @@ async function handleTool(name, args = {}) {
     return writeDirectorDoc(epDir, args.content);
   }
 
+  if (name === 'studio3d_list_props') {
+    return listPropsLibrary(PROPS_DIR, { query: args.query, source: args.source });
+  }
+
+  if (name === 'studio3d_save_prop') {
+    return savePropRecipe(args.name, args.recipe, PROPS_DIR, {
+      description: args.description,
+      category: args.category,
+    });
+  }
+
   if (name === 'studio3d_preview_prop') {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
     const propName = String(args.name || 'custom_prop').trim();
-    const recipe = { ...(args.recipe || {}), name: propName };
+    const recipe = loadPropRecipe({ ...(args.recipe || {}), name: propName }, PROPS_DIR);
     const validated = validatePropRecipe(recipe);
     const epDir = path.join(EPISODES_DIR, slug);
     fs.mkdirSync(epDir, { recursive: true });
@@ -1251,7 +1293,8 @@ async function handleTool(name, args = {}) {
       if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
       castIds.add(c.id);
     }
-    return editEpisodeShot(epDir, { id: args.id, cut: args.cut, scenes, words, castIds });
+    const preparedCut = inlineCustomPropsInCut(args.cut, PROPS_DIR);
+    return editEpisodeShot(epDir, { id: args.id, cut: preparedCut, scenes, words, castIds });
   }
 
   if (name === 'studio3d_undo_edit') {
@@ -1290,8 +1333,13 @@ async function handleTool(name, args = {}) {
       if (!castIds.has(sp.speaker)) throw new Error(`dialogueSpan speaker "${sp.speaker}" not in cast`);
     }
     const words = readJsonSafe(path.join(epDir, 'words.json'), []);
-    validateEpisodeTimeline(ep, scenes, words, castIds);
-    const finalEp = { ...ep, slug, outlineMode: ep.outlineMode || 'native' };
+    const finalEp = {
+      ...ep,
+      slug,
+      outlineMode: ep.outlineMode || 'native',
+      cuts: (ep.cuts || []).map((c) => inlineCustomPropsInCut(c, PROPS_DIR)),
+    };
+    validateEpisodeTimeline(finalEp, scenes, words, castIds);
     const epPath = path.join(epDir, 'episode_3d.json');
     fs.writeFileSync(epPath, JSON.stringify(finalEp, null, 2));
 
@@ -1336,6 +1384,7 @@ async function handleTool(name, args = {}) {
       const qa = { ...JSON.parse(fs.readFileSync(path.join(from, 'qa_summary.json'), 'utf8')), inputHash: snapshot.hash };
       qa.board_path = path.join(out, 'board.png');
       const msPath = path.join(out, 'motion_strips.png');
+      const bmPath = path.join(out, 'blocking_map.png');
       fs.copyFileSync(path.join(from, 'board.png'), qa.board_path);
       if (fs.existsSync(path.join(from, 'motion_strips.png'))) {
         fs.copyFileSync(path.join(from, 'motion_strips.png'), msPath);
@@ -1343,12 +1392,25 @@ async function handleTool(name, args = {}) {
       } else {
         fs.rmSync(msPath, { force: true });
       }
+      if (fs.existsSync(path.join(from, 'blocking_map.png'))) {
+        fs.copyFileSync(path.join(from, 'blocking_map.png'), bmPath);
+        qa.blocking_map_path = bmPath;
+      } else {
+        fs.rmSync(bmPath, { force: true });
+      }
       const reviewedAudio = path.join(out, 'review-audio.wav');
       if (mix?.out) fs.copyFileSync(mix.out, reviewedAudio);
       else fs.rmSync(reviewedAudio, { force: true });
       if (mix) qa.audioMix = { ...mix, out: reviewedAudio };
       fs.writeFileSync(path.join(out, 'qa_summary.json'), JSON.stringify(qa, null, 2));
-      return { ok: true, qaSummary: qa, boardPath: qa.board_path, motionStripsPath: qa.motion_strips_path, logTail: stdout.slice(-600) };
+      return {
+        ok: true,
+        qaSummary: qa,
+        boardPath: qa.board_path,
+        motionStripsPath: qa.motion_strips_path,
+        blockingMapPath: qa.blocking_map_path,
+        logTail: stdout.slice(-600),
+      };
     } finally {
       snapshot.dispose();
     }
@@ -1405,6 +1467,7 @@ async function handleTool(name, args = {}) {
     const scenes = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), null);
     const boardPath = path.join(epDir, 'out', 'board.png');
     const motionStripsPath = path.join(epDir, 'out', 'motion_strips.png');
+    const blockingMapPath = path.join(epDir, 'out', 'blocking_map.png');
     if (!ep || !scenes || !qa || !fs.existsSync(boardPath)) {
       throw new Error('Missing episode_3d.json, scenes_compiled.json, or out/board.png — run studio3d_render_board first');
     }
@@ -1626,12 +1689,15 @@ async function handleTool(name, args = {}) {
       try {
         const parts = [
           {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
           },
           { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
         ];
         if (fs.existsSync(motionStripsPath)) {
           parts.push({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(motionStripsPath).toString('base64') } });
+        }
+        if (fs.existsSync(blockingMapPath)) {
+          parts.push({ inlineData: { mimeType: 'image/png', data: fs.readFileSync(blockingMapPath).toString('base64') } });
         }
         const gResp = await fetchJson(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -1652,12 +1718,15 @@ async function handleTool(name, args = {}) {
         const content = [
           {
             type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, and deterministic QA telemetry. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
           },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
         ];
         if (fs.existsSync(motionStripsPath)) {
           content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}` } });
+        }
+        if (fs.existsSync(blockingMapPath)) {
+          content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(blockingMapPath).toString('base64')}` } });
         }
         const oResp = await fetchJson(
           `${openaiBase}/chat/completions`,
@@ -1702,7 +1771,20 @@ async function handleTool(name, args = {}) {
     fs.mkdirSync(REVIEWS_3D_DIR, { recursive: true });
     const verdictPath = path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`);
     fs.writeFileSync(verdictPath, JSON.stringify({ ...payload, signature }, null, 2));
-    return { ok: true, verdictPath, ...payload, signature };
+    const fixHints = [...new Set([
+      ...(qa.fixHints || []),
+      ...(qa.cuts || []).flatMap((c) => c.fixHints || []),
+      ...[...blocking, ...warnings].map((msg) => {
+        const built = buildQaFixHint(msg);
+        if (!built) return null;
+        return `${built.cutId ? `[${built.cutId}] ` : ''}${built.code}: ${built.hint}`;
+      }).filter(Boolean),
+      ...(qa.axisJumps || []).map((j) => {
+        const built = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId });
+        return built ? `[${j.cutId}] ${built.code}: ${built.hint}` : null;
+      }).filter(Boolean),
+    ])];
+    return { ok: true, verdictPath, ...payload, fixHints, signature };
   }
 
   if (name === 'studio3d_render_video') {
