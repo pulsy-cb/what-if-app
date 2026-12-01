@@ -61,6 +61,17 @@ function readJsonSafe(filePath, fallback = null) {
   }
 }
 
+function normalizeVrmFile(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  const dirPrefix = CHARS_DIR.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  s = s.replace(/\\/g, '/');
+  if (s.startsWith(dirPrefix)) s = s.slice(dirPrefix.length);
+  else if (s.startsWith('/data/characters/')) s = s.slice('/data/characters/'.length);
+  else if (s.startsWith('data/characters/')) s = s.slice('data/characters/'.length);
+  return s;
+}
+
 async function fetchJson(url, opts = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -639,6 +650,9 @@ async function handleTool(name, args = {}) {
     const gestures = fs.existsSync(GESTURES_DIR)
       ? fs.readdirSync(GESTURES_DIR).filter((f) => f.endsWith('.vrma'))
       : [];
+    const roomPresets = fs.existsSync(ROOMS_LIB_DIR)
+      ? fs.readdirSync(ROOMS_LIB_DIR).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')).sort()
+      : ['classroom', 'bedroom'];
     return {
       ok: true,
       services: {
@@ -655,7 +669,7 @@ async function handleTool(name, args = {}) {
         characters: (chars.characters || []).length,
         gestures: gestures.length,
         polyforkFactories: getLocalFactoryIds().length,
-        roomPresets: ['classroom', 'bedroom'],
+        roomPresets,
       },
       paths: { studioDir: STUDIO_DIR, charsDir: CHARS_DIR, episodesDir: EPISODES_DIR },
     };
@@ -783,8 +797,37 @@ async function handleTool(name, args = {}) {
   }
 
   if (name === 'studio3d_list_characters') {
-    const cat = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
-    return { ok: true, charsDir: CHARS_DIR, characters: cat.characters || [] };
+    const catPath = path.join(CHARS_DIR, 'catalog.json');
+    const cat = readJsonSafe(catPath, { version: '1.0.0', characters: [] });
+    const rawList = Array.isArray(cat.characters) ? cat.characters : [];
+    const valid = [];
+    const prunedMissing = [];
+    const seenFiles = new Set();
+    for (const c of rawList) {
+      const f = normalizeVrmFile(c?.file);
+      const fp = f ? resolveInside(CHARS_DIR, f) : null;
+      if (fp && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+        valid.push({ ...c, file: f });
+        seenFiles.add(f);
+      } else if (c?.file || c?.id) {
+        prunedMissing.push(c.file || c.id);
+      }
+    }
+    if (fs.existsSync(CHARS_DIR)) {
+      for (const f of fs.readdirSync(CHARS_DIR).filter((x) => x.endsWith('.vrm')).sort()) {
+        if (!seenFiles.has(f)) {
+          valid.push({ id: f.replace(/\.vrm$/i, ''), file: f, label: f.replace(/\.vrm$/i, '') });
+          seenFiles.add(f);
+        }
+      }
+    }
+    if (prunedMissing.length) {
+      try {
+        fs.mkdirSync(CHARS_DIR, { recursive: true });
+        fs.writeFileSync(catPath, JSON.stringify({ ...cat, characters: valid }, null, 2));
+      } catch {}
+    }
+    return { ok: true, charsDir: CHARS_DIR, prunedMissing, characters: valid };
   }
 
   if (name === 'studio3d_create_character') {
@@ -1331,7 +1374,7 @@ async function handleTool(name, args = {}) {
     const castList = Array.isArray(epMeta?.cast) ? epMeta.cast.map((c) => ({ ...c })) : [];
     const castUpdated = [];
     for (const a of (args.cut?.actors || [])) {
-      const reqVrm = a?.vrmFile || a?.vrm;
+      const reqVrm = normalizeVrmFile(a?.vrmFile || a?.vrm);
       if (!a?.id || !reqVrm) continue;
       const vp = resolveInside(CHARS_DIR, reqVrm);
       if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) {
@@ -1339,7 +1382,7 @@ async function handleTool(name, args = {}) {
       }
       const existing = castList.find((c) => c.id === a.id);
       if (existing) {
-        if (existing.vrmFile !== reqVrm) {
+        if (normalizeVrmFile(existing.vrmFile) !== reqVrm) {
           existing.vrmFile = reqVrm;
           castUpdated.push({ id: a.id, vrmFile: reqVrm });
         }
@@ -1355,9 +1398,11 @@ async function handleTool(name, args = {}) {
 
     const castIds = new Set();
     for (const c of castList) {
-      if (!c.id || !c.vrmFile) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
-      const vp = resolveInside(CHARS_DIR, c.vrmFile);
-      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
+      const vf = normalizeVrmFile(c.vrmFile);
+      if (!c.id || !vf) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
+      c.vrmFile = vf;
+      const vp = resolveInside(CHARS_DIR, vf);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${vf}`);
       castIds.add(c.id);
     }
     const preparedCut = inlineCustomPropsInCut(args.cut, PROPS_DIR);
@@ -1391,9 +1436,11 @@ async function handleTool(name, args = {}) {
     const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
     const castIds = new Set();
     for (const c of (ep.cast || [])) {
-      if (!c.id || !c.vrmFile) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
-      const vp = resolveInside(CHARS_DIR, c.vrmFile);
-      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${c.vrmFile}`);
+      const vf = normalizeVrmFile(c.vrmFile);
+      if (!c.id || !vf) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
+      c.vrmFile = vf;
+      const vp = resolveInside(CHARS_DIR, vf);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${vf}`);
       if (castIds.has(c.id)) throw new Error(`Duplicate cast id: ${c.id}`);
       castIds.add(c.id);
     }

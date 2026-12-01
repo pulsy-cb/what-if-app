@@ -520,8 +520,108 @@ export function activeEpisodeSlug(projectRoot: string, history?: MessageRow[]): 
   return (inProgress ?? status[0])!.slug;
 }
 
+function readJsonOpt3D(filePath: string): any {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function episodes3DRoot(): string {
+  return path.resolve(process.env.STUDIO3D_EPISODES_DIR || path.join(process.env.WHATIF_DATA || '/data', 'episodes-3d'));
+}
+
+function reviews3DRoot(): string {
+  return path.resolve(process.env.STUDIO3D_REVIEWS_DIR || path.join(process.env.WHATIF_DATA || '/data', '.reviews-3d'));
+}
+
+export function activeEpisodeSlug3D(projectRoot: string, history?: MessageRow[]): string | null {
+  const epRoot = episodes3DRoot();
+  if (history?.length) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const row = history[i]!;
+      if (!row.payload) continue;
+      try {
+        const p = JSON.parse(row.payload);
+        for (const tc of p?.toolCalls ?? []) {
+          if (typeof tc?.name === 'string' && tc.name.startsWith('studio3d_') && typeof tc?.args?.slug === 'string') {
+            const s = tc.args.slug.trim().toLowerCase();
+            if (s) return s;
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  const baseSlug = path.basename(projectRoot).toLowerCase();
+  if (fs.existsSync(path.join(epRoot, baseSlug))) return baseSlug;
+  return null;
+}
+
+export function episodeStatus3D(projectRoot: string, history?: MessageRow[]): {
+  slug: string;
+  done: string[];
+  todo: string[];
+  summary: string;
+} | null {
+  const slug = activeEpisodeSlug3D(projectRoot, history);
+  if (!slug) return null;
+  const epDir = path.join(episodes3DRoot(), slug);
+  if (!fs.existsSync(epDir)) return null;
+
+  const meta = readJsonOpt3D(path.join(epDir, 'meta.json'));
+  const words = readJsonOpt3D(path.join(epDir, 'words.json'));
+  const plan = readJsonOpt3D(path.join(epDir, 'plan.json'));
+  const scenes = readJsonOpt3D(path.join(epDir, 'scenes_compiled.json'));
+  const ep = readJsonOpt3D(path.join(epDir, 'episode_3d.json'));
+  const staging = readJsonOpt3D(path.join(epDir, 'staging_cards.json'));
+  const qa = readJsonOpt3D(path.join(epDir, 'out', 'qa_summary.json'));
+  const verdict = readJsonOpt3D(path.join(reviews3DRoot(), `${slug}.verdict.json`));
+  let dirLen = 0;
+  try {
+    dirLen = fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8').trim().length;
+  } catch {}
+
+  const cuts = Array.isArray(ep?.cuts) ? ep.cuts : [];
+  const stagedCuts = cuts.filter((c: any) => (c.actors || []).length > 0 || c.subject === 'insert2d' || Boolean(c.overlay)).length;
+  const skipRender = /^(1|true|yes|on)$/i.test(String(process.env.WHATIF_SKIP_RENDER || process.env.WHATIF_3D_SKIP_RENDER || '').trim());
+
+  const steps: [string, boolean][] = [
+    ['episode', Boolean(meta && Array.isArray(words))],
+    ['plan', Boolean(plan && Array.isArray(plan.cuts) && plan.cuts.length > 0)],
+    ['director', dirLen >= 200],
+    ['staging', Boolean(staging && Array.isArray(staging.cards) && staging.cards.length > 0 && (staging.issues || []).length === 0)],
+    ['rooms', Boolean(scenes && Object.keys(scenes).length > 0)],
+    ['cast', Array.isArray(ep?.cast) && ep.cast.length > 0],
+    ['shots', cuts.length > 0 && stagedCuts >= Math.max(1, Math.ceil(cuts.length * 0.75))],
+    ['board', fs.existsSync(path.join(epDir, 'out', 'board.png')) && Boolean(qa && qa.passCount === qa.total && qa.total > 0)],
+    ['review', Boolean(verdict && verdict.pass === true && verdict.visionReviewUsed === true)],
+    ...(skipRender ? [] : [['render', fs.existsSync(path.join(epDir, 'out', `${slug}-final.mp4`))] as [string, boolean]]),
+  ];
+  const done = steps.filter(([, v]) => v).map(([k]) => k);
+  const todo = steps.filter(([, v]) => !v).map(([k]) => k);
+  const castStr = (ep?.cast || []).map((c: any) => `${c.id}:${c.vrmFile}`).join(', ') || 'none';
+  const roomsStr = scenes ? Object.keys(scenes).join(', ') : 'none';
+  const dur = ep?.durationSec ?? meta?.durationSec ?? '?';
+  const summary =
+    `## 3D Episode Pin (live, recomputed each turn)\n` +
+    `- slug: ${slug} | duration: ${dur}s | aspect: ${ep?.aspect || meta?.aspect || '9:16'}\n` +
+    `- cast: ${castStr}\n` +
+    `- compiledRooms: ${roomsStr}\n` +
+    `- cuts staged: ${stagedCuts}/${cuts.length || (plan?.cuts?.length ?? 0)}\n` +
+    `- done: ${done.join(' ') || '-'} | todo: ${todo.join(' ') || '-'}`;
+
+  return { slug, done, todo, summary };
+}
+
 /** The steps the active episode still owes, or [] when nothing is running. */
 export function pipelineTodo(projectRoot: string, history?: MessageRow[]): string[] {
+  if ((process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d') {
+    const st = episodeStatus3D(projectRoot, history);
+    return st ? st.todo : [];
+  }
   const status = episodeStatus(projectRoot);
   if (!status.length) return [];
   const targetSlug = activeEpisodeSlug(projectRoot, history);
@@ -739,6 +839,16 @@ function compactToolCalls(calls: ToolCall[] | undefined, age: number): ToolCall[
         },
       };
     }
+    if (
+      ['studio3d_write_episode', 'studio3d_edit_shot', 'studio3d_write_director', 'studio3d_plan_shots', 'studio3d_stage_shots', 'studio3d_compile_rooms'].includes(c.name) &&
+      JSON.stringify(c.args ?? {}).length > 1_500
+    ) {
+      const slim: Record<string, unknown> = {};
+      if (c.args?.slug) slim.slug = c.args.slug;
+      if (c.args?.id) slim.id = c.args.id;
+      slim._compacted = `[compacted ${c.name} payload (${JSON.stringify(c.args).length} chars) already saved to disk]`;
+      return { ...c, args: slim };
+    }
     return c;
   });
 }
@@ -761,9 +871,11 @@ export function buildMessages(opts: BuildOptions): ChatMessage[] {
   const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
   let head: ChatMessage[];
   if (is3DMode) {
+    const st3d = episodeStatus3D(opts.projectRoot, opts.history);
     head = [
       { role: 'system', content: SYSTEM_PROMPT_3D },
-      { role: 'system', content: `## Project folder\n${opts.projectRoot}\n(3D episodes live in /data/episodes-3d/<slug> and preview at http://127.0.0.1:3105/?slug=<slug>)` },
+      { role: 'system', content: `## Project folder\n${opts.projectRoot}\n(3D episodes live in /data/episodes-3d/<slug> and preview at http://127.0.0.1:3105/preview/<slug>/)` },
+      ...(st3d ? [{ role: 'system' as const, content: st3d.summary }] : []),
     ];
   } else {
     const pin = episodePin(opts.projectRoot, opts.history);

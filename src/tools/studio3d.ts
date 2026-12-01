@@ -12,6 +12,7 @@ type PendingReq = {
 class Studio3DMcpClient {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = '';
+  private stderrTail = '';
   private nextId = 1;
   private pending = new Map<number, PendingReq>();
   private initPromise: Promise<void> | null = null;
@@ -85,54 +86,123 @@ class Studio3DMcpClient {
     });
 
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', () => {
-      /* ignore non-fatal stderr logs */
+    child.stderr.on('data', (chunk: string) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-4096);
     });
 
-    child.on('exit', () => {
+    const rejectAll = (msg: string) => {
       for (const [, req] of this.pending) {
         clearTimeout(req.timer);
-        req.reject(new Error('studio-3d MCP server exited unexpectedly'));
+        req.reject(new Error(msg));
       }
       this.pending.clear();
       if (this.child === child) {
         this.child = null;
         this.initPromise = null;
       }
+    };
+
+    child.on('error', (err) => {
+      rejectAll(`studio-3d MCP error: ${err?.message || err}`);
+    });
+    child.stdin.on('error', (err) => {
+      rejectAll(`studio-3d MCP stdin error: ${err?.message || err}`);
+    });
+    child.on('exit', (code) => {
+      const tail = this.stderrTail.trim();
+      rejectAll(`studio-3d MCP server exited (${code ?? 'signal'})${tail ? `: ${tail.slice(-400)}` : ''}`);
     });
 
     this.initPromise = this.sendRpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'whatif-orchestrator', version: '1.0.0' },
-    }, 15_000).then(() => undefined);
+    }, 15_000).then(() => undefined).catch((err) => {
+      try { child.kill(); } catch {}
+      if (this.child === child) {
+        this.child = null;
+        this.initPromise = null;
+      }
+      throw err;
+    });
 
     return this.initPromise;
   }
 
-  private sendRpc(method: string, params: unknown, timeoutMs: number): Promise<any> {
+  private sendRpc(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<any> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        return reject(new Error(`studio-3d ${method} aborted`));
+      }
       if (!this.child || this.child.killed) {
         return reject(new Error('studio-3d MCP child is not running'));
       }
       const id = this.nextId++;
+      const onAbort = () => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          clearTimeout(timer);
+          reject(new Error(`studio-3d tool call aborted (${method})`));
+        }
+      };
       const timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
         this.pending.delete(id);
-        reject(new Error(`studio-3d MCP timeout after ${Math.round(timeoutMs / 1000)}s on ${method}`));
+        const tail = this.stderrTail.trim();
+        reject(new Error(`studio-3d MCP timeout after ${Math.round(timeoutMs / 1000)}s on ${method}${tail ? ` | ${tail.slice(-300)}` : ''}`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(id, {
+        resolve: (v) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          resolve(v);
+        },
+        reject: (e) => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          reject(e);
+        },
+        timer,
+      });
       const line = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
-      this.child.stdin.write(line);
+      try {
+        this.child.stdin.write(line);
+      } catch (err: any) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(new Error(`studio-3d MCP write failed: ${err?.message || err}`));
+      }
     });
   }
 
-  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 900_000): Promise<any> {
+  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 900_000, signal?: AbortSignal): Promise<any> {
     await this.ensureStarted();
-    return this.sendRpc('tools/call', { name, arguments: args }, timeoutMs);
+    return this.sendRpc('tools/call', { name, arguments: args }, timeoutMs, signal);
+  }
+
+  close(): void {
+    for (const [, req] of this.pending) {
+      clearTimeout(req.timer);
+      req.reject(new Error('studio-3d MCP client closed'));
+    }
+    this.pending.clear();
+    if (this.child) {
+      try { this.child.kill(); } catch {}
+      this.child = null;
+      this.initPromise = null;
+    }
   }
 }
 
 const mcpClient = new Studio3DMcpClient();
+
+export function closeStudio3DMcpClient(): void {
+  mcpClient.close();
+}
+
+function stripNoiseLines(txt: string): string {
+  return txt.replace(/(?:THREE\.BufferGeometry\.toNonIndexed\(\): BufferGeometry is already non-indexed\.\r?\n?)+/g, '');
+}
 
 function makeTool(
   name: string,
@@ -147,12 +217,19 @@ function makeTool(
     policy: 'auto',
     mutating,
     async run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-      const res = await mcpClient.callTool(name, args ?? {}, timeoutMs);
-      const rawText = Array.isArray(res?.content)
+      let res: any;
+      try {
+        res = await mcpClient.callTool(name, args ?? {}, timeoutMs, ctx.signal);
+      } catch (err: any) {
+        return { ok: false, summary: String(err?.message || err) };
+      }
+      const rawJoined = Array.isArray(res?.content)
         ? res.content.map((c: any) => String(c?.text ?? '')).filter(Boolean).join('\n')
         : JSON.stringify(res ?? {});
+      const rawText = stripNoiseLines(rawJoined);
       if (res?.isError) {
-        return { ok: false, summary: rawText.slice(0, 12_000) };
+        const errSummary = rawText.length > 12_000 ? '...\n' + rawText.slice(-11_800) : rawText;
+        return { ok: false, summary: errSummary };
       }
       let parsed: any = undefined;
       try {
@@ -393,7 +470,7 @@ export const studio3dTools: Tool[] = [
       required: ['slug'],
       additionalProperties: false,
     },
-    { timeoutMs: 300_000 },
+    { timeoutMs: 900_000 },
   ),
   makeTool(
     'studio3d_shot_words',
@@ -589,7 +666,7 @@ export const studio3dTools: Tool[] = [
       required: ['slug'],
       additionalProperties: false,
     },
-    { timeoutMs: 300_000 },
+    { timeoutMs: 900_000 },
   ),
   makeTool(
     'studio3d_preview_contact_sheet',

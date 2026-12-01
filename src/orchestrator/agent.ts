@@ -121,6 +121,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
     } catch {
       /* reopening is a convenience: never a reason to fail the turn */
     }
+    const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
     let ranPipeline = false;
     let nudges = 0;
     let lastTodoKey = '';
@@ -204,9 +205,10 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
 
         if (asksRerunOrEdit) {
           nudges++;
-          const nudge =
-            `[orchestrateur] L'utilisateur demande une modification ou une relance même si un rendu précédent existe déjà. ` +
-            `N'annonce pas que la vidéo est déjà prête : exécute directement les outils demandés maintenant (edit_shot / stage_shots { userAsked: true } / whatif_run { step: "stills" | "board" | "render" }).`;
+          const nudge = is3DMode
+            ? `[orchestrateur] L'utilisateur demande une modification ou une relance. Exécute directement les outils 3D nécessaires (studio3d_edit_shot / studio3d_render_board / studio3d_request_review / studio3d_render_video).`
+            : `[orchestrateur] L'utilisateur demande une modification ou une relance même si un rendu précédent existe déjà. ` +
+              `N'annonce pas que la vidéo est déjà prête : exécute directement les outils demandés maintenant (edit_shot / stage_shots { userAsked: true } / whatif_run { step: "stills" | "board" | "render" }).`;
           db.addMessage(threadId, 'user', nudge);
           bus.emit(threadId, 'notice', { text: nudge });
           continue;
@@ -214,9 +216,11 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
 
         if (!isPureQuestion && (ranPipeline || todo.length > 0) && todo.length && nudges < 6) {
           nudges++;
-          const nudge =
-            `[orchestrateur] La chaîne n'est pas terminée (étapes restantes : ${todo.join(', ')}). ` +
-            `Appelle directement l'outil suivant maintenant (plan_shots après voice, DIRECTOR.md, les fiches avec stage_shots, shared.tsx avec write_file, puis les plans un par un dans shots/S<N>.tsx avec edit_shot).`;
+          const nudge = is3DMode
+            ? `[orchestrateur] Le pipeline 3D n'est pas terminé (étapes restantes : ${todo.join(', ')}). ` +
+              `Enchaîne directement l'outil 3D suivant (studio3d_plan_shots, studio3d_write_director, studio3d_stage_shots, studio3d_compile_rooms, studio3d_edit_shot, studio3d_render_board, studio3d_request_review, studio3d_render_video) sans demander de validation.`
+            : `[orchestrateur] La chaîne n'est pas terminée (étapes restantes : ${todo.join(', ')}). ` +
+              `Appelle directement l'outil suivant maintenant (plan_shots après voice, DIRECTOR.md, les fiches avec stage_shots, shared.tsx avec write_file, puis les plans un par un dans shots/S<N>.tsx avec edit_shot).`;
           db.addMessage(threadId, 'user', nudge);
           bus.emit(threadId, 'notice', { text: nudge });
           continue;
@@ -350,12 +354,23 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
             } else {
               // Take one git checkpoint per turn (or before pipeline runs) instead of on every chunked write_file append
               const isAppendChunk = call.name === 'write_file' && call.args?.append === true;
-              if (tool.mutating && !isAppendChunk && !checkpointedThisTurn) {
+              if (tool.mutating && !isAppendChunk && !checkpointedThisTurn && registry.get('git')) {
                 checkpointedThisTurn = true;
                 const checkpoint = await registry.run('git', { action: 'checkpoint', message: `agent: before ${call.name}` }, ctx);
                 bus.emit(threadId, 'checkpoint', { tool: call.name, ok: checkpoint.ok, summary: checkpoint.summary });
               }
-              if (call.name === 'whatif_run') {
+              if (
+                call.name === 'whatif_run' ||
+                [
+                  'studio3d_create_episode',
+                  'studio3d_compile_rooms',
+                  'studio3d_edit_shot',
+                  'studio3d_write_episode',
+                  'studio3d_render_board',
+                  'studio3d_request_review',
+                  'studio3d_render_video',
+                ].includes(call.name)
+              ) {
                 ranPipeline = true;
                 checkpointedThisTurn = false;
               }
@@ -387,15 +402,17 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
           // where Modal rendered cleanly (exit 0) and the agent is actively adjusting shot framing.
           const isLocalPrecheck = /cannot run \w+ yet/i.test(result.summary);
           const isLayoutCheck = /FAILED_SHOTS:|failed the layout\/ink check/i.test(result.summary);
+          const isExpensive3D = ['studio3d_render_board', 'studio3d_render_video', 'studio3d_compile_rooms', 'studio3d_preview_contact_sheet'].includes(call.name);
           if (
             !result.ok &&
             !isLocalPrecheck &&
             !isLayoutCheck &&
-            call.name === 'whatif_run' &&
-            // source: a :8005 failure (video without audio, server down) is not something the agent can fix
-            ['render', 'master', 'stills', 'source'].includes(String(call.args?.step ?? ''))
+            ((call.name === 'whatif_run' &&
+              // source: a :8005 failure (video without audio, server down) is not something the agent can fix
+              ['render', 'master', 'stills', 'source'].includes(String(call.args?.step ?? ''))) ||
+              isExpensive3D)
           ) {
-            const stage = String(call.args.step);
+            const stage = isExpensive3D ? call.name : String(call.args.step);
             const errLines = result.summary.split('\n').filter((l) => l.trim());
             const firstErrIdx = errLines.findIndex((l) => /error|failed|cannot/i.test(l));
             const rawCause =
@@ -448,9 +465,13 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
               }
             }
           } else {
-            const isReadOnlyLookup = ['read_file', 'list_files', 'search_files', 'repo_map', 'whatif_status', 'view_image'].includes(
-              call.name,
-            );
+            const isReadOnlyLookup = [
+              'read_file', 'list_files', 'search_files', 'repo_map', 'whatif_status', 'view_image',
+              'studio3d_status', 'studio3d_list_kits', 'studio3d_get_kit', 'studio3d_search_polyfork',
+              'studio3d_list_rooms', 'studio3d_vroid_catalog', 'studio3d_list_characters',
+              'studio3d_list_gestures', 'studio3d_list_sfx', 'studio3d_list_props',
+              'studio3d_shot_words', 'studio3d_episode_pin',
+            ].includes(call.name);
             const resetsFailStreak =
               !isReadOnlyLookup || tool?.mutating || lastFailSig.startsWith(`${call.name}:`);
             if (resetsFailStreak) {

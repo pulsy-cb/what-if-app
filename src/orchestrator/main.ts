@@ -21,6 +21,7 @@ import {
   ReviewVerdictStore,
 } from './review-verdicts.js';
 import { defaultRegistry, type ToolContext, type ToolRegistry } from '../tools/index.js';
+import { closeStudio3DMcpClient } from '../tools/studio3d.js';
 import {
   clearProvidersCatalogCache,
   discoverProviderModels,
@@ -964,6 +965,7 @@ export function createApp(config: Config = loadConfig()): App {
           presets: getProviderPresets(process.env, config.dataRoot),
           skillDir: config.skillDir,
           maxSteps: config.maxSteps,
+          studioMode: (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d' ? '3d' : '2d',
         });
       }
       if (method === 'POST') {
@@ -1100,7 +1102,8 @@ export function createApp(config: Config = loadConfig()): App {
         if (db.getProject(id)) return json(res, 409, { error: `project ${id} already exists` });
         const root = path.join(config.projectsDir, id);
         let toolResult = null;
-        if (body.episode) {
+        const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
+        if (body.episode && !is3DMode && registry.get('whatif_new')) {
           fs.mkdirSync(root, { recursive: true });
           toolResult = await registry.run(
             'whatif_new',
@@ -1409,6 +1412,7 @@ export function createApp(config: Config = loadConfig()): App {
       ]);
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    closeStudio3DMcpClient();
     verdicts.close();
     invites.close();
     db.close();

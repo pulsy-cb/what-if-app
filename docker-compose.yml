@@ -19,6 +19,7 @@ services:
       STUDIO3D_EPISODES_DIR: /data/episodes-3d
       STUDIO3D_CHARS_DIR: /data/characters
       STUDIO3D_ROOMS_DIR: /data/rooms-3d
+      STUDIO3D_PROPS_DIR: /data/props-3d
       VROID_STUDIO_URL: ${VROID_STUDIO_URL:-http://127.0.0.1:8787}
       WHATIF_ALLOWED_ORIGINS: ${WHATIF_ALLOWED_ORIGINS:-}
       WHATIF_AUTH_TOKEN: ${WHATIF_AUTH_TOKEN:-}

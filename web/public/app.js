@@ -1333,12 +1333,27 @@ const slugify = (s) =>
     .slice(0, 48);
 
 function kickoffMessage({ episode, video, aspect }) {
+  if (S.settings?.studioMode === '3d') {
+    const fmt = aspect === '16:9' ? '16:9 paysage (1920×1080)' : '9:16 vertical (1080×1920)';
+    const sourceStep = video
+      ? `2. studio3d_create_episode({ slug: "${episode}", videoId: "${video}", prepareVoice: true, aspect: "${aspect || '9:16'}" }) pour importer la narration et préparer l'audio + words.json (ne traduis pas, ne raccourcis pas).`
+      : `2. studio3d_create_episode({ slug: "${episode}", aspect: "${aspect || '9:16'}" }) pour initialiser l'épisode.`;
+    return [
+      `Nouvel épisode 3D « ${episode} » (format ${fmt})${video ? ` à partir de la vidéo nouveau ${video}` : ''}. Fais tout, du début à la fin, sans me demander de validation.`,
+      `1. studio3d_status : vérifie la stack (:8787, :8005, Modal T4) et les salles/personnages disponibles.`,
+      sourceStep,
+      `3. studio3d_shot_words + studio3d_plan_shots + studio3d_episode_pin : découpe les plans sur les mots, puis studio3d_list_rooms / studio3d_list_kits et studio3d_list_characters / studio3d_create_character (visages et tenues distincts).`,
+      `4. studio3d_write_director (>= 200 chars), studio3d_stage_shots (actions physiques concrètes, cam/angle variés), studio3d_compile_rooms.`,
+      `5. studio3d_edit_shot plan par plan (C01..CN : pos distincts, yaw numériques, actions, gestes, beats, caméras et éclairages variés, dialogueSpans sur les vraies répliques), puis studio3d_render_board.`,
+      `6. Inspecte out/3d/board.png et out/3d/blocking_map.png avec view_image, passe studio3d_request_review (corrige uniquement les plans signalés via studio3d_edit_shot puis re-render board si refus), et termine par studio3d_render_video({ slug: "${episode}" }) jusqu'au MP4 final.`,
+    ].join('\n');
+  }
   if (!video) return null;
   const fmt = aspect === '9:16' ? '9:16 vertical (1080×1920)' : '16:9 paysage (1920×1080)';
   return [
     `Nouvel épisode « ${episode} » (format ${fmt}) à partir de la vidéo nouveau ${video}. Fais tout, du début à la fin, sans me demander de validation.`,
     `1. whatif_run {step:"source", args:["--pick","hook","--apply"]} : récupère la proposition de narration du serveur :8005 (qu'elle soit en français ou en anglais) dans out/${episode}/source.fr.md et l'applique dans episode.json.script. Conserve la même langue et le même récit complet (ne traduis pas, ne raccourcis pas en résumé, et ne bloque jamais si c'est en anglais) ; règle "defaultSet" selon le lieu de l'histoire et conserve "aspect": "${aspect || '16:9'}".`,
-    `2. Passe le contrôle du scénario (whatif_run {step:"script"}) : écris out/${episode}/script-card.json et, si le texte importé ne respecte pas le contrat (ouverture par un acte précis, chute sans morale, clarté des dialogues, etc.), tu es AUTORISÉ à retoucher episode.json.script dans la même langue tout en gardant fidèlement l'histoire jusqu'à validation. Enchaîne ensuite voice (n'ajoute pas --force), puis shotlist et plan.`,
+    `2. Écris out/${episode}/script-card.json et, si le texte importé ne respecte pas le contrat (ouverture par un acte précis, chute sans morale, clarté des dialogues, etc.), tu es AUTORISÉ à retoucher episode.json.script dans la même langue tout en gardant fidèlement l'histoire. Enchaîne ensuite voice (n'ajoute pas --force), puis shotlist et plan.`,
     `3. Avant de coder les plans, écris une vraie note de réalisation et mise en scène dans src/episodes/${episode}/DIRECTOR.md : (a) Le décor du lieu de l'histoire en 3 couches de profondeur (arrière-plan, mobilier du plan moyen, premier plan) : pars d'un lieu du catalogue quand il correspond (place(), que tu adaptes à l'histoire), sinon compose-le pièce par pièce ; une table ou un bureau seulement si l'histoire en a besoin. (b) Casting et costumes (cast()). (c) Découpage plan par plan : varie les tailles et les angles, personnages de trois-quarts, de profil ou de dos (yaw), champs/contrechamps face à face, amorces floues, groupes étagés en profondeur ; chorégraphie précise des mains/bras quand un personnage prend, tient ou pose un objet (aucun accessoire ne doit flotter loin des mains).`,
     `4. Pose les fiches de mise en scène avec stage_shots, écris le décor/casting partagé dans src/episodes/${episode}/shared.tsx puis chaque plan dans src/episodes/${episode}/shots/S<N>.tsx via edit_shot en suivant fidèlement DIRECTOR.md, lance stills et board, regarde les planches de contact (out/${episode}/sheets/) avec view_image, passe la checklist du guide du réalisateur plan par plan et corrige seulement les plans qui échouent.`,
     `5. Puis sfx, render et master jusqu'au mp4 final en ${fmt}, et résume-moi le résultat (durée, orientation, LUFS, fichiers).`,
