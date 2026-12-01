@@ -1918,19 +1918,19 @@ async function handleTool(name, args = {}) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
     } else if ((prefProvider === 'openai' || (!prefProvider && !geminiKey && openaiKey)) && openaiKey) {
-      try {
+      const promptText = `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+      const callOpenAiVision = async (includeExtras, timeoutMs) => {
         const content = [
-          {
-            type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
-          },
-          { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
+          { type: 'text', text: promptText },
+          { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}`, detail: 'high' } },
         ];
-        if (fs.existsSync(motionStripsPath)) {
-          content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}` } });
-        }
-        if (fs.existsSync(blockingMapPath)) {
-          content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(blockingMapPath).toString('base64')}` } });
+        if (includeExtras) {
+          if (fs.existsSync(motionStripsPath)) {
+            content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(motionStripsPath).toString('base64')}`, detail: 'low' } });
+          }
+          if (fs.existsSync(blockingMapPath)) {
+            content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(blockingMapPath).toString('base64')}`, detail: 'low' } });
+          }
         }
         const oResp = await fetchJson(
           `${openaiBase}/chat/completions`,
@@ -1943,10 +1943,19 @@ async function handleTool(name, args = {}) {
               messages: [{ role: 'user', content }],
             }),
           },
-          90000
+          timeoutMs
         );
         const rawTxt = oResp?.choices?.[0]?.message?.content || '';
-        recordVisionReview(parseVisionJson(rawTxt));
+        return parseVisionJson(rawTxt);
+      };
+      try {
+        try {
+          recordVisionReview(await callOpenAiVision(true, 90000));
+        } catch (firstErr) {
+          // Fallback to board.png only if multi-image payload timed out or failed
+          recordVisionReview(await callOpenAiVision(false, 60000));
+          warnings.push(`VISION_REVIEW_FALLBACK_BOARD_ONLY: ${String(firstErr.message || firstErr).slice(0, 80)}`);
+        }
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
