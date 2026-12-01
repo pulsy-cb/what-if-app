@@ -147,6 +147,18 @@ export function buildQaFixHint(issue, context = {}) {
     case 'MONOTONY_RISK':
       hint = 'Introduce a second room or vary lighting presets/cut.lights across cuts to break visual monotony.';
       break;
+    case 'EMPTY_CAST':
+      hint = 'Add cast characters ({ id, label, vrmFile }) via studio3d_write_episode or actor.vrm in studio3d_edit_shot before rendering.';
+      break;
+    case 'EMPTY_EPISODE_ACTORS':
+      hint = 'Stage actors with pos, action, gesture, and beats in cut.actors via studio3d_edit_shot on each story cut.';
+      break;
+    case 'MISSING_STAGING_CARDS':
+      hint = 'Call studio3d_stage_shots with concrete physical actions for every cut before editing shots and requesting review.';
+      break;
+    case 'MISSING_DIRECTOR':
+      hint = 'Call studio3d_write_director with >= 200 characters of direction notes before requesting review.';
+      break;
     default:
       return null;
   }

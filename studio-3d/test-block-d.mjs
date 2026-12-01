@@ -314,4 +314,9 @@ test('Hardening: overlap QA, fromWord/fromSec, prop_recipe pieces, missing size 
   validateEpisodeTimeline(ep, { bedroom: room }, [{ w: 'Go', s: 0.1, e: 0.3 }], new Set(['pere']));
   assert.equal(ep.cuts[0].actors[0].beats[0].action, 'walk_to');
   assert.ok(ep.cuts[0].actors[0].beats[0].route.length >= 2);
+
+  for (const code of ['EMPTY_CAST', 'EMPTY_EPISODE_ACTORS', 'MISSING_STAGING_CARDS', 'MISSING_DIRECTOR']) {
+    const h = buildQaFixHint({ code });
+    assert.ok(h && h.hint.length > 10, `Expected fixHint for ${code}`);
+  }
 });

@@ -1433,8 +1433,19 @@ async function handleTool(name, args = {}) {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
     const epDir = path.join(EPISODES_DIR, slug);
-    if (!fs.existsSync(path.join(epDir, 'episode_3d.json'))) {
+    const epFile = path.join(epDir, 'episode_3d.json');
+    if (!fs.existsSync(epFile)) {
       throw new Error('episode_3d.json missing — call studio3d_write_episode first');
+    }
+    const epCheck = readJsonSafe(epFile, {});
+    if (
+      epCheck?.allowEmptyCast !== true &&
+      (epCheck?.cast || []).length === 0 &&
+      (epCheck?.cuts || []).every((c) => !(c.actors || []).length && c.subject !== 'insert2d')
+    ) {
+      throw new Error(
+        'Episode has empty cast[] and 0 actors across all cuts — run studio3d_stage_shots and stage actors via studio3d_edit_shot (or studio3d_write_episode) before rendering the board'
+      );
     }
     await buildEpisode(epDir);
     const snapshot = createRenderSnapshot(epDir);
@@ -1604,6 +1615,25 @@ async function handleTool(name, args = {}) {
     }
 
     const cuts = ep.cuts || [];
+    const dirText = fs.existsSync(path.join(epDir, 'DIRECTOR.md'))
+      ? fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8')
+      : '';
+    if (dirText.trim().length < 200) {
+      blocking.push(`MISSING_DIRECTOR: DIRECTOR.md missing or < 200 chars (${dirText.trim().length})`);
+    }
+    const staging = readJsonSafe(path.join(epDir, 'staging_cards.json'), null);
+    if (!staging || !Array.isArray(staging.cards) || !staging.cards.length || (staging.issues || []).length > 0) {
+      blocking.push('MISSING_STAGING_CARDS: run studio3d_stage_shots with clean cards before requesting review');
+    }
+    if (ep.allowEmptyCast !== true) {
+      if ((ep.cast || []).length === 0) {
+        blocking.push('EMPTY_CAST: episode cast[] is empty — characters must be created and staged');
+      }
+      const stagedCuts = cuts.filter((c) => (c.actors || []).length > 0 || c.subject === 'insert2d' || Boolean(c.overlay)).length;
+      if (cuts.length > 0 && stagedCuts < Math.ceil(cuts.length * 0.5)) {
+        blocking.push(`EMPTY_EPISODE_ACTORS: only ${stagedCuts}/${cuts.length} cuts have staged actors — populate cut.actors via studio3d_edit_shot`);
+      }
+    }
     if (cuts.length >= 3) {
       const uniqueRooms = new Set(cuts.map((c) => c.room));
       const uniqueLight = new Set(cuts.map((c) => c.lighting || 'day'));
@@ -1759,7 +1789,7 @@ async function handleTool(name, args = {}) {
       try {
         const parts = [
           {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode summary: ${JSON.stringify({ title: ep.title, cuts: cuts.map((x) => ({ id: x.id, dur: +(x.endSec - x.startSec).toFixed(2), room: x.room, actors: (x.actors || []).map((a) => a.action) })), deterministicQa })}`,
           },
           { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
         ];
@@ -1788,7 +1818,7 @@ async function handleTool(name, args = {}) {
         const content = [
           {
             type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Deterministic QA: ${JSON.stringify(deterministicQa)}`,
           },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
         ];
