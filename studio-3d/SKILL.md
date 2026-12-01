@@ -125,3 +125,10 @@ When a script involves walking, sitting, grasping props on tables, or handovers 
   - `groundFeet: true` plants standing/crouching feet cleanly onto the floor; `reachInSec` ramps IK weight smoothly from cut start.
 - **Mechanical QA signals (`studio3d_render_board` & `studio3d_request_review`)**:
   - `IK_REACH_GAP` (warn > 8 cm, error > 25 cm), `FOOT_FLOATING` / `FOOT_SINKING`, `ACTOR_PROP_PENETRATION` (warn > 9 cm, error > 18 cm overlap with solid furniture).
+
+## Wave-4 Fallback Procedural Props (`prop_recipe`)
+
+- **Polyfork-first**: always prefer Polyfork kits & catalog assets first. When a specific story prop does not exist in Polyfork:
+  1. Author a declarative JSON recipe (`parts`: `box`, `cylinder` with `taper`, `sphere`/`blob`, `capsule`, `torus`/`ring`, `lathe`, `extrude`, plus `repeat` and `mirror: "x"|"z"`).
+  2. Call `studio3d_preview_prop` to inspect its 3-angle close-up (3/4, front, top).
+  3. Use `{ id: "my_prop", asset: "prop_recipe", params: recipe, onSurfaceOf: "desk" }` in rooms, or `{ id: "my_piece", kind: "recipe", recipe }` in `cut.pieces`.

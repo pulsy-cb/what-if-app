@@ -234,6 +234,7 @@ def render_sheets_remote(
                     if qa_summary is None:
                         qa_summary = page.evaluate("() => window.__QA_SUMMARY__ || null")
                     contact_meta = page.evaluate("() => window.__CONTACT_SHEETS_META__ || null")
+                    prop_meta = page.evaluate("() => window.__PROP_META__ || null")
 
                     return {
                         "files": out_files,
@@ -242,6 +243,7 @@ def render_sheets_remote(
                         "qa_summary": qa_summary,
                         "char_meta": char_meta,
                         "contact_meta": contact_meta,
+                        "prop_meta": prop_meta,
                         "errors": errors,
                     }
                 finally:
@@ -450,13 +452,14 @@ def main(
     room_name: str = "all",
     cuts: str = "",
     frames_per_cut: int = 6,
+    prop_file: str = "",
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = pathlib.Path(os.environ.get("WHATIF_3D_REPO_ROOT") or studio_dir.parent).resolve()
     chars_dir = pathlib.Path(os.environ.get("STUDIO3D_CHARS_DIR") or repo_root / "data" / "characters")
     dest_dir = repo_root / "data" / "demos-nouveau-style" / "phase2-vrm-polyfork-t4"
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
-    if not mode.startswith("episode-") and mode != "room-inspect":
+    if not mode.startswith("episode-") and mode not in ("room-inspect", "prop-preview"):
         dest_dir.mkdir(parents=True, exist_ok=True)
 
     if mode == "phase4-showcase":
@@ -499,6 +502,34 @@ def main(
             (dest_i / fname).write_bytes(b)
             (art_dir / fname).write_bytes(b)
             print("Saved:", dest_i / fname)
+        return
+
+    if mode == "prop-preview":
+        if not episode_dir or not prop_file:
+            raise ValueError("--episode-dir and --prop-file are required for mode=prop-preview")
+        ep_path = pathlib.Path(episode_dir).resolve()
+        out_dir = ep_path / "out"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        recipe = json.loads(pathlib.Path(prop_file).read_text(encoding="utf-8"))
+        prop_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(recipe.get("name") or "prop")).strip("_").lower() or "prop"
+        z = _zip_inspect_bundle(studio_dir, ep_path)
+        fname = f"prop-{prop_name}.png"
+        calls = [(fname, f"() => window.renderProp3Views({json.dumps(recipe)})")]
+        print(f"Uploading prop-preview bundle ({len(z)/1e6:.2f} MB) to Modal T4...", flush=True)
+        res = render_sheets_remote.remote(z, "room-inspector.html", calls)
+        saved = []
+        for fn, b in res["files"].items():
+            p = out_dir / fn
+            p.write_bytes(b)
+            saved.append(str(p))
+        print("PROP_PREVIEW_RESULT:" + json.dumps({
+            "ok": True,
+            "imagePath": saved[0] if saved else None,
+            "meta": res.get("prop_meta") or {},
+            "webgl_renderer": res["webgl_renderer"],
+            "elapsed_s": res["elapsed_s"],
+            "errors": res.get("errors") or [],
+        }), flush=True)
         return
 
     if mode == "room-inspect":

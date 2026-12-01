@@ -16,6 +16,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { compileRoom } from './layout-solver.js';
 import { loadNodeFactories } from './polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from './rooms-presets.mjs';
+import { createPropFromRecipe } from './prop-recipe.js';
 import { roomsDir as ROOMS_LIB_DIR } from '../paths.mjs';
 
 function parseArgs(argv) {
@@ -267,12 +268,13 @@ const resolvedRecipes = roomSpecs.map((entry) => {
 const allAssetIds = [];
 for (const r of resolvedRecipes) {
   for (const it of (r.items || [])) {
-    if (it.asset) allAssetIds.push(it.asset);
+    if (it.asset && it.asset !== 'prop_recipe') allAssetIds.push(it.asset);
   }
 }
 
 // Auto-download any missing Polyfork .mjs assets & load factories in Node
 const { factories, downloaded, cached, catalog } = await loadNodeFactories(allAssetIds);
+factories.prop_recipe = createPropFromRecipe;
 
 const compiled = {};
 const summary = {};

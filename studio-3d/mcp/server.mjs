@@ -19,6 +19,7 @@ import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit } from '../src/workflow-2d-parity.mjs';
+import { validatePropRecipe } from '../src/prop-recipe.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
 import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
@@ -464,6 +465,21 @@ const TOOLS = [
         content: { type: 'string', description: 'Markdown content (>= 200 chars).' },
       },
       required: ['slug', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_preview_prop',
+    description:
+      'Validate a fallback procedural JSON prop recipe and render a 3-angle close-up sheet (3/4, front, top) on Modal GPU T4 before using asset:"prop_recipe" in rooms or cut.pieces.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        name: { type: 'string', description: 'Prop name (e.g. "golden_trophy").' },
+        recipe: { type: 'object', description: 'Declarative JSON recipe ({ name?, parts: [{ shape, size|profile|points, pos?, rot?, color?, repeat?, mirror? }] }).' },
+      },
+      required: ['slug', 'name', 'recipe'],
       additionalProperties: false,
     },
   },
@@ -1160,6 +1176,41 @@ async function handleTool(name, args = {}) {
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
     const epDir = path.join(EPISODES_DIR, slug);
     return writeDirectorDoc(epDir, args.content);
+  }
+
+  if (name === 'studio3d_preview_prop') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const propName = String(args.name || 'custom_prop').trim();
+    const recipe = { ...(args.recipe || {}), name: propName };
+    const validated = validatePropRecipe(recipe);
+    const epDir = path.join(EPISODES_DIR, slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    if (!fs.existsSync(path.join(epDir, 'scenes_compiled.json'))) {
+      fs.writeFileSync(path.join(epDir, 'scenes_compiled.json'), '{}');
+    }
+    await buildEpisode(epDir, { inspector: true });
+    const tmpProp = path.join(epDir, `.prop-${Date.now()}.json`);
+    fs.writeFileSync(tmpProp, JSON.stringify(recipe, null, 2));
+    try {
+      const { stdout } = await execFileAsync(
+        'modal',
+        ['run', 'modal_t4_render.py', '--mode', 'prop-preview', '--episode-dir', epDir, '--prop-file', tmpProp],
+        { cwd: STUDIO_DIR, timeout: 240000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      const marker = stdout.split('\n').find((l) => l.startsWith('PROP_PREVIEW_RESULT:'));
+      const parsed = marker ? JSON.parse(marker.slice('PROP_PREVIEW_RESULT:'.length)) : {};
+      return {
+        ok: true,
+        slug,
+        name: propName,
+        partCount: validated.partCount,
+        imagePath: parsed.imagePath || null,
+        meta: parsed.meta || null,
+      };
+    } finally {
+      try { fs.unlinkSync(tmpProp); } catch {}
+    }
   }
 
   if (name === 'studio3d_edit_shot') {

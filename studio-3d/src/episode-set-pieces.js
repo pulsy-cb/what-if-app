@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createPropFromRecipe } from './prop-recipe.js';
 
 const material = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
 
@@ -119,6 +120,11 @@ export function createSetPiece(spec) {
         crown.position.set(x, y, z);
         group.add(crown);
       }
+      break;
+    }
+    case 'recipe': {
+      if (!spec.recipe) return null;
+      group.add(createPropFromRecipe(spec.recipe));
       break;
     }
     default:

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { createOutlineComposer } from './stylize-25d.js';
+import { createOutlineComposer, stylizePolyfork25D } from './stylize-25d.js';
 import { buildRoomInstance, applyRoomLighting } from './room-builder.js';
+import { createPropFromRecipe } from './prop-recipe.js';
 
 const RW = 760, RH = 520;
 const glCanvas = document.createElement('canvas');
@@ -240,11 +241,94 @@ window.renderRoomsShowcaseSheet = function () {
   return sheet.toDataURL('image/png');
 };
 
+window.renderProp3Views = function (recipe) {
+  const propGroup = createPropFromRecipe(recipe);
+  stylizePolyfork25D(propGroup, 'medium');
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x161b26);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 1.1);
+  const key = new THREE.DirectionalLight(0xfff6ea, 1.55);
+  key.position.set(2.5, 4.2, 3.0);
+  const rim = new THREE.DirectionalLight(0xa5d8ff, 0.65);
+  rim.position.set(-2.5, 2.2, -2.5);
+  const grid = new THREE.GridHelper(2.4, 12, 0x475569, 0x263142);
+  scene.add(hemi, key, rim, grid, propGroup);
+
+  propGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(propGroup);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(0.22, size.length() * 0.52);
+
+  const paneW = 420, paneH = 440, pad = 20, gap = 20, hh = 56, lh = 26;
+  const sheet = document.createElement('canvas');
+  sheet.width = pad * 2 + paneW * 3 + gap * 2;
+  sheet.height = hh + lh + paneH + pad;
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = '#0D0F14';
+  ctx.fillRect(0, 0, sheet.width, sheet.height);
+
+  renderer.setSize(paneW, paneH, false);
+  glCanvas.width = paneW;
+  glCanvas.height = paneH;
+  const propCam = new THREE.PerspectiveCamera(36, paneW / paneH, 0.02, 40);
+  const propComposer = createOutlineComposer(paneW, paneH, renderer);
+
+  const dist = radius / Math.tan(THREE.MathUtils.degToRad(18)) * 1.18;
+  const views = [
+    { label: '1. VUE 3/4', pos: [center.x + dist * 0.62, center.y + dist * 0.42, center.z + dist * 0.68] },
+    { label: '2. VUE FACE', pos: [center.x, center.y + dist * 0.10, center.z + dist] },
+    { label: '3. VUE DESSUS', pos: [center.x, center.y + dist * 1.05, center.z + dist * 0.14] },
+  ];
+
+  views.forEach((v, idx) => {
+    propCam.position.set(v.pos[0], v.pos[1], v.pos[2]);
+    propCam.lookAt(center);
+    propCam.updateMatrixWorld(true);
+    propComposer.render(renderer, scene, propCam, 1.85, 0.12);
+
+    const x = pad + idx * (paneW + gap);
+    const y = hh;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillStyle = '#93C5FD';
+    ctx.fillText(v.label, x, y + 18);
+    ctx.drawImage(glCanvas, x, y + lh, paneW, paneH);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y + lh, paneW, paneH);
+  });
+
+  renderer.setSize(RW, RH, false);
+  glCanvas.width = RW;
+  glCanvas.height = RH;
+
+  const meta = {
+    name: propGroup.name,
+    partCount: propGroup.children[0]?.children?.length || 0,
+    size: [+size.x.toFixed(3), +size.y.toFixed(3), +size.z.toFixed(3)],
+  };
+  window.__PROP_META__ = meta;
+
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillStyle = '#FAF5EC';
+  ctx.fillText(
+    `PROP "${meta.name}" · ${meta.partCount} pièces · ${meta.size[0]}×${meta.size[1]}×${meta.size[2]} m`,
+    pad,
+    36
+  );
+  return sheet.toDataURL('image/png');
+};
+
 async function init() {
-  const resp = await fetch('/inspect/scenes_compiled.json');
-  SCENES_DATA = await resp.json();
-  for (const [name, rd] of Object.entries(SCENES_DATA)) {
-    ROOMS[name] = buildRoomInstance(rd);
+  const resp = await fetch('/inspect/scenes_compiled.json').catch(() => null);
+  if (resp && resp.ok) {
+    SCENES_DATA = await resp.json();
+    for (const [name, rd] of Object.entries(SCENES_DATA)) {
+      ROOMS[name] = buildRoomInstance(rd);
+    }
+  } else {
+    SCENES_DATA = {};
   }
   window.__READY__ = true;
 }

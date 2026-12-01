@@ -490,6 +490,21 @@ export const studio3dTools: Tool[] = [
     { timeoutMs: 180_000 },
   ),
   makeTool(
+    'studio3d_preview_prop',
+    'Validate a fallback procedural JSON prop recipe and render a 3-angle close-up sheet (3/4, front, top) on Modal GPU T4.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        name: { type: 'string', description: 'Prop name.' },
+        recipe: { type: 'object', description: 'Declarative JSON prop recipe ({ name?, parts: [...] }).' },
+      },
+      required: ['slug', 'name', 'recipe'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 240_000, mutating: false },
+  ),
+  makeTool(
     'studio3d_edit_shot',
     'Mirrors 2D whatif_edit_shot: update a single modular cut in shots/<id>.json, reassemble episode_3d.json, and validate atomically (requires DIRECTOR.md >= 200 chars).',
     {

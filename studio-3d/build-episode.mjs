@@ -11,9 +11,12 @@ export async function buildEpisode(episodeDir, { inspector = false } = {}) {
     ? JSON.parse(await fs.readFile(path.join(episodeDir, 'scenes_compiled.json'), 'utf8'))
     : {};
   const assets = [...new Set(Object.values(scenes).flatMap((room) => room.items.map((item) => item.asset)).filter(Boolean))].sort();
-  await ensurePolyforkAssets(assets);
-  const imports = assets.map((id, index) => `import { createAsset as asset${index} } from ${JSON.stringify(`../polyfork/${id}.mjs`)};`);
-  const entries = assets.map((id, index) => `${JSON.stringify(id)}:asset${index}`);
+  const polyforkAssets = assets.filter((id) => id !== 'prop_recipe');
+  await ensurePolyforkAssets(polyforkAssets);
+  const imports = polyforkAssets.map((id, index) => `import { createAsset as asset${index} } from ${JSON.stringify(`../polyfork/${id}.mjs`)};`);
+  imports.push(`import { createPropFromRecipe } from './prop-recipe.js';`);
+  const entries = polyforkAssets.map((id, index) => `${JSON.stringify(id)}:asset${index}`);
+  entries.push(`'prop_recipe': createPropFromRecipe`);
   const source = `${imports.join('\n')}\nexport const FACTORIES = {${entries.join(',')}};`;
   const name = inspector ? 'room-inspector' : 'episode-runtime';
   const out = path.join(episodeDir || studioDir, 'dist', `${name}.js`);
