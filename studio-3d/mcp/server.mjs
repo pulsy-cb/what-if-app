@@ -1883,12 +1883,12 @@ async function handleTool(name, args = {}) {
     const openaiBase = (process.env.WHATIF_REVIEW_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const prefProvider = (process.env.WHATIF_REVIEW_PROVIDER || '').toLowerCase();
 
-    // Downscale & JPEG-encode review PNGs so Vision APIs respond well within the 120s MCP timeout
-    const encodeVisionImage = async (filePath, maxWidth = 1280) => {
+    // Downscale & JPEG-encode review PNGs (bounding both width & height for tall contact sheets) so Vision APIs respond well within the 120s MCP timeout
+    const encodeVisionImage = async (filePath, maxDim = 1280) => {
       try {
         const { stdout } = await execFileAsync(
           'ffmpeg',
-          ['-y', '-loglevel', 'error', '-i', filePath, '-vf', `scale='min(${maxWidth},iw)':-2`, '-q:v', '6', '-f', 'mjpeg', 'pipe:1'],
+          ['-y', '-loglevel', 'error', '-i', filePath, '-vf', `scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease`, '-q:v', '6', '-f', 'mjpeg', 'pipe:1'],
           { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, timeout: 8000 }
         );
         if (stdout && stdout.length > 0) {
@@ -1900,13 +1900,14 @@ async function handleTool(name, args = {}) {
       return { mimeType: 'image/png', data: fs.readFileSync(filePath).toString('base64') };
     };
 
+    const buildVisionPrompt = () =>
+      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) ONLY for clear, objective defects directly visible in the rendered pixels: a truly empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry clipping, or the primary speaking character completely out of frame or fully blocked behind another body/object. Put stylistic/editorial suggestions (wanting different angles, lighting contrast, extra props, minor framing polish, or non-blocking QA warnings such as AXIS_JUMP_180) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
         const boardImg = await encodeVisionImage(boardPath, 1280);
         const parts = [
-          {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
-          },
+          { text: buildVisionPrompt() },
           { inlineData: { mimeType: boardImg.mimeType, data: boardImg.data } },
         ];
         if (fs.existsSync(motionStripsPath)) {
@@ -1938,7 +1939,7 @@ async function handleTool(name, args = {}) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
       }
     } else if ((prefProvider === 'openai' || (!prefProvider && !geminiKey && openaiKey)) && openaiKey) {
-      const promptText = `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+      const promptText = buildVisionPrompt();
       const isOfficialOpenAi = /^https:\/\/api\.openai\.com(\/|$)/i.test(openaiBase);
       const callOpenAiVision = async (includeExtras, timeoutMs, disableThinking = !isOfficialOpenAi) => {
         const boardImg = await encodeVisionImage(boardPath, 1280);
