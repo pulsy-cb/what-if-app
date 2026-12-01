@@ -1844,6 +1844,10 @@ async function handleTool(name, args = {}) {
     fs.writeFileSync(roundsPath, JSON.stringify({ inputHash, count: roundCount, at: new Date().toISOString() }, null, 2));
 
     const epMetaData = readJsonSafe(path.join(epDir, 'meta.json'), {});
+    const rawScript = epMetaData?.script;
+    const narrationText = Array.isArray(rawScript)
+      ? rawScript.map((s) => (typeof s === 'string' ? s : (s?.text || ''))).filter(Boolean).join(' ')
+      : String(rawScript || '');
     const deterministicQa = {
       axisJumps: qa.axisJumps || [],
       cuts: (qa.cuts || []).map((cq) => ({
@@ -1854,7 +1858,17 @@ async function handleTool(name, args = {}) {
     };
     const visionContext = {
       title: ep.title,
-      narrationExcerpt: String(epMetaData?.script || '').slice(0, 600),
+      cast: (ep.cast || []).map((c) => {
+        const entry = catByFile.get(c.vrmFile);
+        return {
+          id: c.id,
+          label: c.label || c.id,
+          gender: entry?.recipe?.gender || null,
+          top: entry?.resolvedState?.outfit?.activeSlots?.tops || entry?.recipe?.outfit?.clothingSet || null,
+          hair: entry?.recipe?.hair?.hairSet || null,
+        };
+      }),
+      narrationExcerpt: narrationText.slice(0, 600),
       directorExcerpt: dirText.slice(0, 600),
       cuts: cuts.map((x) => ({
         id: x.id,
@@ -1873,7 +1887,7 @@ async function handleTool(name, args = {}) {
       try {
         const parts = [
           {
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry (sightline occlusion, 180-deg axis continuity, pixel luma/contrast). Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, hair-clipping FX, empty backgrounds, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
           },
           { inlineData: { mimeType: 'image/png', data: fs.readFileSync(boardPath).toString('base64') } },
         ];
@@ -1888,7 +1902,13 @@ async function handleTool(name, args = {}) {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                thinkingConfig: { thinkingBudget: 1024 },
+              },
+            }),
           },
           90000
         );
@@ -1902,7 +1922,7 @@ async function handleTool(name, args = {}) {
         const content = [
           {
             type: 'text',
-            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
+            text: `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard, motion contact sheets, 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Note that cast members are stylized anime VRoid avatars identified by their outfit/hair in visionContext.cast — do not claim a character is missing merely because an adult avatar has a youthful anime face when a distinct character matching their cast slot is visibly framed. REJECT (pass=false) any empty room / missing characters / un-staged shots even if the board header says PASS, and flag frozen statue shots, occluded heads/subjects, bad framing, dark/clipped exposure, or monotonous angles. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`,
           },
           { type: 'image_url', image_url: { url: `data:image/png;base64,${fs.readFileSync(boardPath).toString('base64')}` } },
         ];
