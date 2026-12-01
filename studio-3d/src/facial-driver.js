@@ -72,13 +72,39 @@ function frenchWordVowels(word) {
 }
 
 /**
+ * Normalize dialogueSpans supporting { start, end }, { startSec, endSec }, and { startWord, endWord }.
+ */
+export function normalizeDialogueSpans(dialogueSpans = [], words = []) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of dialogueSpans || []) {
+    if (!raw || typeof raw !== 'object' || !raw.speaker) continue;
+    let start = Number(raw.start ?? raw.startSec);
+    let end = Number(raw.end ?? raw.endSec);
+    if (!Number.isFinite(start) && Number.isInteger(raw.startWord) && words[raw.startWord]) {
+      start = Number(words[raw.startWord].s);
+    }
+    if (!Number.isFinite(end) && Number.isInteger(raw.endWord) && words[raw.endWord]) {
+      end = Number(words[raw.endWord].e);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const key = `${raw.speaker}|${start.toFixed(3)}|${end.toFixed(3)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...raw, speaker: String(raw.speaker), start, end });
+  }
+  return out;
+}
+
+/**
  * STRICT dialogue-only word-level lip-sync builder.
  * Mouth visemes are generated EXCLUSIVELY for words inside `dialogueSpans` whose `speaker === actorId`.
  * During narrator voice-over (`speaker !== actorId`), mouth weights are strictly 0.000!
  */
 export function buildStrictDialogueLipSync(words = [], dialogueSpans = [], actorId = '') {
   const mouthTracks = {};
-  const mySpans = dialogueSpans.filter((sp) => sp.speaker === actorId);
+  const normalized = normalizeDialogueSpans(dialogueSpans, words);
+  const mySpans = normalized.filter((sp) => sp.speaker === actorId);
   if (!mySpans.length || !words.length) return { mouthTracks, mySpans };
 
   const pushMouth = (name, t, w) => {

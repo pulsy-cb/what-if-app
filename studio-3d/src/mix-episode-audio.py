@@ -30,17 +30,30 @@ SFX_ALIASES = {
 
 def build_search_dirs(repo_root: pathlib.Path) -> list[pathlib.Path]:
     dirs: list[pathlib.Path] = []
+    seen: set[pathlib.Path] = set()
+
+    def add_dir(p: pathlib.Path) -> None:
+        rp = p.resolve()
+        if rp.is_dir() and rp not in seen:
+            seen.add(rp)
+            dirs.append(rp)
+
     env_dir = os.environ.get("WHATIF_SFX_LIB_DIR", "").strip()
     if env_dir:
-        p = pathlib.Path(env_dir)
-        if p.is_dir():
-            dirs.append(p)
-    default_lib = repo_root / "data" / "library" / "sfx"
-    if default_lib.is_dir() and default_lib not in dirs:
-        dirs.append(default_lib)
-    for proj_sfx in sorted((repo_root / "data" / "projects").glob("*/library/sfx")):
-        if proj_sfx.is_dir() and proj_sfx not in dirs:
-            dirs.append(proj_sfx)
+        add_dir(pathlib.Path(env_dir))
+
+    data_roots: list[pathlib.Path] = []
+    whatif_data = os.environ.get("WHATIF_DATA", "").strip()
+    if whatif_data:
+        data_roots.append(pathlib.Path(whatif_data))
+    data_roots.append(repo_root / "data")
+
+    for root in data_roots:
+        add_dir(root / "library" / "sfx")
+        projs_dir = root / "projects"
+        if projs_dir.is_dir():
+            for proj_sfx in sorted(projs_dir.glob("*/library/sfx")):
+                add_dir(proj_sfx)
     return dirs
 
 

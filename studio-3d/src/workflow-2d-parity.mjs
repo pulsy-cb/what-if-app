@@ -51,6 +51,21 @@ export function assembleEpisodeFromShots(epDir, { fallbackMeta = {}, orderedIds 
     cuts.sort((a, b) => Number(a.startSec || 0) - Number(b.startSec || 0));
   }
 
+  const mergedSpans = [];
+  const seenSpan = new Set();
+  const pushSpan = (sp) => {
+    if (!sp || typeof sp !== 'object' || !sp.speaker) return;
+    const key = JSON.stringify([sp.speaker, sp.start ?? sp.startSec ?? sp.startWord, sp.end ?? sp.endSec ?? sp.endWord]);
+    if (seenSpan.has(key)) return;
+    seenSpan.add(key);
+    mergedSpans.push(sp);
+  };
+  for (const sp of (meta.dialogueSpans || [])) pushSpan(sp);
+  for (const c of cuts) {
+    for (const sp of (c.dialogueSpans || [])) pushSpan(sp);
+    for (const sp of (c.dialogue || [])) pushSpan(sp);
+  }
+
   return {
     slug: meta.slug || path.basename(epDir),
     title: meta.title || meta.slug || path.basename(epDir),
@@ -61,7 +76,7 @@ export function assembleEpisodeFromShots(epDir, { fallbackMeta = {}, orderedIds 
     outlineMode: meta.outlineMode || 'native',
     ...(meta.allowSharedUniform !== undefined ? { allowSharedUniform: meta.allowSharedUniform } : {}),
     cast: meta.cast || [],
-    dialogueSpans: meta.dialogueSpans || [],
+    dialogueSpans: mergedSpans,
     cuts,
   };
 }

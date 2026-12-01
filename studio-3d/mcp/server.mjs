@@ -27,8 +27,9 @@ import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES
 
 const execFileAsync = promisify(execFile);
 
-const REVIEWS_3D_DIR = process.env.STUDIO3D_REVIEWS_DIR || path.join(process.env.WHATIF_DATA || path.join(REPO_ROOT, 'data'), '.reviews-3d');
-const PROJECTS_2D_DIR = path.join(REPO_ROOT, 'data', 'projects');
+const DATA_DIR = process.env.WHATIF_DATA || path.join(REPO_ROOT, 'data');
+const REVIEWS_3D_DIR = process.env.STUDIO3D_REVIEWS_DIR || path.join(DATA_DIR, '.reviews-3d');
+const PROJECTS_2D_DIR = path.join(DATA_DIR, 'projects');
 const POLYFORK_CATALOG_PATH = path.join(STUDIO_DIR, 'polyfork', 'catalog.json');
 const REVIEW_HMAC_SECRET = process.env.WHATIF_3D_REVIEW_SECRET;
 const PYTHON = process.env.WHATIF_3D_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -970,22 +971,25 @@ async function handleTool(name, args = {}) {
   }
 
   if (name === 'studio3d_list_sfx') {
-    const dirs = [];
+    const dirSet = new Set();
     if (process.env.WHATIF_SFX_LIB_DIR && fs.existsSync(process.env.WHATIF_SFX_LIB_DIR)) {
-      dirs.push(process.env.WHATIF_SFX_LIB_DIR);
+      dirSet.add(path.resolve(process.env.WHATIF_SFX_LIB_DIR));
     }
-    dirs.push(path.join(REPO_ROOT, 'data', 'library', 'sfx'));
-    if (fs.existsSync(PROJECTS_2D_DIR)) {
-      for (const proj of fs.readdirSync(PROJECTS_2D_DIR).sort()) {
-        const pSfx = path.join(PROJECTS_2D_DIR, proj, 'library', 'sfx');
-        if (fs.existsSync(pSfx)) dirs.push(pSfx);
+    for (const root of [DATA_DIR, path.join(REPO_ROOT, 'data')]) {
+      const libDir = path.join(root, 'library', 'sfx');
+      if (fs.existsSync(libDir)) dirSet.add(path.resolve(libDir));
+      const projsDir = path.join(root, 'projects');
+      if (fs.existsSync(projsDir)) {
+        for (const proj of fs.readdirSync(projsDir).sort()) {
+          const pSfx = path.join(projsDir, proj, 'library', 'sfx');
+          if (fs.existsSync(pSfx)) dirSet.add(path.resolve(pSfx));
+        }
       }
     }
     const seen = new Map();
-    for (const d of dirs) {
-      if (!fs.existsSync(d)) continue;
-      for (const f of fs.readdirSync(d).filter((x) => x.endsWith('.mp3')).sort()) {
-        const clip = f.replace(/-[0-9a-f]{6,}\.mp3$/i, '').replace(/\.mp3$/i, '');
+    for (const d of dirSet) {
+      for (const f of fs.readdirSync(d).filter((x) => /\.(mp3|wav|ogg|flac)$/i.test(x)).sort()) {
+        const clip = f.replace(/-[0-9a-f]{6,}\.(mp3|wav|ogg|flac)$/i, '').replace(/\.(mp3|wav|ogg|flac)$/i, '');
         if (!seen.has(clip)) seen.set(clip, { clip, file: f, dir: d });
       }
     }
@@ -1114,6 +1118,8 @@ async function handleTool(name, args = {}) {
       if (!CLEAN_SLUG_RE.test(projectSlug)) throw new Error(`Invalid 2D project slug: ${projectSlug}`);
       const projectRoots = [
         path.join(PROJECTS_2D_DIR, projectSlug),
+        path.join(DATA_DIR, projectSlug, 'projet'),
+        path.join(REPO_ROOT, 'data', 'projects', projectSlug),
         path.join(REPO_ROOT, 'data', projectSlug, 'projet'),
       ];
       const episodeIn = (root) => path.join(root, 'src', 'episodes', projectSlug);

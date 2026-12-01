@@ -1930,7 +1930,13 @@ async function init() {
   ]);
   GESTURES = loadedGestures;
 
-  const dialogueSpans = EPISODE.dialogueSpans || [];
+  const dialogueSpans = [
+    ...(EPISODE.dialogueSpans || []),
+    ...(EPISODE.cuts || []).flatMap((c) => [
+      ...(Array.isArray(c.dialogueSpans) ? c.dialogueSpans : []),
+      ...(Array.isArray(c.dialogue) ? c.dialogue : []),
+    ]),
+  ];
   const duration = EPISODE.durationSec || 18.0;
   loadedActors.forEach((actor, idx) => {
     ACTORS[actor.id] = actor;

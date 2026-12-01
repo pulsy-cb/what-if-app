@@ -13,6 +13,8 @@ import { validatePropRecipe, createPropFromRecipe } from './src/prop-recipe.js';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from './src/prop-library.mjs';
 import { compileRoom } from './src/layout-solver.js';
 import { validateEpisodeTimeline } from './validate-episode.mjs';
+import { normalizeDialogueSpans, buildStrictDialogueLipSync } from './src/facial-driver.js';
+import { assembleEpisodeFromShots } from './src/workflow-2d-parity.mjs';
 
 test('D1: buildQaFixHint and collectCutFixHints produce deduplicated actionable hints', () => {
   const h1 = buildQaFixHint({ code: 'HEAD_OCCLUDED', blockers: ['lamp_1'] }, { cutId: 'C02' });
@@ -182,5 +184,45 @@ test('D4: All 12 built-in prop presets build grounded Three.js meshes and custom
     assert.ok(room.items.some((it) => it.id === 'case_1'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Dialogue lip-sync: supports start/end, startSec/endSec, startWord/endWord & hoists per-cut spans', () => {
+  const words = [
+    { w: 'Il', s: 0.0, e: 0.2 },
+    { w: 'dit', s: 0.25, e: 0.45 },
+    { w: 'Ça', s: 1.0, e: 1.2 },
+    { w: 'va', s: 1.25, e: 1.5 },
+    { w: 'Oui', s: 2.0, e: 2.3 },
+  ];
+  const spans = [
+    { speaker: 'papa', startWord: 2, endWord: 3 },
+    { speaker: 'ado', startSec: 1.95, endSec: 2.35 },
+  ];
+  const norm = normalizeDialogueSpans(spans, words);
+  assert.equal(norm.length, 2);
+  assert.equal(norm[0].start, 1.0);
+  assert.equal(norm[0].end, 1.5);
+  assert.equal(norm[1].start, 1.95);
+
+  const papaLip = buildStrictDialogueLipSync(words, spans, 'papa');
+  assert.equal(papaLip.mySpans.length, 1);
+  assert.ok(Object.keys(papaLip.mouthTracks).length > 0);
+
+  const tmpEp = fs.mkdtempSync(path.join(os.tmpdir(), 'ep-lip-'));
+  try {
+    fs.mkdirSync(path.join(tmpEp, 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(tmpEp, 'episode_meta.json'), JSON.stringify({ slug: 'lip', durationSec: 3.0, cast: [] }));
+    fs.writeFileSync(path.join(tmpEp, 'shots', 'C01.json'), JSON.stringify({
+      id: 'C01',
+      startSec: 0,
+      endSec: 3.0,
+      dialogueSpans: [{ speaker: 'papa', startWord: 2, endWord: 3 }],
+      dialogue: [{ speaker: 'ado', startSec: 1.95, endSec: 2.35 }],
+    }));
+    const assembled = assembleEpisodeFromShots(tmpEp);
+    assert.equal(assembled.dialogueSpans.length, 2);
+  } finally {
+    fs.rmSync(tmpEp, { recursive: true, force: true });
   }
 });
