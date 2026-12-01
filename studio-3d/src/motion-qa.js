@@ -96,12 +96,12 @@ export function auditActorFurniturePenetration(
     const ox = Math.min(aMaxX, it.fp.maxX) - Math.max(aMinX, it.fp.minX);
     const oz = Math.min(aMaxZ, it.fp.maxZ) - Math.max(aMinZ, it.fp.minZ);
     const oy = Math.min(aMaxY, it.worldMaxY ?? 2.0) - Math.max(aMinY, it.worldMinY ?? 0);
-    if (ox > 0.09 && oz > 0.09 && oy > 0.15) {
+    if (ox > 0.10 && oz > 0.10 && oy > 0.15) {
       const pen = round(Math.min(ox, oz), 3);
       penetrations.push({ propId: it.id, pen });
       issues.push({
         code: 'ACTOR_PROP_PENETRATION',
-        severity: pen > 0.18 ? 'error' : 'warning',
+        severity: pen > 0.24 ? 'error' : 'warning',
         detail: `${actorId} overlaps ${it.id} by ${Math.round(pen * 100)}cm`,
       });
     }

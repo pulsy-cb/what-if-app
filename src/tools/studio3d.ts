@@ -185,7 +185,7 @@ function makeTool(
       };
 
       if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
-        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'imagePath'];
+        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
         for (const k of imgKeys) {
           mirrorImageFile(parsed[k]);
         }
@@ -285,8 +285,7 @@ export const studio3dTools: Tool[] = [
     {
       type: 'object',
       properties: {
-        room: { type: 'string', description: 'Room name (e.g. "classroom", "cafe", or custom name).' },
-        slug: { type: 'string', description: 'Optional episode slug if inspecting an episode room.' },
+        room: { description: 'Room name (e.g. "classroom", "cafe", or custom name) OR inline custom recipe object.' },
       },
       required: ['room'],
       additionalProperties: false,
@@ -301,8 +300,8 @@ export const studio3dTools: Tool[] = [
       properties: {
         category: { type: 'string', description: 'Optional category filter (faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs, hairSets, clothingSets, tops, bottoms, shoes, glasses, hat).' },
         gender: { type: 'string', description: 'Optional gender filter ("female", "male", "unisex").' },
-        q: { type: 'string', description: 'Optional FR/EN keyword search.' },
-        limit: { type: 'integer', description: 'Max items (default 25).' },
+        query: { type: 'string', description: 'Optional FR/EN keyword search.' },
+        limit: { type: 'integer', description: 'Max items (default 40).' },
       },
       additionalProperties: false,
     },
@@ -354,15 +353,16 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_create_gesture',
-    'Author and save a new binary .vrma upper-body gesture clip from keyframes.',
+    'Author and save a new binary .vrma upper-body gesture clip from declarative bone Euler keyframes.',
     {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Gesture name (e.g. "wave_goodbye").' },
-        duration: { type: 'number', description: 'Loop duration in seconds (default 1.8).' },
-        keyframes: { type: 'array', description: 'Array of { t, bones: { boneName: [rx, ry, rz] } }.', items: { type: 'object' } },
+        spec: {
+          type: 'object',
+          description: '{ name, duration?, loop?, tracks: { rightUpperArm: [{ t, eulerDeg: [x,y,z] }], ... } }',
+        },
       },
-      required: ['name', 'keyframes'],
+      required: ['spec'],
       additionalProperties: false,
     },
     { timeoutMs: 30_000 },
@@ -396,11 +396,12 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_shot_words',
-    'Return indexed spoken words ([i@sec | f<frame>]) across the episode or within a time window.',
+    'Return indexed spoken words ([i@sec | f<frame>]) per cut, across the episode, or within a time window.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
+        cutIds: { type: 'array', items: { type: 'string' }, description: 'Optional cut IDs filter.' },
         startSec: { type: 'number', description: 'Optional start time in seconds.' },
         endSec: { type: 'number', description: 'Optional end time in seconds.' },
       },

@@ -101,6 +101,49 @@ const FACIALS = {};
 const DESK_REPORTS = new Map();
 const HELD_REPORTS = new Map();
 const CUT_PIECES = new Map();
+const SAVED_PROP_TRANSFORMS = new WeakMap();
+
+function ensurePropSavedAndReset(inst) {
+  for (const obj of Object.values(inst.refs || {})) {
+    if (!obj) continue;
+    if (!SAVED_PROP_TRANSFORMS.has(obj)) {
+      SAVED_PROP_TRANSFORMS.set(obj, {
+        pos: obj.position.clone(),
+        quat: obj.quaternion.clone(),
+      });
+    } else {
+      const saved = SAVED_PROP_TRANSFORMS.get(obj);
+      obj.position.copy(saved.pos);
+      obj.quaternion.copy(saved.quat);
+    }
+  }
+}
+
+function resolveIkTargetPos(specTarget, inst) {
+  if (Array.isArray(specTarget) && specTarget.length >= 3) {
+    return specTarget.map(Number);
+  }
+  if (typeof specTarget === 'string') {
+    const it = inst.byId?.[specTarget];
+    if (it) return [it.centerX, it.worldMaxY ?? (it.y + 0.75), it.centerZ];
+    const obj = inst.refs?.[specTarget];
+    if (obj) return [obj.position.x, obj.position.y + 0.5, obj.position.z];
+  }
+  if (specTarget && typeof specTarget === 'object' && specTarget.actor && ACTORS[specTarget.actor]) {
+    const targetActor = ACTORS[specTarget.actor];
+    targetActor.vrm.scene.updateMatrixWorld(true);
+    const boneName = specTarget.bone || 'rightHand';
+    const node = targetActor.vrm.humanoid?.getNormalizedBoneNode?.(boneName);
+    const off = specTarget.offset || [0, 0, 0];
+    if (node) {
+      const v = node.getWorldPosition(new THREE.Vector3());
+      return [v.x + (off[0] || 0), v.y + (off[1] || 0), v.z + (off[2] || 0)];
+    }
+    const p = targetActor.vrm.scene.position;
+    return [p.x + (off[0] || 0), p.y + 1.0 + (off[1] || 0), p.z + (off[2] || 0)];
+  }
+  return null;
+}
 
 function createPaperReport() {
   const canvas = document.createElement('canvas');
@@ -416,11 +459,27 @@ function resolveFollowActorCamera(camSpec, cut, tSec, inst, activeSpecs) {
   const fov = resolveCamFov(followCfg, resolveCamFov(camSpec, 38));
 
   const sampleTargetAt = (ts) => {
+    const dur = Math.max(0.1, cut.endSec - cut.startSec);
+    const frac = Math.max(0, Math.min(1, (ts - cut.startSec) / dur));
     if (baseSpec?.route?.length) {
-      const dur = Math.max(0.1, cut.endSec - cut.startSec);
-      const frac = Math.max(0, Math.min(1, (ts - cut.startSec) / dur));
       const p = sampleNavRoute(baseSpec.route, frac);
       return [p.x, 0, p.z];
+    }
+    if (baseSpec?.action === 'walk_navmesh' && inst?.data?.nav?.path?.length) {
+      const p = sampleNavMeshPath(inst.data.nav.path, frac);
+      return [p.x, 0, p.z];
+    }
+    if (
+      (baseSpec?.action === 'walk_line' || baseSpec?.action === 'walk_to') &&
+      Array.isArray(baseSpec.from) &&
+      Array.isArray(baseSpec.to || baseSpec.walkTo)
+    ) {
+      const dest = baseSpec.to || baseSpec.walkTo;
+      return [
+        baseSpec.from[0] + (dest[0] - baseSpec.from[0]) * frac,
+        0,
+        baseSpec.from[1] + (dest[1] - baseSpec.from[1]) * frac,
+      ];
     }
     if (actor) {
       const p = actor.vrm.scene.position;
@@ -697,50 +756,6 @@ function evaluateEpisodeAtFrame(frameIdx) {
     const piece = pieces.getObjectByName(spec.id);
     if (piece) piece.visible = localT >= (spec.atLocalSec ?? 0);
   }
-
-  const SAVED_PROP_TRANSFORMS = new WeakMap();
-
-function ensurePropSavedAndReset(inst) {
-  for (const obj of Object.values(inst.refs || {})) {
-    if (!obj) continue;
-    if (!SAVED_PROP_TRANSFORMS.has(obj)) {
-      SAVED_PROP_TRANSFORMS.set(obj, {
-        pos: obj.position.clone(),
-        quat: obj.quaternion.clone(),
-      });
-    } else {
-      const saved = SAVED_PROP_TRANSFORMS.get(obj);
-      obj.position.copy(saved.pos);
-      obj.quaternion.copy(saved.quat);
-    }
-  }
-}
-
-function resolveIkTargetPos(specTarget, inst) {
-  if (Array.isArray(specTarget) && specTarget.length >= 3) {
-    return specTarget.map(Number);
-  }
-  if (typeof specTarget === 'string') {
-    const it = inst.byId?.[specTarget];
-    if (it) return [it.centerX, it.worldMaxY ?? (it.y + 0.75), it.centerZ];
-    const obj = inst.refs?.[specTarget];
-    if (obj) return [obj.position.x, obj.position.y + 0.5, obj.position.z];
-  }
-  if (specTarget && typeof specTarget === 'object' && specTarget.actor && ACTORS[specTarget.actor]) {
-    const targetActor = ACTORS[specTarget.actor];
-    targetActor.vrm.scene.updateMatrixWorld(true);
-    const boneName = specTarget.bone || 'rightHand';
-    const node = targetActor.vrm.humanoid?.getNormalizedBoneNode?.(boneName);
-    const off = specTarget.offset || [0, 0, 0];
-    if (node) {
-      const v = node.getWorldPosition(new THREE.Vector3());
-      return [v.x + (off[0] || 0), v.y + (off[1] || 0), v.z + (off[2] || 0)];
-    }
-    const p = targetActor.vrm.scene.position;
-    return [p.x + (off[0] || 0), p.y + 1.0 + (off[1] || 0), p.z + (off[2] || 0)];
-  }
-  return null;
-}
 
   ensurePropSavedAndReset(inst);
 

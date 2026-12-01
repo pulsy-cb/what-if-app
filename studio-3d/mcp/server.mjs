@@ -258,6 +258,7 @@ const TOOLS = [
           description:
             'Optional category filter (e.g. "faceSets", "iris", "eyebrow", "eyelash", "eyeline", "mouth", "face_skin", "morphs", "hairSets", "clothingSets", "tops", "bottoms", "shoes", "glasses", "hat").',
         },
+        gender: { type: 'string', description: 'Optional gender filter ("female", "male", "unisex").' },
         query: { type: 'string', description: 'Optional case-insensitive search substring on id/label/description.' },
         limit: { type: 'integer', description: 'Max items returned per category (default 40).' },
       },
@@ -338,12 +339,14 @@ const TOOLS = [
   {
     name: 'studio3d_shot_words',
     description:
-      'Return indexed spoken words ([i@sec | f<frame>]) per cut (or across the entire episode) so actor beats, camera beats, and dialogueSpans align to exact words.',
+      'Return indexed spoken words ([i@sec | f<frame>]) per cut (or across the entire episode / time window) so actor beats, camera beats, and dialogueSpans align to exact words.',
     inputSchema: {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         cutIds: { type: 'array', items: { type: 'string' }, description: 'Optional cut IDs filter.' },
+        startSec: { type: 'number', description: 'Optional start time in seconds.' },
+        endSec: { type: 'number', description: 'Optional end time in seconds.' },
       },
       required: ['slug'],
       additionalProperties: false,
@@ -721,12 +724,14 @@ async function handleTool(name, args = {}) {
 
   if (name === 'studio3d_vroid_catalog') {
     const category = args.category ? String(args.category).trim() : '';
-    const q = args.query ? String(args.query).trim() : '';
+    const q = (args.query ?? args.q) ? String(args.query ?? args.q).trim() : '';
+    const gender = args.gender ? String(args.gender).trim() : '';
     const limit = Math.max(1, Math.min(200, Number(args.limit || 40)));
 
     if (category) {
       const qs = new URLSearchParams({ category, limit: String(limit) });
       if (q) qs.set('query', q);
+      if (gender) qs.set('gender', gender);
       const data = await fetchJson(`${VROID_API}/api/catalog?${qs.toString()}`, {}, 15000);
       return {
         ok: true,
@@ -917,9 +922,17 @@ async function handleTool(name, args = {}) {
   }
 
   if (name === 'studio3d_create_gesture') {
+    const spec = args.spec && typeof args.spec === 'object'
+      ? args.spec
+      : {
+          name: args.name,
+          duration: args.duration,
+          loop: args.loop,
+          tracks: args.tracks || args.keyframes,
+        };
     const { stdout } = await execFileAsync(
       'node',
-      [path.join(STUDIO_DIR, 'src', 'create-gesture.mjs'), '--spec', JSON.stringify(args.spec || {})],
+      [path.join(STUDIO_DIR, 'src', 'create-gesture.mjs'), '--spec', JSON.stringify(spec)],
       { cwd: STUDIO_DIR, timeout: 30000 }
     );
     return JSON.parse(stdout.trim());
@@ -956,13 +969,22 @@ async function handleTool(name, args = {}) {
     const ep = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
     const fps = ep?.fps || 30;
     const fmt = (w, i) => `[${i}@${Number(w.s).toFixed(2)}s|f${Math.round(Number(w.s) * fps)}] ${w.w}${w.p || ''}`;
+    const hasStart = Number.isFinite(Number(args.startSec));
+    const hasEnd = Number.isFinite(Number(args.endSec));
+    const wStart = hasStart ? Number(args.startSec) : -Infinity;
+    const wEnd = hasEnd ? Number(args.endSec) : Infinity;
 
-    if (!ep || !Array.isArray(ep.cuts) || !ep.cuts.length) {
+    if (!ep || !Array.isArray(ep.cuts) || !ep.cuts.length || hasStart || hasEnd) {
+      const filtered = [];
+      words.forEach((w, i) => {
+        const mid = (Number(w.s) + Number(w.e)) * 0.5;
+        if (mid >= wStart && mid <= wEnd) filtered.push(fmt(w, i));
+      });
       return {
         ok: true,
         slug,
         totalWords: words.length,
-        words: words.map((w, i) => fmt(w, i)).join(' '),
+        words: filtered.join(' '),
       };
     }
 
@@ -1186,9 +1208,6 @@ async function handleTool(name, args = {}) {
     const validated = validatePropRecipe(recipe);
     const epDir = path.join(EPISODES_DIR, slug);
     fs.mkdirSync(epDir, { recursive: true });
-    if (!fs.existsSync(path.join(epDir, 'scenes_compiled.json'))) {
-      fs.writeFileSync(path.join(epDir, 'scenes_compiled.json'), '{}');
-    }
     await buildEpisode(epDir, { inspector: true });
     const tmpProp = path.join(epDir, `.prop-${Date.now()}.json`);
     fs.writeFileSync(tmpProp, JSON.stringify(recipe, null, 2));

@@ -7,10 +7,15 @@ import { ensurePolyforkAssets } from './src/polyfork-registry.mjs';
 import { studioDir } from './paths.mjs';
 
 export async function buildEpisode(episodeDir, { inspector = false } = {}) {
-  const scenes = episodeDir
-    ? JSON.parse(await fs.readFile(path.join(episodeDir, 'scenes_compiled.json'), 'utf8'))
-    : {};
-  const assets = [...new Set(Object.values(scenes).flatMap((room) => room.items.map((item) => item.asset)).filter(Boolean))].sort();
+  let scenes = {};
+  if (episodeDir) {
+    try {
+      scenes = JSON.parse(await fs.readFile(path.join(episodeDir, 'scenes_compiled.json'), 'utf8'));
+    } catch (err) {
+      if (!inspector || err?.code !== 'ENOENT') throw err;
+    }
+  }
+  const assets = [...new Set(Object.values(scenes).flatMap((room) => (room.items || []).map((item) => item.asset)).filter(Boolean))].sort();
   const polyforkAssets = assets.filter((id) => id !== 'prop_recipe');
   await ensurePolyforkAssets(polyforkAssets);
   const imports = polyforkAssets.map((id, index) => `import { createAsset as asset${index} } from ${JSON.stringify(`../polyfork/${id}.mjs`)};`);

@@ -51,25 +51,26 @@ You work using ONLY the \`studio3d_*\` tools (plus \`view_image\` to inspect cha
 
 ### Phase 2 — Direct the Cut & Pin Locks
 1. Call \`studio3d_shot_words\` to read exact \`[i@sec | f<frame>]\` word indices.
-2. Call \`studio3d_plan_shots\` (\`slug\`, \`mood\`, \`time\`, \`defaultRoom\`, \`shots: [{ fromWord, room?, cam?, angle?, move?, look?, vfx? }]\`) BEFORE writing \`DIRECTOR.md\` or shots. Cut on real meaning boundaries, keeping \`>= 12 cuts/min\` in 9:16 (\`<= 3.5s\` per cut).
-3. Call \`studio3d_episode_pin\` to lock language, POV (\`first\`/\`third\`), narrator gender, and per-cut word windows.
+2. Call \`studio3d_plan_shots\` (\`slug\`, \`mood\`, \`time\`, \`defaultRoom\`, \`shots: [{ fromWord, room?, cam?, angle?, move?, look?, lighting?, vfx? }]\`, optional \`roomInteractions\`) BEFORE writing \`DIRECTOR.md\` or shots. Cut on real meaning boundaries, keeping \`>= 12 cuts/min\` in 9:16 (\`<= 3.5s\` per cut).
+3. Call \`studio3d_episode_pin\` to lock language, POV (\`first\`/\`third\`), narrator gender, per-cut word windows, and \`roomsSummary\` (\`actionAnchors\` + \`sockets\`).
 
-### Phase 3 — Rooms (Kit-first), Cast (Distinct + Previews), \`DIRECTOR.md\` & Staging Cards
-1. **Rooms (Kit-first)**: call \`studio3d_list_rooms\`. If the story needs a new location, **ALWAYS call \`studio3d_list_kits\` + \`studio3d_get_kit\` FIRST** to adapt one of the 58+ Polyfork kits before searching isolated props via \`studio3d_search_polyfork\`. Inspect custom rooms with \`studio3d_inspect_room\` and save with \`studio3d_save_room\`.
+### Phase 3 — Rooms (Kit-first + Interactions First), Cast (Distinct + Previews), \`DIRECTOR.md\` & Staging Cards
+1. **Rooms (Kit-first & Interaction-First)**: call \`studio3d_list_rooms\`. If the story needs a new location, **ALWAYS call \`studio3d_list_kits\` + \`studio3d_get_kit\` FIRST** to adapt one of the 58+ Polyfork kits before searching isolated props via \`studio3d_search_polyfork\`. If a specific story prop is absent from Polyfork, design a declarative JSON fallback with \`studio3d_preview_prop\` and place it via \`asset: "prop_recipe"\`. Inspect custom rooms with \`studio3d_inspect_room\` and save with \`studio3d_save_room\`.
 2. **Cast (Distinct Faces, Outfits & Makeup)**: call \`studio3d_vroid_catalog\` and \`studio3d_list_characters\`. Create distinct characters via \`studio3d_create_character\` (unique \`face\`, \`morphs\`, \`outfit.clothingSet\`/\`tops\` — never share tops/outfits unless \`allowSharedUniform: true\`; use top-level \`recipe.makeup\` when appropriate) and inspect the returned \`previewPortraitPath\` with \`view_image\`.
-3. Call \`studio3d_write_director\` (\`>= 200\` chars) detailing rooms/kits, cast silhouettes/makeup, lighting, and pacing.
+3. Call \`studio3d_write_director\` (\`>= 200\` chars) detailing rooms/kits, cast silhouettes/makeup, lighting mood, and pacing.
 4. Call \`studio3d_stage_shots\` with concrete physical \`does\` verbs, varied \`cam\` (\`establishing|wide|medium|close|ots|deep\`) & \`angle\` (\`low|level|high\`), and \`beatsCount >= 1\` on every cut \`> 2.0s\`.
-5. Call \`studio3d_compile_rooms\` to compile Rapier3D physics, NavMesh, Smart Sockets, and \`dist/episode-runtime.js\`.
+5. Call \`studio3d_compile_rooms\` (pass \`interactions\` per room if needed: \`walkCorridors\`, \`handovers\`, \`graspables\`, \`seating\`, \`cameraZones\`) to auto-clear blocking decor, compile Rapier3D physics, NavMesh, Smart Sockets, \`actionAnchors\`, and \`dist/episode-runtime.js\`.
 
-### Phase 4 — Modular Shot Authoring (\`studio3d_edit_shot\`)
-Author each cut \`C01..CN\` with \`studio3d_edit_shot({ slug, id, cut })\`:
-- **Actor \`beats\`** (\`atWord\`, \`action\`, \`gesture\`, \`emotion\`, \`lookAt\`, \`walkTo\`): chain reactions on exact spoken words (automatic anticipation + overshoot + \`beatRecoil\`). Vary \`yaw\` (3/4 or \`faceActor\`), avoid staring at \`camera\`.
-- **Camera \`beats\` & Presets** (\`cam\`, \`on\`, \`over\` for OTS, \`side\`, \`angle: 'low'|'level'|'high'\`, \`move: 'push'|'pull'|'pan'|'whip'|'snap'|'still'\`, \`handheld\`, \`foreground: 'doorframe'|'plant'|'shoulder'|'none'\`).
+### Phase 4 — Modular Shot Authoring (\`studio3d_edit_shot\` & \`studio3d_undo_edit\`)
+Author each cut \`C01..CN\` with \`studio3d_edit_shot({ slug, id, cut })\` (use \`studio3d_undo_edit\` to revert cleanly if an edit worsens QA):
+- **Actor \`beats\` & Limb IK**: chain reactions on exact \`atWord\` (\`action\`, \`gesture\`, \`emotion\`, \`lookAt\`, \`walkTo\`, or declarative \`ik: { leftArm?, rightArm?, leftLeg?, rightLeg?, groundFeet?, reachInSec? }\` with \`carryProp\` to lock props to hands). Vary \`yaw\` (3/4 or \`faceActor\`), avoid staring at \`camera\`.
+- **Cinema Camera**: use presets (\`cam\`, \`on\`, \`over\` for OTS, \`side\`, \`angle\`, \`move\`, \`handheld\`, \`foreground\`) OR cinema optics \`lensMm\` (\`24|35|50|85|135\`), curved \`rail: [{ pos, target?, lensMm? }, ...]\`, \`followActor\`, \`subjects: ['a','b']\`, and \`holdBody: true\`.
+- **Cinema Lighting**: choose from 9 \`cut.lighting\` presets (\`day|afternoon|overcast|golden|dusk|night|interior|stage|storm\`), optional \`lightingOverride\`, and animated \`cut.lights\` (\`point|spot\`, \`aimAt\`, \`flicker: 'candle'|'neon'|'phone'|'police'|'lightning'\`).
 - **Strict Dialogue-Only Lip-Sync**: \`dialogueSpans\` ONLY for explicit spoken lines (\`speaker === actor.id\`).
 
 ### Phase 5 — QA Board on Modal T4 & Mandatory Independent Reviewer
-1. Call \`studio3d_render_board({ slug })\` (renders \`out/board.png\` + \`out/motion_strips.png\` on Modal GPU T4). Inspect \`out/board.png\` with \`view_image\`.
-2. Call \`studio3d_request_review({ slug })\`. If rejected, fix **ONLY** the flagged cuts via \`studio3d_edit_shot\`, re-run \`studio3d_render_board\`, and re-review.
+1. Call \`studio3d_render_board({ slug })\` (renders \`out/board.png\` + 3×2 beat \`out/motion_strips.png\` on Modal GPU T4). Inspect \`out/board.png\` with \`view_image\`; optionally call \`studio3d_preview_contact_sheet\` on complex cuts.
+2. Call \`studio3d_request_review({ slug })\` (checks Vision + deterministic sightline \`HEAD_OCCLUDED\`/\`SUBJECT_OCCLUDED\`, 180° \`AXIS_JUMP_180\`, pixel lighting \`TOO_DARK\`/\`LOW_SUBJECT_CONTRAST\`, and mechanics \`IK_REACH_GAP\`/\`FOOT_FLOATING\`/\`ACTOR_PROP_PENETRATION\`). If rejected, fix **ONLY** the flagged cuts via \`studio3d_edit_shot\`, re-run \`studio3d_render_board\`, and re-review.
 
 ### Phase 6 — Render on Modal T4 (or Preview-Only Mode)
 - Call \`studio3d_render_video({ slug })\`. If \`WHATIF_SKIP_RENDER=1\` is active, it builds the live WebGL preview, skips final MP4 rendering, and returns the preview URL \`http://127.0.0.1:3105/?slug=<slug>\`. Deliver the final summary with the preview link \`http://127.0.0.1:3105/?slug=<slug>\` (and MP4 path if rendered).`;
