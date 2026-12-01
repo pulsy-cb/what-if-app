@@ -63,6 +63,16 @@ import {
   computeContactSheetGrid,
 } from './contact-sheet.js';
 import {
+  solveVrmLimbIk,
+  groundVrmFeet,
+  lockPropToVrmHand,
+} from './vrm-ik.js';
+import {
+  auditReachError,
+  auditFootSupportGap,
+  auditActorFurniturePenetration,
+} from './motion-qa.js';
+import {
   parseLensMm,
   focalMmToFovDeg,
   stepCriticalSpringVec3,
@@ -688,6 +698,52 @@ function evaluateEpisodeAtFrame(frameIdx) {
     if (piece) piece.visible = localT >= (spec.atLocalSec ?? 0);
   }
 
+  const SAVED_PROP_TRANSFORMS = new WeakMap();
+
+function ensurePropSavedAndReset(inst) {
+  for (const obj of Object.values(inst.refs || {})) {
+    if (!obj) continue;
+    if (!SAVED_PROP_TRANSFORMS.has(obj)) {
+      SAVED_PROP_TRANSFORMS.set(obj, {
+        pos: obj.position.clone(),
+        quat: obj.quaternion.clone(),
+      });
+    } else {
+      const saved = SAVED_PROP_TRANSFORMS.get(obj);
+      obj.position.copy(saved.pos);
+      obj.quaternion.copy(saved.quat);
+    }
+  }
+}
+
+function resolveIkTargetPos(specTarget, inst) {
+  if (Array.isArray(specTarget) && specTarget.length >= 3) {
+    return specTarget.map(Number);
+  }
+  if (typeof specTarget === 'string') {
+    const it = inst.byId?.[specTarget];
+    if (it) return [it.centerX, it.worldMaxY ?? (it.y + 0.75), it.centerZ];
+    const obj = inst.refs?.[specTarget];
+    if (obj) return [obj.position.x, obj.position.y + 0.5, obj.position.z];
+  }
+  if (specTarget && typeof specTarget === 'object' && specTarget.actor && ACTORS[specTarget.actor]) {
+    const targetActor = ACTORS[specTarget.actor];
+    targetActor.vrm.scene.updateMatrixWorld(true);
+    const boneName = specTarget.bone || 'rightHand';
+    const node = targetActor.vrm.humanoid?.getNormalizedBoneNode?.(boneName);
+    const off = specTarget.offset || [0, 0, 0];
+    if (node) {
+      const v = node.getWorldPosition(new THREE.Vector3());
+      return [v.x + (off[0] || 0), v.y + (off[1] || 0), v.z + (off[2] || 0)];
+    }
+    const p = targetActor.vrm.scene.position;
+    return [p.x + (off[0] || 0), p.y + 1.0 + (off[1] || 0), p.z + (off[2] || 0)];
+  }
+  return null;
+}
+
+  ensurePropSavedAndReset(inst);
+
   // 1. Rapier3D pre-baked physics frame
   if (inst.data.physicsFrames && inst.data.physicsFrames.length) {
     let pIdx = 0;
@@ -748,6 +804,8 @@ function evaluateEpisodeAtFrame(frameIdx) {
       setRigPartAdditive(obj, p.part, p.axis || 'y', p.rad, { absoluteRot: !!p.absoluteRot });
     }
   }
+
+  window.__LAST_IK_REPORTS__ = [];
 
   // 4. Attach active actors & resolve per-actor beat state
   detachAllActors();
@@ -962,6 +1020,50 @@ function evaluateEpisodeAtFrame(frameIdx) {
 
     if (sp.boneOffsets) applyBoneOffsets(actor, sp.boneOffsets);
     resolveArmTorsoSelfCollision(actor, { allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed });
+
+    // Wave-3 analytical 2-bone IK + prop hand-lock + foot grounding
+    if (sp.ik && typeof sp.ik === 'object') {
+      const ramp = sp.ik.reachInSec
+        ? Math.max(0, Math.min(1, localT / Math.max(0.05, Number(sp.ik.reachInSec))))
+        : 1.0;
+      for (const limb of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) {
+        const limbSpec = sp.ik[limb];
+        if (!limbSpec) continue;
+        const targetPos = resolveIkTargetPos(limbSpec.target ?? limbSpec, inst);
+        if (!targetPos) continue;
+        const off = Array.isArray(limbSpec.offset) ? limbSpec.offset : [0, 0, 0];
+        const finalTarget = [
+          targetPos[0] + (Number(off[0]) || 0),
+          targetPos[1] + (Number(off[1]) || 0),
+          targetPos[2] + (Number(off[2]) || 0),
+        ];
+        const res = solveVrmLimbIk(THREE, actor, limb, finalTarget, {
+          poleHint: limbSpec.poleHint || null,
+          weight: (limbSpec.weight ?? 1.0) * ramp,
+          keepEndRot: limb.includes('Leg'),
+        });
+        if (res) {
+          window.__LAST_IK_REPORTS__ = window.__LAST_IK_REPORTS__ || [];
+          window.__LAST_IK_REPORTS__.push({
+            actorId: actor.id,
+            limb,
+            targetPos: finalTarget,
+            endWorld: res.endWorld,
+            reachGapM: res.reachGapM,
+          });
+        }
+        if (limbSpec.carryProp && inst.refs[limbSpec.carryProp]) {
+          const propObj = inst.refs[limbSpec.carryProp];
+          lockPropToVrmHand(THREE, actor, limb === 'leftArm' ? 'left' : 'right', propObj, {
+            offset: limbSpec.carryOffset || [0, 0.02, 0.04],
+            rotOffset: limbSpec.carryRot || [0, 0, 0],
+          });
+        }
+      }
+      if (sp.ik.groundFeet === true && !['sit_chair', 'sit_floor', 'lie_bed', 'kneel'].includes(action)) {
+        groundVrmFeet(THREE, actor, { floorY: sp.pos?.[1] ?? 0 });
+      }
+    }
     if (sp.report) {
       if (!HELD_REPORTS.has(sp.id)) HELD_REPORTS.set(sp.id, createPaperReport());
       const heldReport = HELD_REPORTS.get(sp.id);
@@ -1375,6 +1477,64 @@ window.renderEpisodeBoard = function () {
       if (iss.severity === 'error') qa.ok = false;
     }
 
+    // Wave-3 Mechanical QA (IK reach, foot support gap, actor-furniture penetration)
+    const mechanics = { ikGaps: [], footGaps: [], penetrations: [] };
+    for (const ikRep of (window.__LAST_IK_REPORTS__ || [])) {
+      const rCheck = auditReachError(ikRep.endWorld, ikRep.targetPos, { label: `${ikRep.actorId}.${ikRep.limb}` });
+      mechanics.ikGaps.push({ actorId: ikRep.actorId, limb: ikRep.limb, gapM: rCheck.gapM });
+      if (rCheck.issue) {
+        qa.issues.push(rCheck.issue);
+        if (rCheck.issue.severity === 'error') qa.ok = false;
+      }
+    }
+    for (const aSpec of (cut.actors || [])) {
+      const actor = ACTORS[aSpec.id];
+      if (!actor?.vrm?.scene) continue;
+      actor.vrm.scene.updateMatrixWorld(true);
+      const act = aSpec.action || 'stand';
+      const skipFeet = ['sit_chair', 'sit_floor', 'lie_bed', 'kneel'].includes(act);
+      const lFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('leftFoot');
+      const rFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('rightFoot');
+      if (lFoot && rFoot) {
+        const ly = lFoot.getWorldPosition(new THREE.Vector3()).y;
+        const ry = rFoot.getWorldPosition(new THREE.Vector3()).y;
+        const fCheck = auditFootSupportGap(ly, ry, {
+          floorY: actor.vrm.scene.position.y,
+          skip: skipFeet,
+          actorId: aSpec.id,
+        });
+        mechanics.footGaps.push({ actorId: aSpec.id, minGapM: fCheck.minGapM });
+        if (fCheck.issue) {
+          qa.issues.push(fCheck.issue);
+          if (fCheck.issue.severity === 'error') qa.ok = false;
+        }
+      }
+      const ignoreIds = [];
+      if (aSpec.seatItem) ignoreIds.push(aSpec.seatItem);
+      if (aSpec.holdPropId) ignoreIds.push(aSpec.holdPropId);
+      if (aSpec.ik) {
+        for (const l of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) {
+          if (aSpec.ik[l]?.carryProp) ignoreIds.push(aSpec.ik[l].carryProp);
+          if (typeof aSpec.ik[l]?.target === 'string') ignoreIds.push(aSpec.ik[l].target);
+        }
+      }
+      if (skipFeet) {
+        for (const it of (inst.data?.items || [])) {
+          if (it.role === 'seat' || it.role === 'bed') ignoreIds.push(it.id);
+        }
+      }
+      const pPos = actor.vrm.scene.position;
+      const pCheck = auditActorFurniturePenetration([pPos.x, pPos.y, pPos.z], inst.data?.items || [], {
+        ignorePropIds: ignoreIds,
+        actorId: aSpec.id,
+      });
+      for (const pen of pCheck.penetrations) mechanics.penetrations.push({ actorId: aSpec.id, ...pen });
+      for (const iss of pCheck.issues) {
+        qa.issues.push(iss);
+        if (iss.severity === 'error') qa.ok = false;
+      }
+    }
+
     axisSnapshots.push({
       cutId: cut.id,
       room: cut.room,
@@ -1394,6 +1554,7 @@ window.renderEpisodeBoard = function () {
       issues: qa.issues.map((i) => i.detail ? `${i.code}:${i.severity} (${i.detail})` : `${i.code}:${i.severity}`),
       sightline: sightlineSummary,
       lighting: lightingStats,
+      mechanics,
     });
 
     const col = idx % cols;

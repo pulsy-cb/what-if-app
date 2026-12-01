@@ -1378,6 +1378,19 @@ async function handleTool(name, args = {}) {
           iss.startsWith('LOW_SUBJECT_CONTRAST')
         ) {
           warnings.push(`LIGHTING_WARN (${cq.id}): ${iss}`);
+        } else if (
+          iss.startsWith('IK_REACH_GAP:error') ||
+          iss.startsWith('FOOT_FLOATING:error') ||
+          iss.startsWith('ACTOR_PROP_PENETRATION:error')
+        ) {
+          blocking.push(`MECHANICS_FAIL (${cq.id}): ${iss}`);
+        } else if (
+          iss.startsWith('IK_REACH_GAP:warning') ||
+          iss.startsWith('FOOT_FLOATING:warning') ||
+          iss.startsWith('FOOT_SINKING') ||
+          iss.startsWith('ACTOR_PROP_PENETRATION:warning')
+        ) {
+          warnings.push(`MECHANICS_WARN (${cq.id}): ${iss}`);
         }
       }
     }
@@ -1535,6 +1548,7 @@ async function handleTool(name, args = {}) {
         issues: cq.issues,
         sightline: cq.sightline || null,
         lighting: cq.lighting ? { meanLuma: cq.lighting.meanLuma, clippedPct: cq.lighting.clippedPct, crushedPct: cq.lighting.crushedPct } : null,
+        mechanics: cq.mechanics || null,
       })),
     };
 

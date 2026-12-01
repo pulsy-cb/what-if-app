@@ -1,0 +1,115 @@
+// Pure Mechanical QA Checks: IK Reach Gap, Foot Support Gap & Actor-Furniture Penetration (browser/Node-safe)
+
+const round = (v, digits = 3) => Number(Number(v).toFixed(digits));
+
+/**
+ * Audit distance between solved end-effector and requested target.
+ */
+export function auditReachError(actualPos, targetPos, { maxWarnM = 0.08, maxErrM = 0.25, label = 'hand' } = {}) {
+  if (!Array.isArray(actualPos) || !Array.isArray(targetPos)) {
+    return { ok: true, gapM: 0, issue: null };
+  }
+  const gapM = round(
+    Math.hypot(actualPos[0] - targetPos[0], actualPos[1] - targetPos[1], actualPos[2] - targetPos[2]),
+    3
+  );
+  if (gapM > maxErrM) {
+    return {
+      ok: false,
+      gapM,
+      issue: { code: 'IK_REACH_GAP', severity: 'error', detail: `${label} ${Math.round(gapM * 100)}cm off target` },
+    };
+  }
+  if (gapM > maxWarnM) {
+    return {
+      ok: true,
+      gapM,
+      issue: { code: 'IK_REACH_GAP', severity: 'warning', detail: `${label} ${Math.round(gapM * 100)}cm off target` },
+    };
+  }
+  return { ok: true, gapM, issue: null };
+}
+
+/**
+ * Audit whether standing/walking actor feet float above or sink below the floor.
+ */
+export function auditFootSupportGap(
+  leftFootY,
+  rightFootY,
+  { floorY = 0, soleOffset = 0.085, skip = false, actorId = 'actor' } = {}
+) {
+  if (skip || !Number.isFinite(leftFootY) || !Number.isFinite(rightFootY)) {
+    return { ok: true, minGapM: 0, issue: null };
+  }
+  const minFootY = Math.min(leftFootY, rightFootY);
+  const gapM = round(minFootY - (floorY + soleOffset), 3);
+
+  if (gapM > 0.20) {
+    return {
+      ok: false,
+      minGapM: gapM,
+      issue: { code: 'FOOT_FLOATING', severity: 'error', detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor` },
+    };
+  }
+  if (gapM > 0.08) {
+    return {
+      ok: true,
+      minGapM: gapM,
+      issue: { code: 'FOOT_FLOATING', severity: 'warning', detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor` },
+    };
+  }
+  if (gapM < -0.09) {
+    return {
+      ok: true,
+      minGapM: gapM,
+      issue: { code: 'FOOT_SINKING', severity: 'warning', detail: `${actorId} feet ${Math.round(Math.abs(gapM) * 100)}cm below floor` },
+    };
+  }
+  return { ok: true, minGapM: gapM, issue: null };
+}
+
+/**
+ * Audit 3D AABB overlap between an actor body cylinder/box and solid room furniture.
+ */
+export function auditActorFurniturePenetration(
+  actorPos,
+  roomItems = [],
+  { actorRadius = 0.19, actorHeight = 1.65, ignorePropIds = [], actorId = 'actor' } = {}
+) {
+  if (!Array.isArray(actorPos) || actorPos.length < 3) {
+    return { ok: true, penetrations: [], issues: [] };
+  }
+  const ignore = new Set(ignorePropIds);
+  const [ax, ay, az] = actorPos;
+  const aMinX = ax - actorRadius;
+  const aMaxX = ax + actorRadius;
+  const aMinY = ay + 0.15;
+  const aMaxY = ay + actorHeight;
+  const aMinZ = az - actorRadius;
+  const aMaxZ = az + actorRadius;
+
+  const penetrations = [];
+  const issues = [];
+
+  for (const it of roomItems) {
+    if (!it || it.isFloorFlat || it.isWallFixture || it.dynamic || ignore.has(it.id) || !it.fp) continue;
+    const ox = Math.min(aMaxX, it.fp.maxX) - Math.max(aMinX, it.fp.minX);
+    const oz = Math.min(aMaxZ, it.fp.maxZ) - Math.max(aMinZ, it.fp.minZ);
+    const oy = Math.min(aMaxY, it.worldMaxY ?? 2.0) - Math.max(aMinY, it.worldMinY ?? 0);
+    if (ox > 0.09 && oz > 0.09 && oy > 0.15) {
+      const pen = round(Math.min(ox, oz), 3);
+      penetrations.push({ propId: it.id, pen });
+      issues.push({
+        code: 'ACTOR_PROP_PENETRATION',
+        severity: pen > 0.18 ? 'error' : 'warning',
+        detail: `${actorId} overlaps ${it.id} by ${Math.round(pen * 100)}cm`,
+      });
+    }
+  }
+
+  return {
+    ok: !issues.some((i) => i.severity === 'error'),
+    penetrations,
+    issues,
+  };
+}

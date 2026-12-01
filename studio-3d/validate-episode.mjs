@@ -62,6 +62,27 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       for (const key of ['holdPropId', 'seatItem']) {
         if (motion[key] && !roomProps.has(motion[key])) throw new Error(`${context}: unknown room item "${motion[key]}"`);
       }
+      if (motion.ik !== undefined) {
+        if (!motion.ik || typeof motion.ik !== 'object') throw new Error(`${context}: ik must be an object`);
+        const allowedIk = new Set(['leftArm', 'rightArm', 'leftLeg', 'rightLeg', 'groundFeet', 'reachInSec']);
+        for (const k of Object.keys(motion.ik)) {
+          if (!allowedIk.has(k)) throw new Error(`${context}: unknown ik key "${k}"`);
+        }
+        for (const limb of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) {
+          const ls = motion.ik[limb];
+          if (!ls) continue;
+          const tgt = ls.target ?? ls;
+          const validVec = Array.isArray(tgt) && tgt.length === 3 && tgt.every(Number.isFinite);
+          const validProp = typeof tgt === 'string' && roomProps.has(tgt);
+          const validActor = tgt && typeof tgt === 'object' && !Array.isArray(tgt) && castIds.has(tgt.actor);
+          if (!validVec && !validProp && !validActor) {
+            throw new Error(`${context}: invalid ik.${limb} target`);
+          }
+          if (ls.carryProp && !roomProps.has(ls.carryProp)) {
+            throw new Error(`${context}: unknown ik.${limb}.carryProp "${ls.carryProp}"`);
+          }
+        }
+      }
     };
     const overlays = [cut.overlay, ...(cut.overlays || [])];
     for (const overlay of overlays) {

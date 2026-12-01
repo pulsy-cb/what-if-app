@@ -117,3 +117,11 @@ When a script involves walking, sitting, grasping props on tables, or handovers 
 - **9 lighting presets (`cut.lighting`)**: `day`, `afternoon`, `overcast`, `golden` (low raking sun), `dusk` (twilight backlight), `night`, `interior`, `stage` (theatrical spot), `storm` (with lightning key flicker). Each moves the 3D key light, adjusts exposure, and enables depth fog where appropriate.
 - **Per-cut lighting overrides (`cut.lightingOverride`)**: optional `{ exposure, keyPos, keyIntensity, keyColor, fogEnabled, fogNear, fogFar, fogColor }`.
 - **Animated practical lights (`cut.lights`, max 6 per cut)**: `{ type: 'point'|'spot', pos: [x,y,z] | { actor, offset?: [right, up, fwd] }, aimAt?: [x,y,z] | actorId | propId, color?, altColor?, intensity?, distance?, angle?, penumbra?, flicker?: 'candle'|'neon'|'phone'|'police'|'lightning'|0..1, onAtSec?, offAtSec? }`.
+
+## Wave-3 VRM 2-Bone IK & Mechanical QA
+
+- **Declarative limb IK (`actor.ik` or beat `.ik`)**:
+  - `leftArm`, `rightArm`, `leftLeg`, `rightLeg`: `{ target: [x,y,z] | propId | { actor, bone?, offset? }, offset?, poleHint?, weight?, carryProp?, carryOffset?, carryRot? }`
+  - `groundFeet: true` plants standing/crouching feet cleanly onto the floor; `reachInSec` ramps IK weight smoothly from cut start.
+- **Mechanical QA signals (`studio3d_render_board` & `studio3d_request_review`)**:
+  - `IK_REACH_GAP` (warn > 8 cm, error > 25 cm), `FOOT_FLOATING` / `FOOT_SINKING`, `ACTOR_PROP_PENETRATION` (warn > 9 cm, error > 18 cm overlap with solid furniture).
