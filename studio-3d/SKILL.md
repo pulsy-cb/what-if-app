@@ -102,3 +102,12 @@ When a script involves walking, sitting, grasping props on tables, or handovers 
    - `seating`: `[{ id, seatId? }]`
    - `cameraZones`: `[{ id, pos: [x,y,z], lookAt: [x,y,z], clearanceRadius? }]`
 2. `studio3d_compile_rooms` automatically relocates conflicting decorative props out of `walkCorridors` and `cameraZones`, verifies reach/depth, and returns `actionAnchors` (also exposed in `studio3d_episode_pin` under `roomsSummary`) so `studio3d_edit_shot` can snap actors and cameras directly to verified coordinates.
+
+## Wave-2 Cinema Camera & Undo
+
+- **Cinema optics (`lensMm`)**: specify `camera.lensMm` (e.g. `24`, `35`, `50`, `85`, `135`) on presets, explicit `from`/`to`, or `rail` waypoints; automatically converts to `9:16` / `16:9` vertical FOV.
+- **Curved multi-point rails (`camera.rail`)**: array of `>= 2` waypoints `[{ pos: [x,y,z], target?: [x,y,z], lensMm?, tilt?, t? }]` interpolated via Catmull-Rom spline and clamped inside interior room walls.
+- **Follow actor (`camera.followActor`)**: string actorId or `{ actor, offset?: [dx,dy,dz], stiffness?, lookHeight?, lensMm? }` using a deterministic critically damped spring + room-bounds clamp.
+- **Multi-subject framing (`camera.subjects`)**: array of `>= 2` actor/prop IDs on a preset camera to automatically pull back and center all subjects in frame.
+- **Body-hold auto-reframing (`camera.holdBody`)**: keeps posed joints inside the frame (auto-enabled on `rail`/`followActor` with a target actor; set `holdBody: true` on any cut where an actor crouches or reaches high).
+- **Transactional undo (`studio3d_undo_edit`)**: reverts the latest (or `editId`) `studio3d_edit_shot` if a camera or acting tweak worsens QA.

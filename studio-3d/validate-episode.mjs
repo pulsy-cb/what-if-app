@@ -91,6 +91,37 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     }
     for (const beat of cut.camera?.beats || []) validateBeat(beat, context, words, cut);
     const active = new Set((cut.actors || []).map((actor) => actor.id));
+    if (cut.camera?.lensMm !== undefined) {
+      const mm = Number(cut.camera.lensMm);
+      if (!Number.isFinite(mm) || mm < 10 || mm > 300) {
+        throw new Error(`${context}: camera.lensMm must be between 10 and 300`);
+      }
+    }
+    if (cut.camera?.rail !== undefined) {
+      if (!Array.isArray(cut.camera.rail) || cut.camera.rail.length < 2) {
+        throw new Error(`${context}: camera.rail must have at least 2 waypoints`);
+      }
+      for (const wp of cut.camera.rail) {
+        if (!Array.isArray(wp?.pos) || wp.pos.length !== 3 || !wp.pos.every(Number.isFinite)) {
+          throw new Error(`${context}: invalid camera.rail waypoint pos`);
+        }
+      }
+    }
+    if (cut.camera?.followActor !== undefined) {
+      const fid = typeof cut.camera.followActor === 'string'
+        ? cut.camera.followActor
+        : cut.camera.followActor?.actor;
+      if (!fid || !active.has(fid)) {
+        throw new Error(`${context}: camera.followActor "${fid}" is not active in this cut`);
+      }
+    }
+    if (Array.isArray(cut.camera?.subjects)) {
+      for (const sid of cut.camera.subjects) {
+        if (!active.has(sid) && !roomProps.has(sid)) {
+          throw new Error(`${context}: camera.subjects "${sid}" is not an active actor or room prop`);
+        }
+      }
+    }
     if (cut.handover) {
       const { transfer } = handoverTrack(ep.cuts, cut);
       validateBeat(transfer, context, words);

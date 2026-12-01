@@ -17,6 +17,8 @@
   <div id="controls" hidden>
     <button id="play" type="button" disabled>Lire</button>
     <input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Image">
+    <button id="orbitToggle" type="button" disabled title="Basculer entre la caméra de l'épisode et une caméra Orbit libre (lecture seule)">Caméra : Épisode</button>
+    <button id="orbitReset" type="button" hidden>Reset vue</button>
     <output id="status" role="status">Chargement…</output>
   </div>
   <script type="module">
@@ -29,6 +31,9 @@
       const status = document.querySelector('#status');
       const play = document.querySelector('#play');
       const seek = document.querySelector('#seek');
+      const orbitToggle = document.querySelector('#orbitToggle');
+      const orbitReset = document.querySelector('#orbitReset');
+      const outCanvasEl = document.querySelector('#out');
       controls.hidden = false;
       try {
         await import(`${base}/dist/episode-runtime.js`);
@@ -81,6 +86,61 @@
         });
         show(0);
         play.disabled = false;
+        orbitToggle.disabled = false;
+
+        const updateOrbitUi = () => {
+          const on = window.previewEpisode.isOrbitMode?.() ?? false;
+          orbitToggle.textContent = on ? 'Caméra : Orbit libre' : 'Caméra : Épisode';
+          orbitReset.hidden = !on;
+          outCanvasEl.style.cursor = on ? 'grab' : 'default';
+        };
+        orbitToggle.addEventListener('click', () => {
+          const next = !(window.previewEpisode.isOrbitMode?.() ?? false);
+          window.previewEpisode.setOrbitMode?.(next);
+          updateOrbitUi();
+          show(frame);
+        });
+        orbitReset.addEventListener('click', () => {
+          window.previewEpisode.resetOrbit?.();
+          show(frame);
+        });
+
+        let dragMode = null;
+        let lastX = 0, lastY = 0;
+        outCanvasEl.addEventListener('contextmenu', (e) => {
+          if (window.previewEpisode.isOrbitMode?.()) e.preventDefault();
+        });
+        outCanvasEl.addEventListener('pointerdown', (e) => {
+          if (!window.previewEpisode.isOrbitMode?.()) return;
+          dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+          lastX = e.clientX;
+          lastY = e.clientY;
+          outCanvasEl.setPointerCapture?.(e.pointerId);
+          outCanvasEl.style.cursor = 'grabbing';
+        });
+        outCanvasEl.addEventListener('pointermove', (e) => {
+          if (!dragMode) return;
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          if (dragMode === 'pan') window.previewEpisode.orbitPan?.(dx, dy);
+          else window.previewEpisode.orbitDrag?.(dx, dy);
+          show(frame);
+        });
+        const endDrag = () => {
+          if (!dragMode) return;
+          dragMode = null;
+          outCanvasEl.style.cursor = window.previewEpisode.isOrbitMode?.() ? 'grab' : 'default';
+        };
+        outCanvasEl.addEventListener('pointerup', endDrag);
+        outCanvasEl.addEventListener('pointercancel', endDrag);
+        outCanvasEl.addEventListener('wheel', (e) => {
+          if (!window.previewEpisode.isOrbitMode?.()) return;
+          e.preventDefault();
+          window.previewEpisode.orbitZoom?.(e.deltaY);
+          show(frame);
+        }, { passive: false });
       } catch (error) {
         status.value = error.message;
       }

@@ -505,6 +505,20 @@ export const studio3dTools: Tool[] = [
     { timeoutMs: 30_000 },
   ),
   makeTool(
+    'studio3d_undo_edit',
+    'Undo the latest (or specified editId) studio3d_edit_shot change, restoring shots/<id>.json and episode_3d.json.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        editId: { type: 'string', description: 'Optional editId returned by studio3d_edit_shot.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 20_000 },
+  ),
+  makeTool(
     'studio3d_write_episode',
     'Validate and save a complete episode_3d.json (also syncs modular shots/*.json and episode_meta.json).',
     {

@@ -402,11 +402,27 @@ export function editEpisodeShot(epDir, { id, cut, scenes = null, words = [], cas
     assembled.cuts.sort((a, b) => Number(a.startSec || 0) - Number(b.startSec || 0));
   }
 
+  const diffKeys = Object.keys(cut);
+  const editId = `edit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
   try {
     if (scenes && castIds) {
       validateEpisodeTimeline(assembled, scenes, words, castIds);
     }
     writeJson(epPath, assembled);
+    const histPath = path.join(epDir, '.edit-history.json');
+    const history = readJsonSafe(histPath, []);
+    const nextHist = [
+      ...(Array.isArray(history) ? history : []),
+      {
+        editId,
+        at: new Date().toISOString(),
+        cutId,
+        hadPrevShot: prevShot !== null,
+        prevShot: prevShot ? JSON.parse(JSON.stringify(prevShot)) : null,
+      },
+    ].slice(-15);
+    writeJson(histPath, nextHist);
   } catch (err) {
     if (prevShot) {
       writeJson(shotPath, prevShot);
@@ -419,8 +435,52 @@ export function editEpisodeShot(epDir, { id, cut, scenes = null, words = [], cas
   return {
     ok: true,
     id: cutId,
+    editId,
+    diffKeys,
     shotPath,
     episodePath: epPath,
     cutsCount: assembled.cuts.length,
+  };
+}
+
+/**
+ * Undo a previous editEpisodeShot (defaults to latest entry in .edit-history.json).
+ */
+export function undoEpisodeEdit(epDir, { editId = null, scenes = null, words = [], castIds = null } = {}) {
+  const histPath = path.join(epDir, '.edit-history.json');
+  const history = readJsonSafe(histPath, []);
+  if (!Array.isArray(history) || !history.length) {
+    throw new Error('No edit history available to undo');
+  }
+  const idx = editId ? history.findIndex((h) => h.editId === editId) : history.length - 1;
+  if (idx < 0) {
+    throw new Error(`Edit id not found in history: ${editId}`);
+  }
+  const entry = history[idx];
+  const shotsDir = path.join(epDir, 'shots');
+  const shotPath = path.join(shotsDir, `${entry.cutId}.json`);
+  const epPath = path.join(epDir, 'episode_3d.json');
+  const existingEp = readJsonSafe(epPath, null);
+
+  if (entry.hadPrevShot && entry.prevShot) {
+    writeJson(shotPath, entry.prevShot);
+  } else {
+    try { fs.unlinkSync(shotPath); } catch {}
+  }
+
+  const assembled = assembleEpisodeFromShots(epDir, { fallbackMeta: existingEp || {} });
+  if (scenes && castIds) {
+    validateEpisodeTimeline(assembled, scenes, words, castIds);
+  }
+  writeJson(epPath, assembled);
+
+  const nextHist = history.filter((_, i) => i !== idx);
+  writeJson(histPath, nextHist);
+
+  return {
+    ok: true,
+    undoneEditId: entry.editId,
+    cutId: entry.cutId,
+    remainingHistory: nextHist.length,
   };
 }

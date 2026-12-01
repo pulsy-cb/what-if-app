@@ -18,7 +18,7 @@ import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/pol
 import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
-import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot } from '../src/workflow-2d-parity.mjs';
+import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit } from '../src/workflow-2d-parity.mjs';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
 import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
@@ -479,6 +479,20 @@ const TOOLS = [
         cut: { type: 'object', description: 'Cut definition (actors, beats, camera, vfx, overlays, handover, duo, etc.).' },
       },
       required: ['slug', 'id', 'cut'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_undo_edit',
+    description:
+      'Undo the latest (or specified editId) studio3d_edit_shot change, restoring shots/<id>.json and episode_3d.json atomically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        editId: { type: 'string', description: 'Optional editId returned by studio3d_edit_shot (defaults to latest).' },
+      },
+      required: ['slug'],
       additionalProperties: false,
     },
   },
@@ -1168,6 +1182,18 @@ async function handleTool(name, args = {}) {
       castIds.add(c.id);
     }
     return editEpisodeShot(epDir, { id: args.id, cut: args.cut, scenes, words, castIds });
+  }
+
+  if (name === 'studio3d_undo_edit') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    const scenes = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), null);
+    const words = readJsonSafe(path.join(epDir, 'words.json'), []);
+    const epMeta = readJsonSafe(path.join(epDir, 'episode_meta.json'), null)
+      || readJsonSafe(path.join(epDir, 'episode_3d.json'), {});
+    const castIds = scenes ? new Set((epMeta?.cast || []).map((c) => c.id).filter(Boolean)) : null;
+    return undoEpisodeEdit(epDir, { editId: args.editId || null, scenes, words, castIds });
   }
 
   if (name === 'studio3d_write_episode') {

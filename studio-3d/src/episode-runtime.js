@@ -62,6 +62,15 @@ import {
   sampleCutBeatTimes,
   computeContactSheetGrid,
 } from './contact-sheet.js';
+import {
+  parseLensMm,
+  focalMmToFovDeg,
+  stepCriticalSpringVec3,
+  sampleCatmullRomRail,
+  computeMultiSubjectFraming,
+  clampCameraToRoom,
+  solveHoldBodyAdjustment,
+} from './cinema-camera.js';
 
 const outCanvas = document.getElementById('out');
 const octx = outCanvas.getContext('2d');
@@ -207,11 +216,21 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
   };
 }
 
+function resolveCamFov(spec, fallbackFov) {
+  const mm = parseLensMm(spec?.lensMm ?? spec?.lens);
+  if (mm) return focalMmToFovDeg(mm, RW / RH);
+  return Number.isFinite(Number(spec?.fov)) ? Number(spec.fov) : fallbackFov;
+}
+
 function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
   if (camSpec.from) {
+    const baseFov = resolveCamFov(camSpec, 40);
+    const fromFov = resolveCamFov(camSpec.from, baseFov);
+    const toSpec = camSpec.to || camSpec.from;
+    const toFov = resolveCamFov(toSpec, fromFov);
     return {
-      from: camSpec.from,
-      to: camSpec.to || camSpec.from,
+      from: { ...camSpec.from, fov: fromFov },
+      to: { ...toSpec, fov: toFov },
       tilt: camSpec.tilt ?? 0,
       moveCurve: camSpec.move === 'snap' ? 'snap' : camSpec.move === 'whip' ? 'whip' : 'smooth',
       targetActorId: null,
@@ -242,6 +261,7 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
   else if (preset === 'close') { dist = 0.92; fov = 32; }
   else if (preset === 'deep') { dist = 2.25; fov = 44; }
   else if (preset === 'ots') { dist = 1.48; fov = 35; }
+  fov = resolveCamFov(camSpec, fov);
 
   let yOff = 0.04;
   if (angle === 'low') yOff = -0.58;
@@ -257,6 +277,40 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
 
   const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * 0.24 * sideSign));
   let basePos = anchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
+
+  // Multi-subject framing when camSpec.subjects names >= 2 actors/props
+  if (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) {
+    const subjEntries = [];
+    for (const sid of camSpec.subjects) {
+      if (ACTORS[sid]) {
+        ACTORS[sid].vrm.scene.updateMatrixWorld(true);
+        const h = getHeadWorld(ACTORS[sid]);
+        const f = ACTORS[sid].vrm.scene.position;
+        const fw = getForwardWorld(ACTORS[sid]);
+        subjEntries.push({ id: sid, head: [h.x, h.y, h.z], feet: [f.x, f.y, f.z], forward: [fw.x, fw.y, fw.z] });
+      } else if (inst?.byId?.[sid]) {
+        const it = inst.byId[sid];
+        subjEntries.push({
+          id: sid,
+          head: [it.centerX, it.worldMaxY, it.centerZ],
+          feet: [it.centerX, it.worldMinY, it.centerZ],
+          forward: [0, 0, 1],
+        });
+      }
+    }
+    if (subjEntries.length >= 2) {
+      const framed = computeMultiSubjectFraming(subjEntries, {
+        fovDeg: fov,
+        aspect: RW / RH,
+        angle,
+        side: camSpec.side || 'right',
+      });
+      basePos.set(framed.pos[0], framed.pos[1], framed.pos[2]);
+      anchor.set(framed.target[0], framed.target[1], framed.target[2]);
+      dist = framed.dist;
+      baseDir.copy(basePos).sub(anchor);
+    }
+  }
 
   // Real 3D OTS framing: place camera just behind the interlocutor's shoulder
   let isOtsBehindOver = false;
@@ -336,6 +390,111 @@ function evalMoveProgress(u, localT, moveCurve) {
   return u * u * (3 - 2 * u);
 }
 
+function resolveFollowActorCamera(camSpec, cut, tSec, inst, activeSpecs) {
+  const followCfg = typeof camSpec.followActor === 'string'
+    ? { actor: camSpec.followActor }
+    : (camSpec.followActor || {});
+  const actorId = followCfg.actor || camSpec.on || activeSpecs[0]?.id;
+  const actor = actorId && ACTORS[actorId] ? ACTORS[actorId] : null;
+  const baseSpec = activeSpecs.find((s) => s.id === actorId) || (cut.actors || []).find((a) => a.id === actorId);
+
+  const offset = Array.isArray(followCfg.offset) && followCfg.offset.length >= 3
+    ? followCfg.offset
+    : [1.25, 0.32, 2.25];
+  const omega = Number(followCfg.stiffness ?? 5.8);
+  const lookHeight = Number(followCfg.lookHeight ?? 1.28);
+  const fov = resolveCamFov(followCfg, resolveCamFov(camSpec, 38));
+
+  const sampleTargetAt = (ts) => {
+    if (baseSpec?.route?.length) {
+      const dur = Math.max(0.1, cut.endSec - cut.startSec);
+      const frac = Math.max(0, Math.min(1, (ts - cut.startSec) / dur));
+      const p = sampleNavRoute(baseSpec.route, frac);
+      return [p.x, 0, p.z];
+    }
+    if (actor) {
+      const p = actor.vrm.scene.position;
+      return [p.x, p.y, p.z];
+    }
+    return [0, 0, 0];
+  };
+
+  const dt = 1 / 30;
+  const elapsed = Math.max(0, tSec - cut.startSec);
+  const steps = Math.min(240, Math.max(1, Math.round(elapsed / dt)));
+  const startBase = sampleTargetAt(cut.startSec);
+  let camPos = [startBase[0] + offset[0], startBase[1] + lookHeight + offset[1], startBase[2] + offset[2]];
+  let camVel = [0, 0, 0];
+  let lookPos = [startBase[0], startBase[1] + lookHeight, startBase[2]];
+  let lookVel = [0, 0, 0];
+
+  for (let i = 1; i <= steps; i++) {
+    const ts = cut.startSec + (i / steps) * elapsed;
+    const b = sampleTargetAt(ts);
+    const desiredCam = [b[0] + offset[0], b[1] + lookHeight + offset[1], b[2] + offset[2]];
+    const desiredLook = [b[0], b[1] + lookHeight, b[2]];
+    const cStep = stepCriticalSpringVec3(camPos, camVel, desiredCam, omega, elapsed / steps);
+    const lStep = stepCriticalSpringVec3(lookPos, lookVel, desiredLook, omega * 1.25, elapsed / steps);
+    camPos = cStep.pos;
+    camVel = cStep.vel;
+    lookPos = lStep.pos;
+    lookVel = lStep.vel;
+  }
+
+  return {
+    pos: clampCameraToRoom(camPos, inst?.data),
+    target: lookPos,
+    fov,
+    tilt: camSpec.tilt ?? 0,
+    targetActorId: actorId || null,
+  };
+}
+
+function collectHoldBodyPoints(actor, isClose = false) {
+  if (!actor?.vrm?.scene) return [];
+  actor.vrm.scene.updateMatrixWorld(true);
+  const head = getHeadWorld(actor);
+  const feet = actor.vrm.scene.position;
+  const pts = [
+    [head.x, head.y + 0.16, head.z],
+    [feet.x, feet.y + (head.y - feet.y) * 0.68, feet.z],
+  ];
+  if (!isClose) {
+    pts.push([feet.x, feet.y + (head.y - feet.y) * 0.48, feet.z]);
+  }
+  for (const bName of ['leftShoulder', 'rightShoulder', 'leftHand', 'rightHand']) {
+    const node = actor.vrm.humanoid?.getNormalizedBoneNode?.(bName);
+    if (node) {
+      const v = new THREE.Vector3();
+      node.getWorldPosition(v);
+      pts.push([v.x, v.y, v.z]);
+    }
+  }
+  return pts;
+}
+
+const LAST_EPISODE_CAM = { pos: [0, 1.5, 3], target: [0, 1.2, 0], fov: 40 };
+const ORBIT_OVERRIDE = {
+  enabled: false,
+  target: new THREE.Vector3(0, 1.2, 0),
+  radius: 3.0,
+  yaw: 0.35,
+  pitch: 0.18,
+  fov: 42,
+};
+
+function syncOrbitFromLastCam() {
+  const dx = LAST_EPISODE_CAM.pos[0] - LAST_EPISODE_CAM.target[0];
+  const dy = LAST_EPISODE_CAM.pos[1] - LAST_EPISODE_CAM.target[1];
+  const dz = LAST_EPISODE_CAM.pos[2] - LAST_EPISODE_CAM.target[2];
+  const radius = Math.max(0.6, Math.hypot(dx, dy, dz));
+  ORBIT_OVERRIDE.target.set(LAST_EPISODE_CAM.target[0], LAST_EPISODE_CAM.target[1], LAST_EPISODE_CAM.target[2]);
+  ORBIT_OVERRIDE.radius = radius;
+  ORBIT_OVERRIDE.pitch = Math.max(-1.25, Math.min(1.25, Math.asin(Math.max(-0.98, Math.min(0.98, dy / radius)))));
+  ORBIT_OVERRIDE.yaw = Math.atan2(dx, dz);
+  ORBIT_OVERRIDE.fov = LAST_EPISODE_CAM.fov || 42;
+}
+
 function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
   const camRoot = cut.camera || {};
   const beats = Array.isArray(camRoot.beats)
@@ -367,31 +526,6 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
     }
   }
 
-  const epCur = resolvePresetCameraEndpoints(activeCamSpec, inst, activeSpecs);
-  const epPrev = resolvePresetCameraEndpoints(prevCamSpec, inst, activeSpecs);
-
-  const interpEp = (ep, localT) => {
-    const s = evalMoveProgress(u, localT, ep.moveCurve);
-    return {
-      fov: ep.from.fov + (ep.to.fov - ep.from.fov) * s,
-      pos: [
-        ep.from.pos[0] + (ep.to.pos[0] - ep.from.pos[0]) * s,
-        ep.from.pos[1] + (ep.to.pos[1] - ep.from.pos[1]) * s,
-        ep.from.pos[2] + (ep.to.pos[2] - ep.from.pos[2]) * s,
-      ],
-      target: [
-        ep.from.target[0] + (ep.to.target[0] - ep.from.target[0]) * s,
-        ep.from.target[1] + (ep.to.target[1] - ep.from.target[1]) * s,
-        ep.from.target[2] + (ep.to.target[2] - ep.from.target[2]) * s,
-      ],
-      tilt: ep.tilt ?? 0,
-    };
-  };
-
-  const cA = interpEp(epPrev, Math.max(0, tSec - prevStartSec));
-  const cB = interpEp(epCur, Math.max(0, tSec - activeStartSec));
-  const b = beatBlendU;
-
   const [sx, sy, sz] = getCameraShakeOffset(cut.vfx, tSec, beatShake);
   const useHandheld =
     activeCamSpec.handheld !== false &&
@@ -400,30 +534,114 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
     ? getHandheldDriftOffset(tSec, typeof activeCamSpec.handheld === 'number' ? activeCamSpec.handheld : 1.0)
     : [0, 0, 0];
 
-  camera.fov = cA.fov + (cB.fov - cA.fov) * b;
+  let basePosArr;
+  let baseTargetArr;
+  let baseFov;
+  let baseTilt;
+  let targetActorId = null;
+
+  if (Array.isArray(activeCamSpec.rail) && activeCamSpec.rail.length >= 2) {
+    const sampled = sampleCatmullRomRail(activeCamSpec.rail, u, {
+      aspect: RW / RH,
+      defaultFov: resolveCamFov(activeCamSpec, 38),
+      ease: activeCamSpec.move || 'smooth',
+    });
+    basePosArr = clampCameraToRoom(sampled.pos, inst?.data);
+    baseFov = sampled.fov;
+    baseTilt = sampled.tilt;
+    targetActorId = activeCamSpec.on || (cut.subject && cut.subject !== 'insert2d' ? cut.subject : null);
+    if (sampled.target) {
+      baseTargetArr = sampled.target;
+    } else if (targetActorId && ACTORS[targetActorId]) {
+      ACTORS[targetActorId].vrm.scene.updateMatrixWorld(true);
+      const h = getHeadWorld(ACTORS[targetActorId]);
+      const f = ACTORS[targetActorId].vrm.scene.position;
+      baseTargetArr = [h.x, f.y + (h.y - f.y) * 0.72, h.z];
+    } else {
+      baseTargetArr = [0, 1.3, 0];
+    }
+  } else if (activeCamSpec.followActor) {
+    const fol = resolveFollowActorCamera(activeCamSpec, cut, tSec, inst, activeSpecs);
+    basePosArr = fol.pos;
+    baseTargetArr = fol.target;
+    baseFov = fol.fov;
+    baseTilt = fol.tilt;
+    targetActorId = fol.targetActorId;
+  } else {
+    const epCur = resolvePresetCameraEndpoints(activeCamSpec, inst, activeSpecs);
+    const epPrev = resolvePresetCameraEndpoints(prevCamSpec, inst, activeSpecs);
+    const interpEp = (ep, localT) => {
+      const s = evalMoveProgress(u, localT, ep.moveCurve);
+      return {
+        fov: ep.from.fov + (ep.to.fov - ep.from.fov) * s,
+        pos: [
+          ep.from.pos[0] + (ep.to.pos[0] - ep.from.pos[0]) * s,
+          ep.from.pos[1] + (ep.to.pos[1] - ep.from.pos[1]) * s,
+          ep.from.pos[2] + (ep.to.pos[2] - ep.from.pos[2]) * s,
+        ],
+        target: [
+          ep.from.target[0] + (ep.to.target[0] - ep.from.target[0]) * s,
+          ep.from.target[1] + (ep.to.target[1] - ep.from.target[1]) * s,
+          ep.from.target[2] + (ep.to.target[2] - ep.from.target[2]) * s,
+        ],
+        tilt: ep.tilt ?? 0,
+      };
+    };
+    const cA = interpEp(epPrev, Math.max(0, tSec - prevStartSec));
+    const cB = interpEp(epCur, Math.max(0, tSec - activeStartSec));
+    const b = beatBlendU;
+    baseFov = cA.fov + (cB.fov - cA.fov) * b;
+    basePosArr = [
+      cA.pos[0] + (cB.pos[0] - cA.pos[0]) * b,
+      cA.pos[1] + (cB.pos[1] - cA.pos[1]) * b,
+      cA.pos[2] + (cB.pos[2] - cA.pos[2]) * b,
+    ];
+    baseTargetArr = [
+      cA.target[0] + (cB.target[0] - cA.target[0]) * b,
+      cA.target[1] + (cB.target[1] - cA.target[1]) * b,
+      cA.target[2] + (cB.target[2] - cA.target[2]) * b,
+    ];
+    baseTilt = cA.tilt + (cB.tilt - cA.tilt) * b;
+    targetActorId = epCur.targetActorId;
+  }
+
+  // Optional holdBody auto-reframing (auto-enabled for rail/followActor with targetActor unless disabled)
+  const useHoldBody = activeCamSpec.holdBody === true || (
+    activeCamSpec.holdBody !== false &&
+    Boolean(activeCamSpec.rail || activeCamSpec.followActor) &&
+    Boolean(targetActorId && ACTORS[targetActorId])
+  );
+  if (useHoldBody && targetActorId && ACTORS[targetActorId]) {
+    const pts = collectHoldBodyPoints(ACTORS[targetActorId], activeCamSpec.cam === 'close');
+    const hb = solveHoldBodyAdjustment({
+      pos: basePosArr,
+      target: baseTargetArr,
+      fovDeg: baseFov,
+      aspect: RW / RH,
+      points: pts,
+      roomData: inst?.data,
+      allowDollyBack: !activeCamSpec.from,
+    });
+    basePosArr = hb.pos;
+    baseTargetArr = hb.target;
+  }
+
+  camera.fov = baseFov;
   camera.aspect = RW / RH;
   camera.updateProjectionMatrix();
-  camera.position.set(
-    cA.pos[0] + (cB.pos[0] - cA.pos[0]) * b + sx + hx,
-    cA.pos[1] + (cB.pos[1] - cA.pos[1]) * b + sy + hy,
-    cA.pos[2] + (cB.pos[2] - cA.pos[2]) * b + sz
-  );
-  const lookTarget = new THREE.Vector3(
-    cA.target[0] + (cB.target[0] - cA.target[0]) * b,
-    cA.target[1] + (cB.target[1] - cA.target[1]) * b,
-    cA.target[2] + (cB.target[2] - cA.target[2]) * b
-  );
+  camera.position.set(basePosArr[0] + sx + hx, basePosArr[1] + sy + hy, basePosArr[2] + sz);
+  const lookTarget = new THREE.Vector3(baseTargetArr[0], baseTargetArr[1], baseTargetArr[2]);
   camera.lookAt(lookTarget);
 
-  const tiltDeg = cA.tilt + (cB.tilt - cA.tilt) * b + hRoll;
+  const tiltDeg = (baseTilt ?? 0) + hRoll;
   if (Math.abs(tiltDeg) > 0.01) {
     camera.rotateZ(THREE.MathUtils.degToRad(tiltDeg));
   }
   camera.updateMatrixWorld(true);
 
   // Headroom safety guard for preset cameras: keep top of head inside frame
-  if (!activeCamSpec.from && epCur.targetActorId && ACTORS[epCur.targetActorId]) {
-    const headTop = getHeadWorld(ACTORS[epCur.targetActorId]).add(new THREE.Vector3(0, 0.20, 0));
+  if (!activeCamSpec.from && !useHoldBody && targetActorId && ACTORS[targetActorId]) {
+    const headTop = getHeadWorld(ACTORS[targetActorId]).add(new THREE.Vector3(0, 0.20, 0));
     const ndc = headTop.project(camera);
     if (ndc.y > 0.84) {
       lookTarget.y += (ndc.y - 0.80) * 0.35;
@@ -434,6 +652,11 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs) {
       camera.updateMatrixWorld(true);
     }
   }
+
+  LAST_EPISODE_CAM.pos = [camera.position.x, camera.position.y, camera.position.z];
+  LAST_EPISODE_CAM.target = [lookTarget.x, lookTarget.y, lookTarget.z];
+  LAST_EPISODE_CAM.fov = camera.fov;
+
   return activeCamSpec;
 }
 
@@ -912,7 +1135,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
   return pipCanvas;
 }
 
-function renderFrameToOutCanvas(frameIdx) {
+function renderFrameToOutCanvas(frameIdx, { allowOrbit = false } = {}) {
   const fps = EPISODE.fps || 30;
   const tSecPre = frameIdx / fps;
   const preCut = findCutAtSec(tSecPre);
@@ -923,6 +1146,19 @@ function renderFrameToOutCanvas(frameIdx) {
   const renderedPip = pipSpec ? renderPipSceneCanvas(pipSpec, preCut, preU, tSecPre) : null;
 
   const { inst, cut, tSec, lipStats, activeActors, activeCamSpec } = evaluateEpisodeAtFrame(frameIdx);
+  if (allowOrbit && ORBIT_OVERRIDE.enabled) {
+    const cp = Math.cos(ORBIT_OVERRIDE.pitch);
+    camera.fov = ORBIT_OVERRIDE.fov;
+    camera.aspect = RW / RH;
+    camera.updateProjectionMatrix();
+    camera.position.set(
+      ORBIT_OVERRIDE.target.x + ORBIT_OVERRIDE.radius * cp * Math.sin(ORBIT_OVERRIDE.yaw),
+      ORBIT_OVERRIDE.target.y + ORBIT_OVERRIDE.radius * Math.sin(ORBIT_OVERRIDE.pitch),
+      ORBIT_OVERRIDE.target.z + ORBIT_OVERRIDE.radius * cp * Math.cos(ORBIT_OVERRIDE.yaw)
+    );
+    camera.lookAt(ORBIT_OVERRIDE.target);
+    camera.updateMatrixWorld(true);
+  }
   const camType = activeCamSpec?.cam || cut.camera?.cam || '';
   const dofStrength = cut.dof ?? (camType === 'close' || camType === 'ots' || camType === 'deep' ? 0.55 : 0.0);
   const lookMode = cut.look || EPISODE.look || 'vibrant';
@@ -1393,7 +1629,32 @@ async function init() {
   window.previewEpisode = {
     fps: EPISODE.fps || 30,
     duration: EPISODE.durationSec,
-    draw: renderFrameToOutCanvas,
+    draw: (frameIdx) => renderFrameToOutCanvas(frameIdx, { allowOrbit: true }),
+    setOrbitMode(enabled) {
+      const next = !!enabled;
+      if (next && !ORBIT_OVERRIDE.enabled) syncOrbitFromLastCam();
+      ORBIT_OVERRIDE.enabled = next;
+      return ORBIT_OVERRIDE.enabled;
+    },
+    isOrbitMode: () => ORBIT_OVERRIDE.enabled,
+    orbitDrag(dx, dy) {
+      ORBIT_OVERRIDE.yaw -= dx * 0.008;
+      ORBIT_OVERRIDE.pitch = Math.max(-1.35, Math.min(1.35, ORBIT_OVERRIDE.pitch + dy * 0.008));
+    },
+    orbitPan(dx, dy) {
+      const scale = ORBIT_OVERRIDE.radius * 0.002;
+      const rightX = Math.cos(ORBIT_OVERRIDE.yaw);
+      const rightZ = -Math.sin(ORBIT_OVERRIDE.yaw);
+      ORBIT_OVERRIDE.target.x -= rightX * dx * scale;
+      ORBIT_OVERRIDE.target.z -= rightZ * dx * scale;
+      ORBIT_OVERRIDE.target.y += dy * scale;
+    },
+    orbitZoom(delta) {
+      ORBIT_OVERRIDE.radius = Math.max(0.5, Math.min(16.0, ORBIT_OVERRIDE.radius * (1 + delta * 0.0012)));
+    },
+    resetOrbit() {
+      syncOrbitFromLastCam();
+    },
   };
   window.__READY__ = true;
 }
