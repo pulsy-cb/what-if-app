@@ -215,6 +215,16 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       }
     }
     for (const beat of cut.camera?.beats || []) validateBeat(beat, context, words, cut);
+    if (cut.contact !== undefined) {
+      const contact = cut.contact;
+      if (!contact || typeof contact.intention !== 'string' || !contact.intention.trim() ||
+          ['atWord', 'atSec', 'atLocalSec'].filter((key) => contact[key] !== undefined).length !== 1) {
+        throw new Error(`${context}: contact requires an intention and one time anchor`);
+      }
+      validateBeat(contact, context, words, cut);
+      const sec = contact.atSec ?? (contact.atLocalSec !== undefined ? cut.startSec + contact.atLocalSec : words[contact.atWord].s);
+      if (sec <= cut.startSec || sec >= cut.endSec) throw new Error(`${context}: contact must be inside the cut`);
+    }
     if (cut.camera?.focus !== undefined) {
       const focus = cut.camera.focus;
       const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);

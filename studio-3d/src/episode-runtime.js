@@ -3,6 +3,7 @@ import { createOutlineComposer } from './stylize-25d.js';
 import { buildRoomInstance, applyRoomLighting, applyCutPracticalLights, setRigPartAdditive } from './room-builder.js';
 import { createSetPiece } from './episode-set-pieces.js';
 import { handoverTrack } from './handover-track.js';
+import { actionElapsed, actionEvidence } from './action-evidence.js';
 import { sampleNavRoute } from './nav-route.js';
 import {
   loadVrmActor,
@@ -1121,12 +1122,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   const animDur = Math.max(1e-4, speedEnv.warpedDur);
   const animU = speedEnv.warpedU;
   const animTSec = cut.startSec + animLocalT;
-  const warpedElapsedSince = (startSec) => {
-    if (!speedEnv.active) return Math.max(0, tSec - startSec);
-    const startLocal = Math.max(0, startSec - cut.startSec);
-    const startWarped = evalSpeedEnvelope(cut.speedEnvelope, startLocal, cutDur).warpedLocalT;
-    return Math.max(0, animLocalT - startWarped);
-  };
+  const warpedElapsedSince = (startSec) => actionElapsed(cut, tSec, startSec);
 
   const inst = ROOMS[cut.room] || Object.values(ROOMS)[0];
   for (const group of CUT_PIECES.values()) group.visible = false;
@@ -2504,6 +2500,37 @@ window.renderEpisodeBlockingMap = function () {
     title: `${String(EPISODE.title || EPISODE.slug).toUpperCase()} · 2D BLOCKING MAP (${cuts.length} CUTS)`,
   });
   return mapCanvas.toDataURL('image/png');
+};
+
+window.renderEpisodeActionEvidence = function () {
+  const fps = EPISODE.fps || 30;
+  const evidence = actionEvidence(EPISODE.cuts, fps, resolveBeatTime);
+  window.__ACTION_EVIDENCE__ = evidence;
+  const renderable = evidence.filter(({ complete }) => complete);
+  if (!renderable.length) return null;
+
+  const tw = 300;
+  const th = Math.round(tw * MH / MW);
+  const gap = 12;
+  const labelH = 26;
+  const sheet = document.createElement('canvas');
+  sheet.width = 3 * tw + 4 * gap;
+  sheet.height = gap + renderable.length * (th + labelH + gap);
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = '#0D0F14';
+  ctx.fillRect(0, 0, sheet.width, sheet.height);
+  ctx.font = 'bold 16px monospace';
+  renderable.forEach(({ samples }, row) => {
+    const y = gap + row * (th + labelH + gap);
+    samples.forEach(({ phase, frame, time, cutId }, col) => {
+      const x = gap + col * (tw + gap);
+      renderFrameToOutCanvas(frame);
+      ctx.drawImage(outCanvas, x, y + labelH, tw, th);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillText(`${cutId} ${phase} ${time.toFixed(2)}s`, x, y + 18);
+    });
+  });
+  return sheet.toDataURL('image/png');
 };
 
 /**

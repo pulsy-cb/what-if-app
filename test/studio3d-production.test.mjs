@@ -49,3 +49,19 @@ test('object cameras accept room props and points and reject unresolved subjects
   assert.throws(() => validate({ type: 'prop', id: 'missing' }), /camera.focus/);
   assert.throws(() => validate({ type: 'handover' }), /camera.focus/);
 });
+
+test('action evidence samples distinct phases and labels handover continuations', async () => {
+  const { actionEvidence } = await import('../studio-3d/src/action-evidence.js');
+  const cuts = [
+    { id: 'C01', startSec: 0, endSec: 1, label: 'Pass the bill', handover: { durSec: 2 } },
+    { id: 'C02', startSec: 1, endSec: 2, handover: { continueFrom: 'C01' } },
+    { id: 'C03', startSec: 2, endSec: 3, contact: { atLocalSec: 0.5, intention: 'Put it down' } },
+  ];
+  const evidence = actionEvidence(cuts, 30, (event, start) => start + (event.atLocalSec ?? 0));
+  assert.deepEqual(evidence.map(({ complete }) => complete), [true, true]);
+  assert.deepEqual(evidence[0].samples.map(({ phase, cutId, frame }) => [phase, cutId, frame]), [
+    ['before', 'C01', 23], ['contact', 'C02', 30], ['after', 'C02', 37],
+  ]);
+  assert.equal(evidence[1].intention, 'Put it down');
+  assert.equal(evidence[1].samples[1].time, 2.5);
+});

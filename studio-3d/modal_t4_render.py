@@ -243,6 +243,7 @@ def render_sheets_remote(
                         "qa_summary": qa_summary,
                         "char_meta": char_meta,
                         "contact_meta": contact_meta,
+                        "action_evidence": page.evaluate("() => window.__ACTION_EVIDENCE__ || null"),
                         "prop_meta": prop_meta,
                         "errors": errors,
                     }
@@ -620,6 +621,7 @@ def main(
             [
                 ("board.png", "() => window.renderEpisodeBoard()"),
                 ("motion_strips.png", "() => window.renderEpisodeMotionStrips ? window.renderEpisodeMotionStrips() : null"),
+                ("action_evidence.png", "() => window.renderEpisodeActionEvidence()"),
                 ("blocking_map.png", "() => window.renderEpisodeBlockingMap ? window.renderEpisodeBlockingMap() : null"),
             ],
         )
@@ -632,6 +634,9 @@ def main(
         if "blocking_map.png" in res["files"]:
             blocking_map_path.write_bytes(res["files"]["blocking_map.png"])
         qa = res.get("qa_summary") or {}
+        if "action_evidence.png" in res["files"]:
+            (out_dir / "action_evidence.png").write_bytes(res["files"]["action_evidence.png"])
+        qa["actionEvidence"] = res.get("action_evidence") or []
         qa["webgl_renderer"] = res["webgl_renderer"]
         qa["elapsed_s"] = res["elapsed_s"]
         qa["board_path"] = str(board_path)

@@ -112,7 +112,7 @@ function getLocalFactoryIds() {
 
 function computeEpisodeArtifactHash(epDir) {
   const files = new Map();
-  for (const rel of ['out/board.png', 'out/motion_strips.png', 'out/qa_summary.json', 'out/review-audio.wav']) {
+  for (const rel of ['out/board.png', 'out/motion_strips.png', 'out/action_evidence.png', 'out/qa_summary.json', 'out/review-audio.wav']) {
     const fp = path.join(epDir, rel);
     if (fs.existsSync(fp)) files.set(rel, fp);
   }
@@ -548,7 +548,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres.' },
+        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
@@ -1557,6 +1557,14 @@ async function handleTool(name, args = {}) {
       } else {
         fs.rmSync(bmPath, { force: true });
       }
+      const actionPath = path.join(out, 'action_evidence.png');
+      const stagedActionPath = path.join(from, 'action_evidence.png');
+      if (fs.existsSync(stagedActionPath)) {
+        fs.copyFileSync(stagedActionPath, actionPath);
+        qa.action_evidence_path = actionPath;
+      } else {
+        fs.rmSync(actionPath, { force: true });
+      }
       const reviewedAudio = path.join(out, 'review-audio.wav');
       if (mix?.out) fs.copyFileSync(mix.out, reviewedAudio);
       else fs.rmSync(reviewedAudio, { force: true });
@@ -1567,6 +1575,7 @@ async function handleTool(name, args = {}) {
         qaSummary: qa,
         boardPath: qa.board_path,
         motionStripsPath: qa.motion_strips_path,
+        actionEvidencePath: qa.action_evidence_path,
         blockingMapPath: qa.blocking_map_path,
         logTail: stdout.slice(-600),
       };
@@ -1627,6 +1636,7 @@ async function handleTool(name, args = {}) {
     const boardPath = path.join(epDir, 'out', 'board.png');
     const motionStripsPath = path.join(epDir, 'out', 'motion_strips.png');
     const blockingMapPath = path.join(epDir, 'out', 'blocking_map.png');
+    const actionEvidencePath = path.join(epDir, 'out', 'action_evidence.png');
     if (!ep || !scenes || !qa || !fs.existsSync(boardPath)) {
       throw new Error('Missing episode_3d.json, scenes_compiled.json, or out/board.png — run studio3d_render_board first');
     }
@@ -1704,6 +1714,14 @@ async function handleTool(name, args = {}) {
     }
 
     const cuts = ep.cuts || [];
+    const actionCuts = cuts.filter((cut) => cut.contact || (cut.handover && !cut.handover.continueFrom));
+    const actionEvidence = qa.actionEvidence || [];
+    const hasActionSheet = fs.existsSync(actionEvidencePath);
+    for (const cut of actionCuts) {
+      if (!hasActionSheet || !actionEvidence.some((item) => item.cutId === cut.id && item.complete)) {
+        blocking.push(`ACTION_EVIDENCE_MISSING (${cut.id}): show distinct before, contact and after frames; adjust timing or extend the action across a continuation cut`);
+      }
+    }
     const dirText = fs.existsSync(path.join(epDir, 'DIRECTOR.md'))
       ? fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8')
       : '';
@@ -1961,9 +1979,12 @@ async function handleTool(name, args = {}) {
         id: x.id,
         dur: +(x.endSec - x.startSec).toFixed(2),
         room: x.room,
+        intention: cardById.get(x.id)?.see || x.label,
+        cameraFocus: x.camera?.focus,
         actors: (x.actors || []).map((a) => ({ id: a.id, pos: a.pos || null, action: a.action || 'stand', gesture: a.gesture || null })),
       })),
       deterministicQa,
+      actionEvidence,
     };
     const geminiKey = process.env.GEMINI_API_KEY || '';
     const openaiKey = process.env.WHATIF_REVIEW_API_KEY || process.env.OPENAI_API_KEY || '';
@@ -1988,7 +2009,9 @@ async function handleTool(name, args = {}) {
     };
 
     const buildVisionPrompt = () =>
-      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Put stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+
+    const actionImage = hasActionSheet ? await encodeVisionImage(actionEvidencePath, 2048) : null;
 
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
@@ -1997,6 +2020,7 @@ async function handleTool(name, args = {}) {
           { text: buildVisionPrompt() },
           { inlineData: { mimeType: boardImg.mimeType, data: boardImg.data } },
         ];
+        if (actionImage) parts.push({ inlineData: actionImage });
         if (fs.existsSync(motionStripsPath)) {
           const msImg = await encodeVisionImage(motionStripsPath, 1024);
           parts.push({ inlineData: { mimeType: msImg.mimeType, data: msImg.data } });
@@ -2034,6 +2058,9 @@ async function handleTool(name, args = {}) {
           { type: 'text', text: promptText },
           { type: 'image_url', image_url: { url: `data:${boardImg.mimeType};base64,${boardImg.data}`, detail: 'high' } },
         ];
+        if (actionImage) {
+          content.push({ type: 'image_url', image_url: { url: `data:${actionImage.mimeType};base64,${actionImage.data}`, detail: 'high' } });
+        }
         if (includeExtras) {
           if (fs.existsSync(motionStripsPath)) {
             const msImg = await encodeVisionImage(motionStripsPath, 1024);
@@ -2068,10 +2095,10 @@ async function handleTool(name, args = {}) {
         try {
           recordVisionReview(await callOpenAiVision(true, 55000, !isOfficialOpenAi));
         } catch (firstErr) {
-          // Fallback to board.png only if multi-image payload timed out or failed (total <=105s < 120s MCP limit)
+          // Retry without supplemental motion strips and blocking map, retaining action evidence
           const retryDisableThinking = !isOfficialOpenAi && !String(firstErr?.message || '').includes('400');
           recordVisionReview(await callOpenAiVision(false, 50000, retryDisableThinking));
-          warnings.push(`VISION_REVIEW_FALLBACK_BOARD_ONLY: ${String(firstErr.message || firstErr).slice(0, 80)}`);
+          warnings.push(`VISION_REVIEW_FALLBACK_WITHOUT_OPTIONAL_SHEETS: ${String(firstErr.message || firstErr).slice(0, 80)}`);
         }
       } catch (err) {
         warnings.push(`VISION_REVIEW_SKIPPED: ${String(err.message || err).slice(0, 120)}`);
@@ -2158,7 +2185,7 @@ async function handleTool(name, args = {}) {
         const { signature, ...payload } = verdict;
         if (!verifyReviewHmac(payload, signature) || verdict.slug !== slug) throw new Error('Reviewer verdict signature mismatch');
         if (!verdict.pass || !verdict.visionReviewUsed) throw new Error('Reviewer verdict failed: ' + JSON.stringify(verdict.blocking));
-        for (const name of ['board.png', 'motion_strips.png', 'qa_summary.json', 'review-audio.wav']) {
+        for (const name of ['board.png', 'motion_strips.png', 'action_evidence.png', 'qa_summary.json', 'review-audio.wav']) {
           const source = path.join(out, name);
           if (fs.existsSync(source)) fs.copyFileSync(source, path.join(stagedOut, name));
         }

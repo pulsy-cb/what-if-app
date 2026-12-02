@@ -263,7 +263,7 @@ function makeTool(
       };
 
       if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
-        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'blocking_map_path', 'blockingMapPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
+        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'actionEvidencePath', 'blocking_map_path', 'blockingMapPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
         for (const k of imgKeys) {
           mirrorImageFile(parsed[k]);
         }
@@ -620,7 +620,7 @@ export const studio3dTools: Tool[] = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres.' },
+        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
