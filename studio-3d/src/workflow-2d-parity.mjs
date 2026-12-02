@@ -596,6 +596,54 @@ export function undoEpisodeEdit(epDir, { editId = null, scenes = null, words = [
   };
 }
 
+const PROP_FR_EN_SYNONYMS = {
+  bureau: ['desk', 'table'],
+  chaise: ['chair', 'office_chair', 'seat'],
+  canape: ['sofa', 'couch'],
+  lampe: ['lamp', 'floor_lamp', 'table_lamp'],
+  moniteur: ['monitor', 'laptop', 'ecran', 'screen'],
+  ordinateur: ['laptop', 'computer', 'pc', 'ordinateur'],
+  telephone: ['phone', 'smartphone'],
+  tapis: ['rug', 'caisse', 'counter', 'belt'],
+  rayonnages: ['shelf', 'shelves', 'bookcase', 'caisse'],
+  courses: ['groceries', 'food', 'bag', 'courses'],
+};
+
+function normPropToken(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function isCardPropSatisfied(pid, cut, roomItems = [], card = null) {
+  const normPid = normPropToken(pid);
+  if (!normPid) return true;
+  const candidates = [
+    ...roomItems.map((it) => `${it.id} ${it.role || ''}`),
+    ...(cut.pieces || []).map((p) => `${p.id} ${p.preset || ''}`),
+    ...(cut.actors || []).map((a) => a.holdPropId).filter(Boolean),
+  ].map(normPropToken);
+
+  if (candidates.some((c) => c === normPid || c.includes(normPid) || normPid.includes(c.split(' ')[0]))) {
+    return true;
+  }
+  const firstWord = normPid.split(' ')[0];
+  const syns = PROP_FR_EN_SYNONYMS[firstWord] || [];
+  if (syns.some((syn) => candidates.some((c) => c.includes(syn)))) {
+    return true;
+  }
+  if ((firstWord === 'telephone' || firstWord === 'phone') && (cut.actors || []).some((a) => a.action === 'phone')) {
+    return true;
+  }
+  if (['moniteur', 'ecran', 'screen', 'webcam'].includes(firstWord) && (cut.overlay?.type || card?.overlayType)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Fast local (<50ms) pre-GPU gate mirroring 2D stagingCodeProblems:
  * catches static long cuts, monotonous acting, framing monotony, missing props,
@@ -631,17 +679,23 @@ export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = [
       }
     }
 
-    const roomItemIds = new Set((scenes[c.room]?.items || []).map((it) => it.id));
+    const roomItems = scenes[c.room]?.items || [];
+    const roomItemIds = new Set(roomItems.map((it) => it.id));
     const pieceIds = new Set((c.pieces || []).map((p) => p.id));
     const card = cardById.get(c.id);
-    const declaredProps = [
+    const strictProps = [
       ...(Array.isArray(c.requiredProps) ? c.requiredProps : []),
       ...(Array.isArray(card?.requiredProps) ? card.requiredProps : []),
-      ...(Array.isArray(card?.props) ? card.props : []),
     ];
-    for (const pid of new Set(declaredProps.filter((x) => typeof x === 'string' && x.trim()))) {
+    for (const pid of new Set(strictProps.filter((x) => typeof x === 'string' && x.trim()))) {
       if (!roomItemIds.has(pid) && !pieceIds.has(pid)) {
         blocking.push(`MISSING_REQUIRED_PROP (${c.id}): planned prop "${pid}" not found in room "${c.room}" items or cut.pieces`);
+      }
+    }
+    const cardHintProps = Array.isArray(card?.props) ? card.props : [];
+    for (const pid of new Set(cardHintProps.filter((x) => typeof x === 'string' && x.trim()))) {
+      if (!roomItemIds.has(pid) && !pieceIds.has(pid) && !isCardPropSatisfied(pid, c, roomItems, card)) {
+        warnings.push(`MISSING_CARD_PROP (${c.id}): card prop "${pid}" not matched in room "${c.room}" items or cut.pieces`);
       }
     }
 

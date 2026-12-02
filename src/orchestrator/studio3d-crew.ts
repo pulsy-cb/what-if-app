@@ -1004,7 +1004,31 @@ export async function runStudio3DCrew(opts: {
     const st = inspectEpisode3DState(slug, ctx.dataRoot);
     if (!st.hasBoard) {
       bus.emit(threadId, 'notice', { text: `[Superviseur] Rendu du board avant audit (round ${round}/${maxRounds})...` });
-      const bRes = await registry.run('studio3d_render_board', { slug }, ctx);
+      let bRes = await registry.run('studio3d_render_board', { slug }, ctx);
+      if (!bRes.ok && bRes.summary.includes('PRE_RENDER_AUDIT_FAILED')) {
+        bus.emit(threadId, 'notice', {
+          text: `[Superviseur] Pré-audit local bloquant (0 GPU) — routage vers [Caméra & Acting]...`,
+        });
+        const preFixRes = await runSpecialist({
+          spec: { ...SPECIALISTS.director_of_photography, maxSteps: 16 },
+          brief: `Correction pré-rendu obligatoire sur "${slug}" avant de pouvoir rendre le board :\n${bRes.summary}\n\nCorrige UNIQUEMENT les coupes concernées via studio3d_edit_shot puis appelle studio3d_render_board({ slug: "${slug}" }).`,
+          deps,
+          threadId,
+          ctx,
+          provider,
+          signal,
+        });
+        totalSteps += preFixRes.steps;
+        if (preFixRes.aborted || signal.aborted) {
+          finishTurn(totalSteps, true);
+          return true;
+        }
+        if (!inspectEpisode3DState(slug, ctx.dataRoot).hasBoard) {
+          bRes = await registry.run('studio3d_render_board', { slug }, ctx);
+        } else {
+          bRes = { ok: true, summary: 'board rendered by DoP' };
+        }
+      }
       if (!bRes.ok) {
         const msg = `[Superviseur] Échec de studio3d_render_board : ${bRes.summary}`;
         const id = db.addMessage(threadId, 'assistant', msg);

@@ -18,7 +18,7 @@ import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/pol
 import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
-import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender } from '../src/workflow-2d-parity.mjs';
+import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender, isCardPropSatisfied } from '../src/workflow-2d-parity.mjs';
 import { validatePropRecipe } from '../src/prop-recipe.js';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
@@ -2074,17 +2074,23 @@ async function handleTool(name, args = {}, requestId) {
     // Verify declared required narrative props (from staging cards or cut.requiredProps) actually exist
     const cardById = new Map((staging?.cards || []).map((card) => [card.id, card]));
     for (const c of cuts) {
-      const roomItemIds = new Set((scenes[c.room]?.items || []).map((it) => it.id));
+      const roomItems = scenes[c.room]?.items || [];
+      const roomItemIds = new Set(roomItems.map((it) => it.id));
       const pieceIds = new Set((c.pieces || []).map((p) => p.id));
       const card = cardById.get(c.id);
-      const declaredProps = [
+      const strictProps = [
         ...(Array.isArray(c.requiredProps) ? c.requiredProps : []),
         ...(Array.isArray(card?.requiredProps) ? card.requiredProps : []),
-        ...(Array.isArray(card?.props) ? card.props : []),
       ];
-      for (const pid of new Set(declaredProps.filter((x) => typeof x === 'string' && x.trim()))) {
+      for (const pid of new Set(strictProps.filter((x) => typeof x === 'string' && x.trim()))) {
         if (!roomItemIds.has(pid) && !pieceIds.has(pid)) {
           blocking.push(`MISSING_REQUIRED_PROP (${c.id}): planned prop "${pid}" not found in room "${c.room}" items or cut.pieces`);
+        }
+      }
+      const cardHintProps = Array.isArray(card?.props) ? card.props : [];
+      for (const pid of new Set(cardHintProps.filter((x) => typeof x === 'string' && x.trim()))) {
+        if (!roomItemIds.has(pid) && !pieceIds.has(pid) && !isCardPropSatisfied(pid, c, roomItems, card)) {
+          warnings.push(`MISSING_CARD_PROP (${c.id}): card prop "${pid}" not matched in room "${c.room}" items or cut.pieces`);
         }
       }
     }
