@@ -1322,7 +1322,13 @@ async function handleTool(name, args = {}, requestId) {
     const cards = Array.isArray(args.cards) ? args.cards : [];
     if (!cards.length) throw new Error('cards[] must be a non-empty array');
 
-    const VAGUE_VERBS = /\b(regarde|réagit|reacts|listens|écoutes?|stand|debout|rien|statique)\b/i;
+    const VAGUE_START = /^(reagit|reagissent|regarde|ecoute|attend|reste|parle|discute|observe|se tient|est la|est debout|est assise?|reacts?|looks?|listens?|stands?|waits?|talks?|watches|idle|rien|statique)\b/;
+    const isVagueDoes = (raw) => {
+      const s = String(raw || '').trim();
+      if (s.length < 6) return true;
+      const n = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+      return VAGUE_START.test(n) && n.split(' ').length <= 4;
+    };
     const VALID_STAGE_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
     const VALID_STAGE_ANGLES = new Set(['low', 'level', 'high']);
     const issues = [];
@@ -1354,7 +1360,7 @@ async function handleTool(name, args = {}, requestId) {
       for (const p of (c.people || [])) {
         totalPeopleSlots++;
         const d = String(p.does || '').trim();
-        if (!d || VAGUE_VERBS.test(d)) {
+        if (isVagueDoes(d)) {
           issues.push(`${c.id} (${p.who || 'actor'}): vague or missing 'does' verb ("${d}") — describe concrete physical action`);
         }
         const key = `${p.who || 'actor'}::${d.toLowerCase()}`;
@@ -1392,6 +1398,10 @@ async function handleTool(name, args = {}, requestId) {
     }
 
     const outPath = path.join(epDir, 'staging_cards.json');
+    const prevStaging = readJsonSafe(outPath, null);
+    if (issues.length > 0 && prevStaging?.cards?.length > 0 && (prevStaging?.issues || []).length === 0) {
+      return { ok: false, path: outPath, preservedPreviousValid: true, cardsCount: cards.length, issues };
+    }
     fs.writeFileSync(outPath, JSON.stringify({ slug, cards, issues, savedAt: new Date().toISOString() }, null, 2));
     return { ok: issues.length === 0, path: outPath, cardsCount: cards.length, issues };
   }
