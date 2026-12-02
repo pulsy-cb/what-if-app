@@ -1386,6 +1386,8 @@ function evaluateEpisodeAtFrame(frameIdx) {
           durationSec: Math.max(1.2, animDur),
         });
         window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
+      } else if (action === 'bend_inspect') {
+        applyUpperBodyPosture(actor, 'bend_inspect', { isSeated: true, intensity: sp.postureIntensity ?? 1.0 });
       }
     } else if (action === 'phone') {
       const pos = sp.pos || [0, 0, 0];
@@ -1406,9 +1408,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
         localT: warpedActionLocalT,
         durationSec: Math.max(1.2, animDur),
       });
-      window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state }; else if (action === 'bend_inspect') {
-        applyUpperBodyPosture(actor, 'bend_inspect', { isSeated: true, intensity: sp.postureIntensity ?? 1.0 });
-      }
+      window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
     } else {
       const pos = sp.pos || [0, 0, 0];
       let yaw = sp.yaw ?? 0;
