@@ -85,8 +85,9 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   const ep = readJsonSafe<{
     cast?: Array<{ id?: string; vrmFile?: string }>;
     sfx?: unknown[];
-    cuts?: Array<{ actors?: unknown[]; camera?: { focus?: unknown }; subject?: string }>;
+    cuts?: Array<{ room?: string; actors?: unknown[]; camera?: { focus?: unknown }; subject?: string }>;
   } | null>(path.join(epDir, 'episode_3d.json'), null);
+  const planDoc = readJsonSafe<{ cuts?: Array<{ room?: string }> } | null>(path.join(epDir, 'plan.json'), null);
 
   const castList = (meta?.cast?.length ? meta.cast : ep?.cast) ?? [];
   const roleFreq = new Map<string, number>();
@@ -109,7 +110,15 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
     missingRoles.length === 0 &&
     castList.every((c) => Boolean(c?.id && c?.vrmFile && fs.existsSync(path.join(charsDir, path.basename(c.vrmFile)))));
 
-  const hasCompiledRooms = fs.existsSync(path.join(epDir, 'scenes_compiled.json'));
+  const scenesCompiled = readJsonSafe<Record<string, unknown> | null>(path.join(epDir, 'scenes_compiled.json'), null);
+  const neededRooms = [
+    ...new Set(
+      [...(ep?.cuts ?? []), ...(planDoc?.cuts ?? [])].map((c) => String(c?.room ?? '').trim()).filter(Boolean),
+    ),
+  ];
+  const compiledRoomSet = new Set(Object.keys(scenesCompiled ?? {}));
+  const missingRooms = neededRooms.filter((r) => !compiledRoomSet.has(r));
+  const hasCompiledRooms = Boolean(scenesCompiled) && missingRooms.length === 0;
   const cuts = ep?.cuts ?? [];
   const stagedCuts = cuts.filter(
     (c) => (c.actors?.length ?? 0) > 0 || Boolean(c.camera?.focus) || c.subject === 'insert2d',
@@ -277,7 +286,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
   art_dept: {
     role: 'art_dept',
     badge: 'Art Dept & Inserts',
-    maxSteps: 16,
+    maxSteps: 22,
     allowedTools: [
       'studio3d_episode_pin',
       'studio3d_list_rooms',
@@ -857,9 +866,22 @@ export async function runStudio3DCrew(opts: {
       return true;
     }
     if (!afterCast.hasCompiledRooms) {
+      const planForRooms = readJsonSafe<{ cuts?: Array<{ room?: string }> } | null>(
+        path.join(afterCast.epDir, 'plan.json'),
+        null,
+      );
+      const neededRooms = [...new Set((planForRooms?.cuts ?? []).map((c) => c.room).filter((r): r is string => Boolean(r)))];
+      const compiledNow = new Set(
+        Object.keys(readJsonSafe<Record<string, unknown>>(path.join(afterCast.epDir, 'scenes_compiled.json'), {})),
+      );
+      const missingNow = neededRooms.filter((r) => !compiledNow.has(r));
+      const roomHint = missingNow.length
+        ? `\nSalles EXACTES requises par plan.json (actuellement manquantes : ${missingNow.join(', ')}). Crée/sauvegarde chacune via studio3d_save_room puis compile TOUTES les salles (${neededRooms.join(', ')}) avec studio3d_compile_rooms.`
+        : '';
+
       const r3 = await runSpecialist({
         spec: SPECIALISTS.art_dept,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin)'}\n\nAppelle studio3d_episode_pin({ slug: "${slug}" }), prépare/adapte les salles et props physiques manquants (save_prop / save_room), compile impérativement les salles (studio3d_compile_rooms), et précise les overlays 2D typés pour les écrans/chats/badges.`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin)'}${roomHint}\n\nAppelle studio3d_episode_pin({ slug: "${slug}" }), prépare/adapte les salles et props physiques manquants (save_prop / save_room), compile impérativement toutes les salles requises (studio3d_compile_rooms), et précise les overlays 2D typés pour les écrans/chats/badges.`,
         deps,
         threadId,
         ctx,
@@ -873,10 +895,39 @@ export async function runStudio3DCrew(opts: {
         finishTurn(totalSteps, true);
         return true;
       }
+
+      const checkRooms = inspectEpisode3DState(slug, ctx.dataRoot);
+      if (!checkRooms.hasCompiledRooms) {
+        const compiledRec = new Set(
+          Object.keys(readJsonSafe<Record<string, unknown>>(path.join(checkRooms.epDir, 'scenes_compiled.json'), {})),
+        );
+        const stillMissing = neededRooms.filter((r) => !compiledRec.has(r));
+        const r3Rec = await runSpecialist({
+          spec: { ...SPECIALISTS.art_dept, maxSteps: 10 },
+          brief: `RÉCUPÉRATION ART DEPT pour "${slug}" : les salles suivantes de plan.json ne sont toujours pas compilées dans scenes_compiled.json : ${stillMissing.join(', ')}.\nSauvegarde-les immédiatement avec studio3d_save_room (tu peux partir des recettes de studio3d_list_rooms comme cafe ou living_room en changeant name: "<nom_manquant>") puis appelle studio3d_compile_rooms({ slug: "${slug}", rooms: ${JSON.stringify(neededRooms)} }).`,
+          deps,
+          threadId,
+          ctx,
+          provider,
+          signal,
+        });
+        totalSteps += r3Rec.steps;
+        if (r3Rec.aborted || signal.aborted) {
+          finishTurn(totalSteps, true);
+          return true;
+        }
+      }
     }
 
     // 4. Chef Opérateur & Animateur
     const afterArt = inspectEpisode3DState(slug, ctx.dataRoot);
+    if (!afterArt.hasCompiledRooms) {
+      const msg = `[Art Dept & Inserts] Impossible de poursuivre : certaines salles de plan.json ne sont pas compilées dans scenes_compiled.json.`;
+      const id = db.addMessage(threadId, 'assistant', msg, { specialist: 'art_dept' });
+      bus.emit(threadId, 'assistant_message', { id, text: msg });
+      finishTurn(totalSteps, false);
+      return true;
+    }
     if (!afterArt.hasStagedEpisode || !afterArt.hasBoard) {
       const r4 = await runSpecialist({
         spec: SPECIALISTS.director_of_photography,
