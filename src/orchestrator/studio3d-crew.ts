@@ -68,7 +68,10 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   const dirText = fs.existsSync(path.join(epDir, 'DIRECTOR.md'))
     ? fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8')
     : '';
-  const staging = readJsonSafe<{ cards?: unknown[] } | null>(path.join(epDir, 'staging_cards.json'), null);
+  const staging = readJsonSafe<{ cards?: Array<{ who?: string[]; people?: Array<{ who?: string }> }> } | null>(
+    path.join(epDir, 'staging_cards.json'),
+    null,
+  );
   const hasDirectorAndPlan =
     dirText.trim().length >= 200 &&
     fs.existsSync(path.join(epDir, 'plan.json')) &&
@@ -86,8 +89,24 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   } | null>(path.join(epDir, 'episode_3d.json'), null);
 
   const castList = (meta?.cast?.length ? meta.cast : ep?.cast) ?? [];
+  const roleFreq = new Map<string, number>();
+  for (const card of staging?.cards ?? []) {
+    const cardRoles = new Set<string>([
+      ...(card.who ?? []),
+      ...(card.people ?? []).map((p) => String(p?.who ?? '').trim()).filter(Boolean),
+    ]);
+    for (const r of cardRoles) {
+      roleFreq.set(r, (roleFreq.get(r) ?? 0) + 1);
+    }
+  }
+  const boundIds = new Set(castList.map((c) => c?.id).filter(Boolean));
+  const missingRoles = [...roleFreq.entries()]
+    .filter(([r, cnt]) => cnt >= 2 && !boundIds.has(r))
+    .map(([r]) => r);
+
   const hasValidCast =
     castList.length > 0 &&
+    missingRoles.length === 0 &&
     castList.every((c) => Boolean(c?.id && c?.vrmFile && fs.existsSync(path.join(charsDir, path.basename(c.vrmFile)))));
 
   const hasCompiledRooms = fs.existsSync(path.join(epDir, 'scenes_compiled.json'));
@@ -139,7 +158,12 @@ export function classifyReviewSpecialists(verdict: {
   ) {
     roles.push('casting');
   }
-  if (/\b(missing_required_prop|missing_prop_asset|unknown room)\b/.test(blockingText)) {
+  if (
+    /\b(missing_required_prop|missing_prop_asset|unknown room|terminal|groceries|courses|checkout|caisse|belt|tapis|furniture|meuble)\b/.test(
+      fullText,
+    ) ||
+    /missing .* prop|looks like a caf|décor|decor\b/.test(fullText)
+  ) {
     roles.push('art_dept');
   }
   if (
@@ -217,10 +241,15 @@ export const SPECIALISTS: Record<SpecialistRole, SpecialistConfig> = {
     systemPrompt: `Tu es le SHOWRUNNER / RÉALISATEUR 3D. Ton unique mission :
 1. Créer ou vérifier l'épisode (studio3d_create_episode si besoin) et lire les timings mots (studio3d_shot_words).
 2. Découper l'histoire sur le sens (studio3d_plan_shots, >= 12 coupes/min en 9:16, <= 3.5s/coupe), puis appeler studio3d_episode_pin.
-3. Écrire DIRECTOR.md (>= 200 car.) via studio3d_write_director et les fiches via studio3d_stage_shots.
+   - IMPORTANT : utilise UNIQUEMENT les valeurs valides du moteur 3D :
+     * cam : establishing | wide | medium | close | deep | ots | pov (JAMAIS "insert" : pour un insert objet/écran, mets cam: "close" et précise focusProp ou overlayType dans la fiche).
+     * angle : low | level | high (JAMAIS "eye" ou "side").
+     * lighting : renseigne le bon éclairage PAR SCÈNE (ex: "night" pour chambre la nuit, "interior" ou "day" pour magasin, "golden" pour salon chaleureux).
+3. Écrire DIRECTOR.md (>= 200 car.) via studio3d_write_director et les fiches visuelles détaillées via studio3d_stage_shots :
+   - Chaque fiche DOIT avoir un "see" concret >= 25 car. décrivant ce qu'on VOIT (pas la phrase de voix off), un "subject", "people: [{ who, does }]" avec des IDs snake_case cohérents et stables (ex: mathis, pere, mere), et les props physiques ("props: [...]") ou inserts ("overlayType" / "focusProp").
 4. Produire en réponse finale un BRIEF STRUCTURÉ pour l'équipe avec :
-   - [CAST] : chaque rôle (id, âge exact, barbe/rides éventuelles, coupe, tenue claire).
-   - [DÉCORS & PROPS] : salles nécessaires, props 3D physiques vs écrans/UI à faire en insert 2D (overlay type: notif|chat|story|stamp|tag).
+   - [CAST] : chaque rôle (id exact identique aux fiches, âge exact, barbe/rides éventuelles, coupe, tenue claire).
+   - [DÉCORS & PROPS] : salles nécessaires, props 3D physiques vs écrans/UI à faire en overlay 2D (notif|chat|story|title_card|stamp|tag).
    - [SFX] : 3 à 5 moments sonores précis (ex: bip refusé, raccrochage, notification).
 N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
   },
@@ -229,6 +258,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     badge: 'Casting & Lookdev',
     maxSteps: 18,
     allowedTools: [
+      'studio3d_episode_pin',
       'studio3d_vroid_catalog',
       'studio3d_list_characters',
       'studio3d_create_character',
@@ -237,17 +267,19 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'view_image',
     ],
     systemPrompt: `Tu es le DIRECTEUR CASTING & LOOKDEV 3D. Ton unique mission :
-1. Consulter studio3d_vroid_catalog et studio3d_list_characters pour créer ou affiner des personnages distincts via :8787 (CharacterRecipe v2).
-2. Pour tout ADULTE / PARENT : utilise OBLIGATOIREMENT schemaVersion: 2 avec face.sculpt (preset: "adult"|"mature_adult"|"elder"), face.aging (foreheadLines, nasolabialFolds, crowsFeet, browGraying), face.facialHair (pour les hommes : stubble, short_beard, mustache...) et proportions.humanProportions (70-90).
-3. Les aperçus (previewFullPath, previewFacePath) sont automatiquement joints après studio3d_create_character / studio3d_create_character_variant — pas besoin d'appeler view_image en boucle sur les mêmes fichiers. Si une tenue ou un visage ne colle pas au rôle (uniforme marin, visage trop jeune), corrige-le via create_character_variant.
-4. Aucun doublon de haut/tenue entre personnages (sauf uniforme imposé).
-5. Dès que les personnages sont satisfaisants, lie obligatoirement le cast final à l'épisode avec studio3d_update_cast({ slug, cast: [{ id, label, vrmFile }] }) en utilisant les IDs de rôles attendus (ex. mathis, pere, mere).`,
+1. Appelle studio3d_episode_pin({ slug }) si tu as besoin de revoir DIRECTOR.md ou les rôles exacts de staging_cards.json.
+2. Consulter studio3d_vroid_catalog et studio3d_list_characters pour créer ou affiner des personnages distincts via :8787 (CharacterRecipe v2).
+3. Pour tout ADULTE / PARENT : utilise OBLIGATOIREMENT schemaVersion: 2 avec face.sculpt (preset: "adult"|"mature_adult"|"elder"), face.aging (foreheadLines, nasolabialFolds, crowsFeet, browGraying), face.facialHair (pour les hommes : stubble, short_beard, mustache...) et proportions.humanProportions (70-90).
+4. Les aperçus (previewFullPath, previewFacePath) sont automatiquement joints après studio3d_create_character / studio3d_create_character_variant — pas besoin d'appeler view_image en boucle sur les mêmes fichiers. Si une tenue ou un visage ne colle pas au rôle (uniforme marin, visage trop jeune), corrige-le via create_character_variant.
+5. Aucun doublon de haut/tenue entre personnages (sauf uniforme imposé).
+6. Dès que les personnages sont satisfaisants, lie obligatoirement TOUS les rôles récurrents de l'épisode avec studio3d_update_cast({ slug, cast: [{ id, label, vrmFile }] }) en utilisant les IDs exacts de staging_cards.json.`,
   },
   art_dept: {
     role: 'art_dept',
     badge: 'Art Dept & Inserts',
-    maxSteps: 14,
+    maxSteps: 16,
     allowedTools: [
+      'studio3d_episode_pin',
       'studio3d_list_rooms',
       'studio3d_list_kits',
       'studio3d_get_kit',
@@ -258,19 +290,19 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'studio3d_list_props',
       'studio3d_preview_prop',
       'studio3d_save_prop',
-      'studio3d_episode_pin',
       'view_image',
     ],
     systemPrompt: `Tu es le CHEF DÉCORATEUR (ART DEPT 3D & INSERTS 2D). Ton unique mission :
-1. Choisir/adapter les salles (studio3d_list_rooms, studio3d_list_kits / get_kit) et compiler impérativement les décors avec studio3d_compile_rooms.
-2. Pour les objets physiques tenus ou posés, vérifie studio3d_list_props ou crée un prop propre (studio3d_preview_prop + view_image sur l'aperçu pour vérifier qu'il est lisible, puis studio3d_save_prop).
-3. RÈGLE D'OR : ne bricole JAMAIS un écran, un chat, une notif ou un texte en 3 cubes prop_recipe ! Pour tout écran/chat/badge/terminal à texte lisible, recommande explicitement dans ton handoff un overlay 2D (overlay: { type: "chat"|"notif"|"story"|"stamp"|"tag", ... } ou subject: "insert2d").
-4. Termine en résumant : salles compilées + IDs d'ancres/sièges + props validés + specs d'overlays 2D pour le Chef Opérateur.`,
+1. Appelle d'abord studio3d_episode_pin({ slug }) pour lire DIRECTOR.md et staging_cards.json (tous les lieux, props physiques et inserts attendus).
+2. Choisis/adapte les salles (studio3d_list_rooms, studio3d_list_kits / get_kit). Si un lieu du récit a besoin d'un habillage spécifique absent du preset (ex: caisse de magasin discount avec terminal/tapis, bureau de streamer avec micro/écran), modifie ou crée la salle avec studio3d_save_room, puis compile impérativement les décors avec studio3d_compile_rooms.
+3. Pour chaque prop physique cité dans DIRECTOR.md / staging_cards (terminal de paiement, sac/articles de courses, etc.), vérifie studio3d_list_props ou crée un prop propre (studio3d_preview_prop + view_image sur l'aperçu, puis studio3d_save_prop) avec ses dimensions et nom exact.
+4. RÈGLE D'OR : ne bricole JAMAIS un écran, un chat, une notif ou un texte en 3 cubes prop_recipe ! Pour tout écran/chat/badge/texte lisible, recommande explicitement un overlay 2D typé (overlay: { type: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", ... }).
+5. Termine en résumant : salles compilées + IDs d'ancres/sièges/items + props validés + specs d'overlays 2D pour le Chef Opérateur.`,
   },
   director_of_photography: {
     role: 'director_of_photography',
     badge: 'Caméra & Acting',
-    maxSteps: 32,
+    maxSteps: 36,
     allowedTools: [
       'studio3d_episode_pin',
       'studio3d_shot_words',
@@ -284,20 +316,24 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'view_image',
     ],
     systemPrompt: `Tu es le CHEF OPÉRATEUR & ANIMATEUR 3D. Ton unique mission :
-1. Lire les ancres/timings via studio3d_episode_pin et studio3d_shot_words, et les gestes via studio3d_list_gestures.
-2. Écrire chaque coupe C01..CN avec studio3d_edit_shot :
-   - Varie les échelles (wide, medium, close, ots) et angles (low, level, high) — jamais 60%+ de "establishing".
-   - Maintiens la continuité d'axe 180° (même camera.side par scène/paire).
-   - Cale les beats sur atWord (mots exacts) plutôt que des secondes arbitraires ; active listening: true / lookAt sur l'interlocuteur.
-   - Règle téléphone : action "phone" sans seatItem garde l'acteur debout ; n'ajoute JAMAIS holdPropId en plus de action: "phone".
-   - Lip-sync strict : dialogueSpans uniquement sur les répliques parlées (0 parole en voix off).
-   - Utilise overlay / insert2d pour les écrans/chats/badges texte.
-3. Appelle studio3d_render_board({ slug }), inspecte visuellement out/3d/board.png + out/3d/blocking_map.png avec view_image, et corrige les éventuels défauts manifestes avant de rendre la main.`,
+1. Appelle d'abord studio3d_episode_pin({ slug }), studio3d_shot_words({ slug }), studio3d_list_gestures et studio3d_list_props :
+   - pin.shots[] te donne pour CHAQUE coupe sa fiche (see, subject, people, props, overlayType, focusProp) et pin.roomsSummary te donne les coordonnées exactes [x, y, z] de chaque meuble/siège/surface !
+2. Écris chaque coupe C01..CN par lots de 4 à 6 appels studio3d_edit_shot par tour en respectant STRICTEMENT le schéma du moteur :
+   - camera : { cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", on: "<actorId du sujet>", over?: "<autreActorId pour ots>", side: "left"|"right", angle: "low"|"level"|"high", move: "push"|"pull"|"pan"|"whip"|"snap"|"still", focus?: { type: "prop", id: "<propId>", offset?: [x,y,z] } | { type: "point", point: [x,y,z] }, beats?: [{ atWord, cam?, on?, angle?, shake? }] }. (JAMAIS camera.shot ni camera.target !)
+   - actors : [{ id, pos: [x, 0, z], yaw?: <rad> | faceActor?: "<id>", action?: "stand"|"seat"|"sit_down"|"stand_up"|"phone"|"walk_to"|"bend_inspect", seatItem?: "<id>", holdPropId?: "<id>", holdPose?: "carry"|"present"|"offer"|"inspect", gesture?: "<vrmaId>", emotion?: "...", lookAt?: "<id>"|"camera", listening?: true, beats?: [{ atWord, action?, gesture?, emotion?, walkTo?, lookAt? }] }].
+     * Utilise les coordonnées des meubles de roomsSummary (ne plante PAS tout le monde à [0, 0, 0] !).
+     * Toute coupe > 2.2s avec acteurs DOIT avoir actors[].beats, camera.beats ou walk_to.
+     * Moins de 40% de "stand" statique sans geste/beat par personnage.
+     * Téléphone : action "phone" sans seatItem garde debout ; JAMAIS holdPropId avec action "phone".
+   - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche.
+   - overlay : OBLIGATOIREMENT typé ({ type: "notif", header, title, subtitle, badge } | { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] } | { type: "stamp", text, sub, tone } | { type: "tag", text, sub, mark } | { type: "title_card", title, subtitle }). Un objet { text } nu sans "type" est refusé !
+   - dialogueSpans : [{ speaker: "<actorId>", startWord, endWord }] UNIQUEMENT sur les répliques parlées explicites (JAMAIS "actor", toujours "speaker" ; 0 lip-sync sur la voix off).
+3. Appelle studio3d_render_board({ slug }), inspecte out/3d/board.png + out/3d/blocking_map.png avec view_image, et corrige tout défaut manifeste avant de rendre la main.`,
   },
   sound_designer: {
     role: 'sound_designer',
     badge: 'Sound Designer',
-    maxSteps: 6,
+    maxSteps: 8,
     allowedTools: ['studio3d_list_sfx', 'studio3d_shot_words', 'studio3d_episode_pin', 'studio3d_set_sfx'],
     systemPrompt: `Tu es le SOUND DESIGNER 3D. Ton unique mission :
 1. Appeler studio3d_list_sfx et studio3d_shot_words({ slug }) (plus studio3d_episode_pin si besoin).
@@ -555,6 +591,105 @@ export async function runSpecialist(opts: {
   return { text: lastText, steps, producedImages: allProducedImages, slugDetected, aborted: false, loopBroken: false };
 }
 
+type CrewBriefs = {
+  showrunnerBrief?: string;
+  castingBrief?: string;
+  artBrief?: string;
+};
+
+function loadCrewBriefs(epDir: string): CrewBriefs {
+  return readJsonSafe<CrewBriefs>(path.join(epDir, 'crew_briefs.json'), {});
+}
+
+function saveCrewBriefs(epDir: string, patch: CrewBriefs): CrewBriefs {
+  const cur = loadCrewBriefs(epDir);
+  const next = { ...cur, ...patch };
+  try {
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(path.join(epDir, 'crew_briefs.json'), JSON.stringify(next, null, 2));
+  } catch {
+    /* ignore non-fatal brief persistence */
+  }
+  return next;
+}
+
+export async function reviewStageCards3D(opts: {
+  reviewProvider: Provider | null | undefined;
+  epDir: string;
+  signal: AbortSignal;
+}): Promise<Array<{ shot: string; problem: string; fix: string }>> {
+  const { reviewProvider, epDir, signal } = opts;
+  if (!reviewProvider || reviewProvider.id === 'mock') return [];
+  const marker = path.join(epDir, 'cards-review-3d.json');
+  if (fs.existsSync(marker)) return [];
+
+  const staging = readJsonSafe<{ cards?: unknown[] } | null>(path.join(epDir, 'staging_cards.json'), null);
+  if (!staging?.cards?.length) return [];
+  const directorText = fs.existsSync(path.join(epDir, 'DIRECTOR.md'))
+    ? fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8')
+    : '';
+  const words = readJsonSafe<Array<{ w?: string }>>(path.join(epDir, 'words.json'), []);
+  const scriptText = words.map((w) => String(w?.w ?? '')).filter(Boolean).join(' ').slice(0, 6000);
+
+  const system = `Tu es réalisateur d'animation 3D. On te donne la narration, DIRECTOR.md et les fiches staging_cards.json AVANT de créer les personnages et les plans. Signale uniquement ce qui donnerait une mauvaise vidéo 3D :
+- une fiche au "see" trop vague ou qui répète la voix off ;
+- un objet narratif important (terminal, courses, téléphone, badge...) absent des props/focusProp/overlayType ;
+- un écran/chat/notif non marqué en overlayType ;
+- une série monotone (même cam/angle/personnage statique) ;
+- un changement de lieu ou d'éclairage incohérent (ex: magasin de jour resté en lighting "night") ;
+- un personnage important du récit absent de people[].who ou incohérent entre coupes.
+Réponds en JSON strict : {"issues":[{"shot":"C09","problem":"...","fix":"..."}]} (8 remarques max, ou {"issues":[]} si bon).`;
+
+  const user = `## Narration\n${scriptText}\n\n## DIRECTOR.md\n${directorText.slice(0, 3000)}\n\n## staging_cards.json\n${JSON.stringify(staging.cards).slice(0, 18000)}`;
+  let issues: Array<{ shot: string; problem: string; fix: string }> = [];
+  try {
+    const res = await reviewProvider.chat({
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      tools: [],
+      signal: AbortSignal.any([AbortSignal.timeout(90_000), signal]),
+    });
+    const m = res.text.match(/\{[\s\S]*\}/);
+    const parsed = m ? (JSON.parse(m[0]) as { issues?: unknown[] }) : null;
+    if (Array.isArray(parsed?.issues)) {
+      issues = parsed.issues
+        .filter((i: any) => i && typeof i.problem === 'string' && i.problem.trim())
+        .slice(0, 8)
+        .map((i: any) => ({
+          shot: String(i.shot ?? '?'),
+          problem: String(i.problem),
+          fix: String(i.fix ?? ''),
+        }));
+    }
+  } catch {
+    return [];
+  }
+  try {
+    fs.writeFileSync(marker, JSON.stringify({ model: reviewProvider.model, issues, createdAt: new Date().toISOString() }, null, 2));
+  } catch {
+    /* ignore */
+  }
+  return issues;
+}
+
+function isBoardFreshForEpisode(epDir: string): boolean {
+  const qaPath = path.join(epDir, 'out', 'qa_summary.json');
+  const boardPath = path.join(epDir, 'out', 'board.png');
+  if (!fs.existsSync(qaPath) || !fs.existsSync(boardPath)) return false;
+  try {
+    const boardMtime = fs.statSync(qaPath).mtimeMs;
+    const sources = ['episode_3d.json', 'scenes_compiled.json', 'episode_meta.json'];
+    return sources.every((f) => {
+      const p = path.join(epDir, f);
+      return !fs.existsSync(p) || fs.statSync(p).mtimeMs <= boardMtime + 50;
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function runStudio3DCrew(opts: {
   deps: AgentDeps;
   threadId: string;
@@ -583,9 +718,10 @@ export async function runStudio3DCrew(opts: {
     if (!slug) slug = activeEpisodeSlug3D(ctx.projectRoot, db.listMessages(threadId));
   };
 
-  let showrunnerBrief = '';
-  let castingBrief = '';
-  let artBrief = '';
+  let briefs = slug ? loadCrewBriefs(path.join(episodes3DRoot(ctx.dataRoot), slug)) : {};
+  let showrunnerBrief = briefs.showrunnerBrief ?? '';
+  let castingBrief = briefs.castingBrief ?? '';
+  let artBrief = briefs.artBrief ?? '';
 
   if (intent === 'full_crew') {
     // 1. Showrunner / Réalisateur
@@ -602,6 +738,9 @@ export async function runStudio3DCrew(opts: {
       totalSteps += r1.steps;
       updateSlug(r1.slugDetected);
       showrunnerBrief = r1.text;
+      if (slug && showrunnerBrief) {
+        briefs = saveCrewBriefs(path.join(episodes3DRoot(ctx.dataRoot), slug), { showrunnerBrief });
+      }
       if (r1.aborted || signal.aborted) {
         finishTurn(totalSteps, true);
         return true;
@@ -616,21 +755,64 @@ export async function runStudio3DCrew(opts: {
       return true;
     }
 
+    const afterShowInitial = inspectEpisode3DState(slug, ctx.dataRoot);
+
+    // 1b. Pre-production Storyboard Card Review (2D reviewStageCards parity)
+    const cardIssues = await reviewStageCards3D({
+      reviewProvider: ctx.reviewProvider?.() ?? deps.reviewProvider?.(),
+      epDir: afterShowInitial.epDir,
+      signal,
+    });
+    if (cardIssues.length > 0) {
+      bus.emit(threadId, 'notice', {
+        text: `[Superviseur] Relecture des fiches (avant 3D) : ${cardIssues.length} amélioration(s) détectée(s), affinage par le Showrunner...`,
+      });
+      const cardFixBrief = [
+        `Relecture pré-production de "${slug}" : corrige uniquement ces fiches/plans avant de lancer le Casting et les décors :`,
+        ...cardIssues.map((i) => `- [${i.shot}] ${i.problem}${i.fix ? ` -> ${i.fix}` : ''}`),
+        `Appelle studio3d_stage_shots (et studio3d_plan_shots si les coupes/lighting doivent changer) puis résume ton brief mis à jour.`,
+      ].join('\n');
+      const r1b = await runSpecialist({
+        spec: { ...SPECIALISTS.showrunner, maxSteps: 6 },
+        brief: cardFixBrief,
+        deps,
+        threadId,
+        ctx,
+        provider,
+        signal,
+      });
+      totalSteps += r1b.steps;
+      if (r1b.text) {
+        showrunnerBrief = `${showrunnerBrief}\n\n[Mise à jour post-relecture fiches]\n${r1b.text}`.trim();
+        briefs = saveCrewBriefs(afterShowInitial.epDir, { showrunnerBrief });
+      }
+      if (r1b.aborted || signal.aborted) {
+        finishTurn(totalSteps, true);
+        return true;
+      }
+    }
+
     const afterShow = inspectEpisode3DState(slug, ctx.dataRoot);
 
     // 2. Directeur Casting & Lookdev
     if (!afterShow.hasValidCast) {
-      const stagingDoc = readJsonSafe<{ cards?: Array<{ who?: string[] }> } | null>(
+      const stagingDoc = readJsonSafe<{ cards?: Array<{ who?: string[]; people?: Array<{ who?: string }> }> } | null>(
         path.join(afterShow.epDir, 'staging_cards.json'),
         null,
       );
-      const roleIds = [...new Set((stagingDoc?.cards ?? []).flatMap((c) => c.who ?? []).filter(Boolean))];
+      const roleIds = [
+        ...new Set(
+          (stagingDoc?.cards ?? [])
+            .flatMap((c) => [...(c.who ?? []), ...(c.people ?? []).map((p) => String(p?.who ?? '').trim())])
+            .filter(Boolean),
+        ),
+      ];
       const roleHint = roleIds.length
         ? `\nRôles exacts attendus dans staging_cards.json : ${roleIds.join(', ')} — utilise ces IDs exacts dans studio3d_update_cast.`
         : '';
       const r2 = await runSpecialist({
         spec: SPECIALISTS.casting,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(consulte DIRECTOR.md via les outils)'}${roleHint}\n\nCrée ou réutilise les personnages avec CharacterRecipe v2, vérifie les aperçus auto-joints, puis lie OBLIGATOIREMENT le cast avec studio3d_update_cast({ slug: "${slug}", cast: [...] }).`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin pour lire DIRECTOR.md et staging_cards.json)'}${roleHint}\n\nCrée ou réutilise les personnages avec CharacterRecipe v2, vérifie les aperçus auto-joints, puis lie OBLIGATOIREMENT tous les rôles récurrents avec studio3d_update_cast({ slug: "${slug}", cast: [...] }).`,
         deps,
         threadId,
         ctx,
@@ -639,6 +821,7 @@ export async function runStudio3DCrew(opts: {
       });
       totalSteps += r2.steps;
       castingBrief = r2.text;
+      if (castingBrief) briefs = saveCrewBriefs(afterShow.epDir, { castingBrief });
       if (r2.aborted || signal.aborted) {
         finishTurn(totalSteps, true);
         return true;
@@ -676,7 +859,7 @@ export async function runStudio3DCrew(opts: {
     if (!afterCast.hasCompiledRooms) {
       const r3 = await runSpecialist({
         spec: SPECIALISTS.art_dept,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(consulte studio3d_episode_pin)'}\n\nPrépare et compile les salles (studio3d_compile_rooms), prévisualise les props 3D physiques nécessaires, et précise les overlays 2D pour les écrans/chats/badges.`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin)'}\n\nAppelle studio3d_episode_pin({ slug: "${slug}" }), prépare/adapte les salles et props physiques manquants (save_prop / save_room), compile impérativement les salles (studio3d_compile_rooms), et précise les overlays 2D typés pour les écrans/chats/badges.`,
         deps,
         threadId,
         ctx,
@@ -685,6 +868,7 @@ export async function runStudio3DCrew(opts: {
       });
       totalSteps += r3.steps;
       artBrief = r3.text;
+      if (artBrief) briefs = saveCrewBriefs(afterCast.epDir, { artBrief });
       if (r3.aborted || signal.aborted) {
         finishTurn(totalSteps, true);
         return true;
@@ -905,8 +1089,8 @@ export async function runStudio3DCrew(opts: {
       if (targetRole !== 'sound_designer') needsBoardRerender = true;
     }
 
-    // Re-render board once after casting / art_dept / dop fixes before next review round
-    if (needsBoardRerender) {
+    // Re-render board once after casting / art_dept / dop fixes only if sources are newer than qa_summary
+    if (needsBoardRerender && !isBoardFreshForEpisode(epDir)) {
       await registry.run('studio3d_render_board', { slug }, ctx);
     }
   }

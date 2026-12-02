@@ -18,7 +18,7 @@ import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/pol
 import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
-import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit } from '../src/workflow-2d-parity.mjs';
+import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender } from '../src/workflow-2d-parity.mjs';
 import { validatePropRecipe } from '../src/prop-recipe.js';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
@@ -1323,6 +1323,8 @@ async function handleTool(name, args = {}, requestId) {
     if (!cards.length) throw new Error('cards[] must be a non-empty array');
 
     const VAGUE_VERBS = /\b(regarde|réagit|reacts|listens|écoutes?|stand|debout|rien|statique)\b/i;
+    const VALID_STAGE_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+    const VALID_STAGE_ANGLES = new Set(['low', 'level', 'high']);
     const issues = [];
     const doesCount = new Map();
     let totalPeopleSlots = 0;
@@ -1331,6 +1333,14 @@ async function handleTool(name, args = {}, requestId) {
       const c = cards[i];
       if (!c.id || !c.see || !c.subject) {
         issues.push(`${c.id || `#${i + 1}`}: missing id, see, or subject`);
+      } else if (String(c.see).trim().length < 25) {
+        issues.push(`${c.id}: see is too short (${String(c.see).trim().length} chars, >= 25 required): write a concrete visual description of what appears on screen`);
+      }
+      if (c.cam !== undefined && !VALID_STAGE_CAMS.has(String(c.cam))) {
+        issues.push(`${c.id}: invalid cam "${c.cam}" (valid: establishing|wide|medium|close|deep|ots|pov; for inserts use cam: "close" + focusProp or overlayType)`);
+      }
+      if (c.angle !== undefined && !VALID_STAGE_ANGLES.has(String(c.angle))) {
+        issues.push(`${c.id}: invalid angle "${c.angle}" (valid: low|level|high; never "eye" or "side")`);
       }
       if (i > 0) {
         const prev = cards[i - 1];
@@ -1702,6 +1712,18 @@ async function handleTool(name, args = {}, requestId) {
       throw new Error(
         'Episode has empty cast[] or 0 actors across all cuts — run studio3d_stage_shots and stage actors via studio3d_edit_shot (or studio3d_write_episode) before rendering the board'
       );
+    }
+    const scenesPath = path.join(epDir, 'scenes_compiled.json');
+    if (args.skipPreAudit !== true && fs.existsSync(scenesPath)) {
+      const preScenes = readJsonSafe(scenesPath, {});
+      const preStaging = readJsonSafe(path.join(epDir, 'staging_cards.json'), null);
+      const preWords = readJsonSafe(path.join(epDir, 'words.json'), []);
+      const preAudit = auditEpisodePreRender(epCheck, preScenes, preStaging, preWords);
+      if (!preAudit.ok) {
+        throw new Error(
+          `PRE_RENDER_AUDIT_FAILED (0 GPU cost — fix with studio3d_edit_shot before rendering board):\n- ${preAudit.blocking.join('\n- ')}`
+        );
+      }
     }
     await buildEpisode(epDir);
     const snapshot = createRenderSnapshot(epDir);
@@ -2158,6 +2180,10 @@ async function handleTool(name, args = {}, requestId) {
         id: x.id,
         dur: +(x.endSec - x.startSec).toFixed(2),
         room: x.room,
+        cam: x.camera?.cam || 'medium',
+        on: x.camera?.on || null,
+        overlay: x.overlay?.type || null,
+        pieces: (x.pieces || []).map((p) => ({ id: p.id, pos: p.pos || null })),
         intention: cardById.get(x.id)?.see || x.label,
         cameraFocus: x.camera?.focus,
         actors: (x.actors || []).map((a) => ({ id: a.id, pos: a.pos || null, action: a.action || 'stand', gesture: a.gesture || null })),
@@ -2188,15 +2214,25 @@ async function handleTool(name, args = {}, requestId) {
       return { mimeType: 'image/png', data: fs.readFileSync(filePath).toString('base64') };
     };
 
+    const prevVerdictForDelta = readJsonSafe(path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`), null);
+    const deltaSection =
+      prevVerdictForDelta && prevVerdictForDelta.pass === false && Array.isArray(prevVerdictForDelta.blocking) && prevVerdictForDelta.blocking.length > 0
+        ? `\n\n[DELTA REVIEW — ROUND ${roundCount}] Prior blocking issues to verify:\n- ${prevVerdictForDelta.blocking.join('\n- ')}\nVerify whether these prior blocking issues are resolved and check ONLY for clear severe regressions on edited cuts. Do NOT invent new stylistic objections on cuts that already passed.`
+        : '';
+
     const buildVisionPrompt = () =>
-      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Use limbContacts as timecoded leads. Treat clearly visible unintended limb penetration into furniture or another body part as blocking, and avoid rejecting intended contacts or a proxy warning alone. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Use limbContacts as timecoded leads. Treat clearly visible unintended limb penetration into furniture or another body part as blocking, and avoid rejecting intended contacts or a proxy warning alone. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}${deltaSection}`;
 
     const actionImage = hasActionSheet ? await encodeVisionImage(actionEvidencePath, 2048) : null;
 
     if (parentReviewEnabled) {
       try {
-        const board = await encodeVisionImage(boardPath, 1280);
-        const images = [board, ...(actionImage ? [actionImage] : [])];
+        const board = await encodeVisionImage(boardPath, 1920);
+        const images = [board];
+        if (actionImage) images.push(actionImage);
+        if (fs.existsSync(motionStripsPath)) {
+          images.push(await encodeVisionImage(motionStripsPath, 1280));
+        }
         const review = await requestParentReview(requestId, buildVisionPrompt(), images.map(({ mimeType, data }) => ({ mime: mimeType, data })));
         recordVisionReview(parseVisionJson(review.text));
         reviewerUsed = { provider: review.provider, model: review.model };

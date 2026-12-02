@@ -6,6 +6,9 @@ import { LIGHTING_PRESETS } from './src/cinema-lighting.js';
 import { validatePropRecipe } from './src/prop-recipe.js';
 
 const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
+const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+const VALID_ANGLES = new Set(['low', 'level', 'high']);
+const VALID_OVERLAY_TYPES = new Set(['notif', 'chat', 'story', 'phone_photo', 'title_card', 'stamp', 'tag']);
 const VALID_PIECE_KINDS = new Set([
   'report', 'card', 'sign', 'counter', 'kettle', 'hospitalBed',
   'shelf', 'food', 'glass', 'river', 'tree', 'recipe',
@@ -85,6 +88,12 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
   if (!Number.isFinite(ep.durationSec) || ep.durationSec <= 0) throw new Error('durationSec must be positive');
   if (ep.fps !== undefined && (!Number.isInteger(ep.fps) || ep.fps <= 0)) throw new Error('fps must be a positive integer');
   if (!Array.isArray(ep.cuts) || !ep.cuts.length) throw new Error('cuts must be a non-empty array');
+  for (const sp of (ep.dialogueSpans || [])) {
+    if (sp && typeof sp === 'object') {
+      if (sp.actor && !sp.speaker) throw new Error('Episode dialogueSpans must use "speaker": "<actorId>" (not "actor")');
+      if (sp.speaker && !castIds.has(sp.speaker)) throw new Error(`Episode dialogueSpans unknown speaker "${sp.speaker}"`);
+    }
+  }
   const ids = new Set();
   let end = 0;
   for (const cut of ep.cuts) {
@@ -100,10 +109,19 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     if (cut.lighting !== undefined && !VALID_LIGHTING.has(String(cut.lighting))) {
       throw new Error(`${context}: unknown lighting "${cut.lighting}" (valid: ${[...VALID_LIGHTING].join(', ')})`);
     }
+    if (Array.isArray(cut.beats) && cut.beats.length > 0) {
+      throw new Error(`${context}: top-level cut.beats is ignored by runtime — move actor beats into cut.actors[i].beats and camera beats into cut.camera.beats`);
+    }
     const pieces = new Set();
     for (const p of (cut.pieces || [])) {
       if (!p || typeof p !== 'object' || !p.id) {
         throw new Error(`${context}: every cut.pieces entry must have a valid id`);
+      }
+      if (p.position !== undefined) {
+        throw new Error(`${context}: piece "${p.id}" uses "position" which is ignored — use pos: [x, y, z]`);
+      }
+      if (p.pos !== undefined && (!Array.isArray(p.pos) || p.pos.length !== 3 || !p.pos.every(Number.isFinite))) {
+        throw new Error(`${context}: piece "${p.id}" pos must be a 3-number [x, y, z] array`);
       }
       const isRecipePiece = p.kind === 'recipe' || p.asset === 'prop_recipe' || Boolean(p.recipe) || Boolean(p.preset);
       if (isRecipePiece) {
@@ -174,8 +192,24 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     };
     const overlays = [cut.overlay, ...(cut.overlays || [])];
     for (const overlay of overlays) {
+      if (!overlay) continue;
+      if (typeof overlay !== 'object' || !VALID_OVERLAY_TYPES.has(overlay.type)) {
+        throw new Error(`${context}: overlay requires a valid "type" (${[...VALID_OVERLAY_TYPES].join('|')}); bare { text } is never drawn`);
+      }
+      if (overlay.type === 'chat' && (!Array.isArray(overlay.messages) || overlay.messages.length === 0)) {
+        throw new Error(`${context}: chat overlay requires a non-empty messages[] array`);
+      }
       const insetRoom = overlay?.phoneScene?.room;
       if (insetRoom && !Object.hasOwn(scenes, insetRoom)) throw new Error(`${context}: unknown PiP room "${insetRoom}"`);
+    }
+    for (const sp of [...(cut.dialogueSpans || []), ...(cut.dialogue || [])]) {
+      if (!sp || typeof sp !== 'object') continue;
+      if (sp.actor && !sp.speaker) {
+        throw new Error(`${context}: dialogueSpans must use "speaker": "<actorId>" (not "actor")`);
+      }
+      if (sp.speaker && !castIds.has(sp.speaker)) {
+        throw new Error(`${context}: dialogueSpans unknown speaker "${sp.speaker}"`);
+      }
     }
     for (const [index, actors] of episodeActorLists(cut).entries()) {
       const active = new Set();
@@ -246,6 +280,26 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       validateSpeedEnvelope(cut.speedEnvelope, cut.endSec - cut.startSec, context);
     }
     const active = new Set((cut.actors || []).map((actor) => actor.id));
+    if (cut.camera) {
+      if (cut.camera.shot !== undefined) {
+        throw new Error(`${context}: use camera.cam (not camera.shot). Valid: ${[...VALID_CAMS].join('|')}`);
+      }
+      if (cut.camera.target !== undefined) {
+        throw new Error(`${context}: use camera.on (actorId) or camera.focus (prop/point) instead of camera.target`);
+      }
+      if (cut.camera.cam !== undefined && !VALID_CAMS.has(cut.camera.cam)) {
+        throw new Error(`${context}: invalid camera.cam "${cut.camera.cam}" (valid: ${[...VALID_CAMS].join('|')}; for close inserts use camera.focus or overlay)`);
+      }
+      if (cut.camera.angle !== undefined && !VALID_ANGLES.has(cut.camera.angle)) {
+        throw new Error(`${context}: invalid camera.angle "${cut.camera.angle}" (valid: ${[...VALID_ANGLES].join('|')})`);
+      }
+      if (cut.camera.on !== undefined && !active.has(cut.camera.on)) {
+        throw new Error(`${context}: camera.on "${cut.camera.on}" is not in cut.actors`);
+      }
+      if (cut.camera.over !== undefined && !active.has(cut.camera.over)) {
+        throw new Error(`${context}: camera.over "${cut.camera.over}" is not in cut.actors`);
+      }
+    }
     if (cut.camera?.lensMm !== undefined) {
       const mm = Number(cut.camera.lensMm);
       if (!Number.isFinite(mm) || mm < 10 || mm > 300) {

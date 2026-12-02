@@ -12,6 +12,8 @@ import {
   runStudio3DCrew,
   SPECIALISTS,
 } from '../dist/orchestrator/studio3d-crew.js';
+import { validateEpisodeTimeline } from '../studio-3d/validate-episode.mjs';
+import { auditEpisodePreRender } from '../studio-3d/src/workflow-2d-parity.mjs';
 import { ToolRegistry } from '../dist/tools/index.js';
 
 function makeMockDb() {
@@ -401,6 +403,117 @@ test('Crew 3D: loop breaker stops after 3 identical tool failures and pure quest
   }
 });
 
+test('Crew 3D: inspectEpisode3DState enforces missingRoles from staging_cards people[].who', () => {
+  const { root, dataRoot } = setupTempEnv();
+  const prevEp = process.env.STUDIO3D_EPISODES_DIR;
+  process.env.STUDIO3D_EPISODES_DIR = path.join(dataRoot, 'episodes-3d');
+  try {
+    const slug = 'roles_ep';
+    const epDir = path.join(dataRoot, 'episodes-3d', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(path.join(dataRoot, 'characters', 'mathis.vrm'), 'vrm');
+    fs.writeFileSync(path.join(dataRoot, 'characters', 'pere.vrm'), 'vrm');
+    fs.writeFileSync(
+      path.join(epDir, 'staging_cards.json'),
+      JSON.stringify({
+        cards: [
+          { id: 'C01', people: [{ who: 'mathis', does: 'appelle' }] },
+          { id: 'C02', people: [{ who: 'mathis', does: 'marche' }, { who: 'pere', does: 'écoute' }] },
+          { id: 'C03', people: [{ who: 'pere', does: 'parle' }] },
+        ],
+      }),
+    );
+    fs.writeFileSync(path.join(epDir, 'episode_meta.json'), JSON.stringify({ cast: [{ id: 'mathis', vrmFile: 'mathis.vrm' }] }));
+    assert.equal(inspectEpisode3DState(slug, dataRoot).hasValidCast, false);
+
+    fs.writeFileSync(
+      path.join(epDir, 'episode_meta.json'),
+      JSON.stringify({
+        cast: [
+          { id: 'mathis', vrmFile: 'mathis.vrm' },
+          { id: 'pere', vrmFile: 'pere.vrm' },
+        ],
+      }),
+    );
+    assert.equal(inspectEpisode3DState(slug, dataRoot).hasValidCast, true);
+  } finally {
+    if (prevEp === undefined) delete process.env.STUDIO3D_EPISODES_DIR;
+    else process.env.STUDIO3D_EPISODES_DIR = prevEp;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Crew 3D: classifyReviewSpecialists routes decor/prop Vision issues to art_dept and dop', () => {
+  const roles = classifyReviewSpecialists({
+    blocking: ['VISION: C09: no visible payment terminal or groceries on checkout belt'],
+    shotFeedback: [],
+  });
+  assert.deepEqual(roles, ['art_dept', 'director_of_photography']);
+});
+
+test('Schema 3D: validateEpisodeTimeline rejects camera.shot, camera.target, pieces.position, cut.beats, untyped overlay, dialogueSpans.actor', () => {
+  const scenes = { bedroom: { items: [] } };
+  const words = [{ w: 'Salut', s: 0, e: 0.5 }];
+  const castIds = new Set(['mathis']);
+  const baseEp = () => ({
+    durationSec: 1.0,
+    cuts: [{ id: 'C01', room: 'bedroom', startSec: 0, endSec: 1.0, actors: [{ id: 'mathis', pos: [0, 0, 0] }] }],
+  });
+
+  const epShot = baseEp();
+  epShot.cuts[0].camera = { shot: 'wide' };
+  assert.throws(() => validateEpisodeTimeline(epShot, scenes, words, castIds), /camera\.cam/);
+
+  const epTarget = baseEp();
+  epTarget.cuts[0].camera = { target: 'mathis' };
+  assert.throws(() => validateEpisodeTimeline(epTarget, scenes, words, castIds), /camera\.on/);
+
+  const epPos = baseEp();
+  epPos.cuts[0].pieces = [{ id: 'term', kind: 'recipe', preset: 'key', position: [0, 1, 0] }];
+  assert.throws(() => validateEpisodeTimeline(epPos, scenes, words, castIds), /use pos/);
+
+  const epBeats = baseEp();
+  epBeats.cuts[0].beats = [{ atWord: 0 }];
+  assert.throws(() => validateEpisodeTimeline(epBeats, scenes, words, castIds), /top-level cut\.beats/);
+
+  const epOv = baseEp();
+  epOv.cuts[0].overlay = { text: 'LIVE' };
+  assert.throws(() => validateEpisodeTimeline(epOv, scenes, words, castIds), /valid "type"/);
+
+  const epDlg = baseEp();
+  epDlg.cuts[0].dialogueSpans = [{ actor: 'mathis', startWord: 0, endWord: 0 }];
+  assert.throws(() => validateEpisodeTimeline(epDlg, scenes, words, castIds), /"speaker"/);
+});
+
+test('Pre-GPU Audit: auditEpisodePreRender catches static cuts, monotonous acting, wrong camera.on, and missing overlay', () => {
+  const ep = {
+    cast: [{ id: 'mathis' }, { id: 'pere' }],
+    cuts: [
+      {
+        id: 'C01',
+        room: 'bedroom',
+        startSec: 0,
+        endSec: 2.5,
+        camera: { cam: 'medium', on: 'mathis' },
+        actors: [{ id: 'mathis' }, { id: 'pere' }],
+      },
+      { id: 'C02', room: 'bedroom', startSec: 2.5, endSec: 3.5, actors: [{ id: 'mathis' }] },
+      { id: 'C03', room: 'bedroom', startSec: 3.5, endSec: 4.5, actors: [{ id: 'mathis' }] },
+    ],
+  };
+  const staging = {
+    cards: [
+      { id: 'C01', subject: 'pere', overlayType: 'notif' },
+    ],
+  };
+  const audit = auditEpisodePreRender(ep, { bedroom: { items: [] } }, staging, []);
+  assert.equal(audit.ok, false);
+  assert.ok(audit.blocking.some((b) => b.includes('STATIC_LONG_CUT (C01)')));
+  assert.ok(audit.blocking.some((b) => b.includes('MONOTONOUS_ACTING (mathis)')));
+  assert.ok(audit.blocking.some((b) => b.includes('CARD_SUBJECT_UNFRAMED (C01)')));
+  assert.ok(audit.blocking.some((b) => b.includes('CARD_OVERLAY_MISSING (C01)')));
+});
+
 test('Crew 3D: runSpecialist deduplicates view_image artifacts and breaks read-only streak', async () => {
   const { root, dataRoot, projRoot } = setupTempEnv();
   try {
@@ -463,4 +576,115 @@ test('Crew 3D: runSpecialist deduplicates view_image artifacts and breaks read-o
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Crew 3D: inspectEpisode3DState enforces missingRoles from staging_cards people[].who', () => {
+  const { root, dataRoot } = setupTempEnv();
+  const prevEp = process.env.STUDIO3D_EPISODES_DIR;
+  process.env.STUDIO3D_EPISODES_DIR = path.join(dataRoot, 'episodes-3d');
+  try {
+    const slug = 'roles_ep';
+    const epDir = path.join(dataRoot, 'episodes-3d', slug);
+    fs.mkdirSync(epDir, { recursive: true });
+    fs.writeFileSync(path.join(dataRoot, 'characters', 'mathis.vrm'), 'vrm');
+    fs.writeFileSync(path.join(dataRoot, 'characters', 'pere.vrm'), 'vrm');
+    fs.writeFileSync(
+      path.join(epDir, 'staging_cards.json'),
+      JSON.stringify({
+        cards: [
+          { id: 'C01', people: [{ who: 'mathis', does: 'appelle' }] },
+          { id: 'C02', people: [{ who: 'mathis', does: 'marche' }, { who: 'pere', does: 'écoute' }] },
+          { id: 'C03', people: [{ who: 'pere', does: 'parle' }] },
+        ],
+      }),
+    );
+    fs.writeFileSync(path.join(epDir, 'episode_meta.json'), JSON.stringify({ cast: [{ id: 'mathis', vrmFile: 'mathis.vrm' }] }));
+    assert.equal(inspectEpisode3DState(slug, dataRoot).hasValidCast, false);
+
+    fs.writeFileSync(
+      path.join(epDir, 'episode_meta.json'),
+      JSON.stringify({
+        cast: [
+          { id: 'mathis', vrmFile: 'mathis.vrm' },
+          { id: 'pere', vrmFile: 'pere.vrm' },
+        ],
+      }),
+    );
+    assert.equal(inspectEpisode3DState(slug, dataRoot).hasValidCast, true);
+  } finally {
+    if (prevEp === undefined) delete process.env.STUDIO3D_EPISODES_DIR;
+    else process.env.STUDIO3D_EPISODES_DIR = prevEp;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Crew 3D: classifyReviewSpecialists routes decor/prop Vision issues to art_dept and dop', () => {
+  const roles = classifyReviewSpecialists({
+    blocking: ['VISION: C09: no visible payment terminal or groceries on checkout belt'],
+    shotFeedback: [],
+  });
+  assert.deepEqual(roles, ['art_dept', 'director_of_photography']);
+});
+
+test('Schema 3D: validateEpisodeTimeline rejects camera.shot, camera.target, pieces.position, cut.beats, untyped overlay, dialogueSpans.actor', () => {
+  const scenes = { bedroom: { items: [] } };
+  const words = [{ w: 'Salut', s: 0, e: 0.5 }];
+  const castIds = new Set(['mathis']);
+  const baseEp = () => ({
+    durationSec: 1.0,
+    cuts: [{ id: 'C01', room: 'bedroom', startSec: 0, endSec: 1.0, actors: [{ id: 'mathis', pos: [0, 0, 0] }] }],
+  });
+
+  const epShot = baseEp();
+  epShot.cuts[0].camera = { shot: 'wide' };
+  assert.throws(() => validateEpisodeTimeline(epShot, scenes, words, castIds), /camera\.cam/);
+
+  const epTarget = baseEp();
+  epTarget.cuts[0].camera = { target: 'mathis' };
+  assert.throws(() => validateEpisodeTimeline(epTarget, scenes, words, castIds), /camera\.on/);
+
+  const epPos = baseEp();
+  epPos.cuts[0].pieces = [{ id: 'term', kind: 'recipe', preset: 'key', position: [0, 1, 0] }];
+  assert.throws(() => validateEpisodeTimeline(epPos, scenes, words, castIds), /use pos/);
+
+  const epBeats = baseEp();
+  epBeats.cuts[0].beats = [{ atWord: 0 }];
+  assert.throws(() => validateEpisodeTimeline(epBeats, scenes, words, castIds), /top-level cut\.beats/);
+
+  const epOv = baseEp();
+  epOv.cuts[0].overlay = { text: 'LIVE' };
+  assert.throws(() => validateEpisodeTimeline(epOv, scenes, words, castIds), /valid "type"/);
+
+  const epDlg = baseEp();
+  epDlg.cuts[0].dialogueSpans = [{ actor: 'mathis', startWord: 0, endWord: 0 }];
+  assert.throws(() => validateEpisodeTimeline(epDlg, scenes, words, castIds), /"speaker"/);
+});
+
+test('Pre-GPU Audit: auditEpisodePreRender catches static cuts, monotonous acting, wrong camera.on, and missing overlay', () => {
+  const ep = {
+    cast: [{ id: 'mathis' }, { id: 'pere' }],
+    cuts: [
+      {
+        id: 'C01',
+        room: 'bedroom',
+        startSec: 0,
+        endSec: 2.5,
+        camera: { cam: 'medium', on: 'mathis' },
+        actors: [{ id: 'mathis' }, { id: 'pere' }],
+      },
+      { id: 'C02', room: 'bedroom', startSec: 2.5, endSec: 3.5, actors: [{ id: 'mathis' }] },
+      { id: 'C03', room: 'bedroom', startSec: 3.5, endSec: 4.5, actors: [{ id: 'mathis' }] },
+    ],
+  };
+  const staging = {
+    cards: [
+      { id: 'C01', subject: 'pere', overlayType: 'notif' },
+    ],
+  };
+  const audit = auditEpisodePreRender(ep, { bedroom: { items: [] } }, staging, []);
+  assert.equal(audit.ok, false);
+  assert.ok(audit.blocking.some((b) => b.includes('STATIC_LONG_CUT (C01)')));
+  assert.ok(audit.blocking.some((b) => b.includes('MONOTONOUS_ACTING (mathis)')));
+  assert.ok(audit.blocking.some((b) => b.includes('CARD_SUBJECT_UNFRAMED (C01)')));
+  assert.ok(audit.blocking.some((b) => b.includes('CARD_OVERLAY_MISSING (C01)')));
 });

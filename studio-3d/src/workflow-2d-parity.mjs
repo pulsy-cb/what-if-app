@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
+import { normalizeDialogueSpans } from './facial-driver.js';
+
+const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+const VALID_ANGLES = new Set(['low', 'level', 'high']);
 
 function readJsonSafe(p, fallback = null) {
   try {
@@ -175,8 +179,18 @@ export function planEpisodeShots(epDir, args = {}) {
       .join(' ');
 
     const room = s.room || defaultRoom;
-    const cam = s.cam || (i === 0 ? 'wide' : 'medium');
-    const angle = s.angle || 'level';
+    const rawCam = s.cam || (i === 0 ? 'wide' : 'medium');
+    if (!VALID_CAMS.has(rawCam)) {
+      throw new Error(
+        `Shot ${s.id}: invalid cam "${rawCam}" (valid: establishing|wide|medium|close|deep|ots|pov; for close inserts use cam: "close" with focus or overlay)`
+      );
+    }
+    const cam = rawCam;
+    const rawAngle = s.angle === 'eye' ? 'level' : (s.angle || 'level');
+    if (!VALID_ANGLES.has(rawAngle)) {
+      throw new Error(`Shot ${s.id}: invalid angle "${s.angle}" (valid: low|level|high)`);
+    }
+    const angle = rawAngle;
     const move = s.move || (cam === 'close' ? 'snap' : 'push');
     const VALID_TIMES = new Set(['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm']);
     const lighting = s.lighting || (VALID_TIMES.has(time) ? time : 'day');
@@ -290,6 +304,13 @@ export function planEpisodeShots(epDir, args = {}) {
         : {}),
     cast: args.cast || existingEpMeta?.cast || existingEp?.cast || [],
     dialogueSpans: args.dialogueSpans || existingEpMeta?.dialogueSpans || existingEp?.dialogueSpans || [],
+    ...(args.sfx !== undefined
+      ? { sfx: args.sfx }
+      : existingEpMeta?.sfx !== undefined
+        ? { sfx: existingEpMeta.sfx }
+        : existingEp?.sfx !== undefined
+          ? { sfx: existingEp.sfx }
+          : {}),
   };
   writeJson(path.join(epDir, 'episode_meta.json'), epMeta);
 
@@ -345,6 +366,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     };
   });
 
+  const cardById = new Map((staging?.cards || []).map((c) => [c.id, c]));
   const cutsSource = ep?.cuts?.length ? ep.cuts : plan?.cuts || [];
   const shots = cutsSource.map((c) => {
     const s = Number(c.startSec || 0);
@@ -356,6 +378,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
         cutWords.push(`[${idx}@${Number(w.s).toFixed(2)}s] ${w.w}${w.p && !String(w.w).endsWith(w.p) ? w.p : ''}`);
       }
     });
+    const card = cardById.get(c.id);
     return {
       id: c.id,
       startSec: s,
@@ -365,6 +388,19 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
       cam: c.camera?.cam || c.cam || 'medium',
       angle: c.camera?.angle || c.angle || 'level',
       words: cutWords.join(' '),
+      ...(card
+        ? {
+            card: {
+              see: card.see,
+              subject: card.subject,
+              people: card.people,
+              props: card.props,
+              overlayType: card.overlayType,
+              focusProp: card.focusProp,
+              change: card.change,
+            },
+          }
+        : {}),
     };
   });
 
@@ -372,6 +408,16 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     Object.entries(scenes || {}).map(([rName, rData]) => [
       rName,
       {
+        size: rData?.size || null,
+        items: (rData?.items || []).map((it) => ({
+          id: it.id,
+          role: it.role || '',
+          pos: [
+            +Number(it.centerX || 0).toFixed(2),
+            +Number(it.worldMaxY || 0).toFixed(2),
+            +Number(it.centerZ || 0).toFixed(2),
+          ],
+        })),
         sockets: rData?.sockets || null,
         actionAnchors: rData?.actionAnchors || null,
         interactionIssues: rData?.interactions?.issues || [],
@@ -394,7 +440,9 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     time: plan?.time || epMeta?.time || null,
     defaultRoom: plan?.defaultRoom || epMeta?.defaultRoom || null,
     directorReady: directorText.trim().length >= 200,
+    directorText: directorText.slice(0, 4000),
     stagingReady: !!(staging && Array.isArray(staging.cards) && staging.cards.length && (staging.issues || []).length === 0),
+    stagingCards: staging?.cards || [],
     compiledRooms: Object.keys(scenes || {}),
     cast: resolvedCast,
     shots,
@@ -442,9 +490,16 @@ export function editEpisodeShot(epDir, { id, cut, scenes = null, words = [], cas
   const prevShot = readJsonSafe(shotPath, null);
   const baseShot = prevShot || existingFromEp || {};
 
+  const mergedCamera = cut.camera
+    ? (!cut.camera.from && !cut.camera.focus && baseShot.camera && !baseShot.camera.from && !baseShot.camera.focus
+        ? { ...baseShot.camera, ...cut.camera }
+        : cut.camera)
+    : baseShot.camera;
+
   const mergedShot = {
     ...baseShot,
     ...cut,
+    ...(mergedCamera ? { camera: mergedCamera } : {}),
     id: cutId,
     startSec: cut.startSec ?? baseShot.startSec,
     endSec: cut.endSec ?? baseShot.endSec,
@@ -539,4 +594,117 @@ export function undoEpisodeEdit(epDir, { editId = null, scenes = null, words = [
     cutId: entry.cutId,
     remainingHistory: nextHist.length,
   };
+}
+
+/**
+ * Fast local (<50ms) pre-GPU gate mirroring 2D stagingCodeProblems:
+ * catches static long cuts, monotonous acting, framing monotony, missing props,
+ * missing dialogue speakers, and staging-card subject/overlay/focus parity BEFORE Modal GPU render.
+ */
+export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = []) {
+  const blocking = [];
+  const warnings = [];
+  const cuts = Array.isArray(ep?.cuts) ? ep.cuts : [];
+  const castIds = new Set((ep?.cast || []).map((c) => c.id).filter(Boolean));
+  const cardById = new Map((staging?.cards || []).map((c) => [c.id, c]));
+
+  const actorAppearances = new Map();
+  const actorStaticStand = new Map();
+
+  for (const c of cuts) {
+    const dur = Number(c.endSec || 0) - Number(c.startSec || 0);
+    const actors = c.actors || [];
+    const hasCamBeats = Array.isArray(c.camera?.beats) && c.camera.beats.length > 0;
+    const hasActorBeats = actors.some((a) => Array.isArray(a.beats) && a.beats.length > 0);
+    const hasWalk = actors.some((a) => ['walk_navmesh', 'walk_line', 'walk_to'].includes(a.action));
+    const hasDuoAnim = !!(c.handover || c.duo);
+
+    if (dur > 2.2 && actors.length > 0 && !c.overlay && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
+      blocking.push(`STATIC_LONG_CUT (${c.id}): ${dur.toFixed(2)}s cut with actors has no actor beats, no camera beats, no walk, and no duo/handover`);
+    }
+
+    for (const a of actors) {
+      actorAppearances.set(a.id, (actorAppearances.get(a.id) || 0) + 1);
+      const act = a.action || 'stand';
+      if (act === 'stand' && !a.gesture && !(Array.isArray(a.beats) && a.beats.length)) {
+        actorStaticStand.set(a.id, (actorStaticStand.get(a.id) || 0) + 1);
+      }
+    }
+
+    const roomItemIds = new Set((scenes[c.room]?.items || []).map((it) => it.id));
+    const pieceIds = new Set((c.pieces || []).map((p) => p.id));
+    const card = cardById.get(c.id);
+    const declaredProps = [
+      ...(Array.isArray(c.requiredProps) ? c.requiredProps : []),
+      ...(Array.isArray(card?.requiredProps) ? card.requiredProps : []),
+      ...(Array.isArray(card?.props) ? card.props : []),
+    ];
+    for (const pid of new Set(declaredProps.filter((x) => typeof x === 'string' && x.trim()))) {
+      if (!roomItemIds.has(pid) && !pieceIds.has(pid)) {
+        blocking.push(`MISSING_REQUIRED_PROP (${c.id}): planned prop "${pid}" not found in room "${c.room}" items or cut.pieces`);
+      }
+    }
+
+    if (card) {
+      if (card.subject && castIds.has(card.subject) && !c.camera?.focus && c.subject !== 'insert2d') {
+        if (!actors.some((a) => a.id === card.subject)) {
+          blocking.push(`CARD_SUBJECT_MISSING (${c.id}): staging card subject "${card.subject}" is absent from cut.actors`);
+        } else if (actors.length >= 2) {
+          const framedId = c.camera?.on || actors[0]?.id;
+          if (framedId !== card.subject) {
+            blocking.push(`CARD_SUBJECT_UNFRAMED (${c.id}): staging card subject is "${card.subject}" but camera frames "${framedId}" — set camera.on: "${card.subject}"`);
+          }
+        }
+      }
+      if (card.overlayType && !c.overlay?.type && !(c.overlays || []).some((o) => o?.type)) {
+        blocking.push(`CARD_OVERLAY_MISSING (${c.id}): staging card requires overlayType "${card.overlayType}" — add cut.overlay: { type: "${card.overlayType}", ... }`);
+      }
+      if (card.focusProp && c.camera?.focus?.id !== card.focusProp && !c.overlay?.type) {
+        blocking.push(`CARD_FOCUS_MISSING (${c.id}): staging card requires focusProp "${card.focusProp}" — set camera.focus: { type: "prop", id: "${card.focusProp}" }`);
+      }
+    }
+  }
+
+  for (const [aid, cnt] of actorAppearances.entries()) {
+    const st = actorStaticStand.get(aid) || 0;
+    if (cnt >= 3 && st / cnt > 0.4) {
+      blocking.push(`MONOTONOUS_ACTING (${aid}): ${st}/${cnt} appearances (>40%) are static 'stand' with no gesture or beats`);
+    }
+  }
+
+  if (cuts.length >= 5) {
+    const presetCounts = new Map();
+    let presetCuts = 0;
+    for (const c of cuts) {
+      if (!c.camera?.from && c.camera?.cam) {
+        presetCuts++;
+        presetCounts.set(c.camera.cam, (presetCounts.get(c.camera.cam) || 0) + 1);
+      }
+    }
+    const estCount = presetCounts.get('establishing') || 0;
+    if (estCount / cuts.length >= 0.6) {
+      blocking.push(`ESTABLISHING_OVERUSE: ${estCount}/${cuts.length} cuts (${Math.round((estCount / cuts.length) * 100)}%) use "establishing"`);
+    } else if (presetCuts >= 5) {
+      const [topCam, topCnt] = [...presetCounts.entries()].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+      if (topCnt / cuts.length >= 0.75) {
+        blocking.push(`FRAMING_MONOTONY: ${topCnt}/${cuts.length} cuts use "${topCam}"`);
+      }
+    }
+  }
+
+  const allSpans = normalizeDialogueSpans(
+    [
+      ...(ep?.dialogueSpans || []),
+      ...cuts.flatMap((c) => [...(c.dialogueSpans || []), ...(c.dialogue || [])]),
+    ],
+    words
+  );
+  for (const sp of allSpans) {
+    const overlapping = cuts.filter((c) => Number(c.endSec) > sp.start && Number(c.startSec) < sp.end);
+    if (overlapping.length > 0 && !overlapping.some((c) => (c.actors || []).some((a) => a.id === sp.speaker))) {
+      blocking.push(`DIALOGUE_SPEAKER_MISSING (${overlapping[0].id}): dialogueSpan speaker "${sp.speaker}" is not staged in any overlapping cut`);
+    }
+  }
+
+  return { ok: blocking.length === 0, blocking, warnings };
 }

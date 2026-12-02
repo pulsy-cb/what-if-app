@@ -534,7 +534,7 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_plan_shots',
-    'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam, angle, move, look, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
+    'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam: establishing|wide|medium|close|deep|ots|pov, angle: low|level|high, move, look, lighting, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
     {
       type: 'object',
       properties: {
@@ -544,8 +544,8 @@ export const studio3dTools: Tool[] = [
         defaultRoom: { type: 'string', description: 'Default room name for cuts.' },
         title: { type: 'string', description: 'Optional episode title.' },
         cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
-        dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
-        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
+        dialogueSpans: { type: 'array', description: 'Optional dialogue spans [{ speaker, startWord, endWord }].', items: { type: 'object' } },
+        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle?: "low"|"level"|"high", side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
         roomInteractions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
         append: { type: 'boolean', description: 'Append window to existing plan.json.' },
         finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
@@ -584,12 +584,12 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_stage_shots',
-    'Validate staging cards BEFORE editing shots: concrete physical action verbs, varied cam/angle (blocks establishing overuse >50%), optional requiredProps/props list, and beatsCount >= 1 on cuts > 2.0s.',
+    'Validate staging cards BEFORE editing shots: concrete visual see (>= 25 chars), cam in establishing|wide|medium|close|deep|ots|pov, angle in low|level|high, optional props/focusProp/overlayType/change, and beatsCount >= 1 on cuts > 2.0s.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam, angle, durationSec, beatsCount, props?: string[], people: [{ who, does }] }].', items: { type: 'object' } },
+        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle: "low"|"level"|"high", durationSec, beatsCount, props?: string[], focusProp?: string, overlayType?: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", change?: string, people: [{ who, does }] }].', items: { type: 'object' } },
       },
       required: ['slug', 'cards'],
       additionalProperties: false,
@@ -658,13 +658,86 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_edit_shot',
-    'Mirrors 2D whatif_edit_shot: update a single modular cut in shots/<id>.json, reassemble episode_3d.json, and validate atomically (requires DIRECTOR.md >= 200 chars).',
+    'Mirrors 2D whatif_edit_shot: update a single modular cut in shots/<id>.json, reassemble episode_3d.json, and validate atomically (requires DIRECTOR.md >= 200 chars). Strict schema: camera uses cam/on/over/side/angle/move/focus (NEVER camera.shot or camera.target); pieces use pos (NEVER position); beats go in actors[i].beats or camera.beats (NEVER top-level cut.beats); overlay requires type; dialogueSpans requires speaker.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
+        cut: {
+          type: 'object',
+          description: 'Cut definition matching strict 3D engine schema.',
+          properties: {
+            room: { type: 'string' },
+            lighting: { type: 'string', enum: ['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm'] },
+            subject: { type: 'string' },
+            requiredProps: { type: 'array', items: { type: 'string' } },
+            camera: {
+              type: 'object',
+              properties: {
+                cam: { type: 'string', enum: ['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov'] },
+                on: { type: 'string', description: 'Actor ID to frame.' },
+                over: { type: 'string', description: 'Foreground shoulder actor ID for ots.' },
+                side: { type: 'string', enum: ['left', 'right'] },
+                angle: { type: 'string', enum: ['low', 'level', 'high'] },
+                move: { type: 'string', enum: ['push', 'pull', 'pan', 'whip', 'snap', 'still'] },
+                lensMm: { type: 'number' },
+                focus: { type: 'object', description: '{ type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
+                beats: { type: 'array', items: { type: 'object' } },
+              },
+            },
+            actors: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  pos: { type: 'array', items: { type: 'number' }, description: '[x, 0, z] floor coordinates' },
+                  yaw: { type: 'number' },
+                  faceActor: { type: 'string' },
+                  action: { type: 'string', enum: ['stand', 'seat', 'sit_down', 'stand_up', 'phone', 'floor', 'lie', 'kneel', 'crouch', 'walk_to', 'walk_line', 'walk_navmesh', 'bend_inspect'] },
+                  seatItem: { type: 'string' },
+                  holdPropId: { type: 'string' },
+                  holdPose: { type: 'string', enum: ['carry', 'present', 'offer', 'eat_bite', 'inspect', 'none'] },
+                  gesture: { type: 'string' },
+                  emotion: { type: 'string' },
+                  lookAt: { type: 'string' },
+                  listening: { type: 'boolean' },
+                  beats: { type: 'array', items: { type: 'object' } },
+                },
+              },
+            },
+            pieces: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  kind: { type: 'string' },
+                  preset: { type: 'string' },
+                  pos: { type: 'array', items: { type: 'number' }, description: '[x, y, z] position' },
+                  yaw: { type: 'number' },
+                  recipe: { type: 'object' },
+                },
+              },
+            },
+            overlay: {
+              type: 'object',
+              description: '{ type: "notif"|"chat"|"story"|"phone_photo"|"title_card"|"stamp"|"tag", ... }',
+            },
+            dialogueSpans: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  speaker: { type: 'string' },
+                  startWord: { type: 'integer' },
+                  endWord: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
