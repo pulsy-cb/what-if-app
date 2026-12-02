@@ -65,3 +65,19 @@ test('action evidence samples distinct phases and labels handover continuations'
   assert.equal(evidence[1].intention, 'Put it down');
   assert.equal(evidence[1].samples[1].time, 2.5);
 });
+
+test('handovers can use a cut piece and validate its presence', async () => {
+  const { validateEpisodeTimeline } = await import('../studio-3d/validate-episode.mjs');
+  const scenes = { street: { items: [] } };
+  const castIds = new Set(['donor', 'receiver']);
+  const cut = {
+    id: 'C01', startSec: 0, endSec: 1.5, room: 'street',
+    actors: [{ id: 'donor', pos: [0, 0, 0] }, { id: 'receiver', pos: [0.7, 0, 0] }],
+    pieces: [{ id: 'bill', kind: 'card', lines: ['20 €'] }],
+    handover: { donor: 'donor', receiver: 'receiver', propId: 'bill' },
+    camera: { focus: { type: 'handover' } },
+  };
+  const validate = (shot) => validateEpisodeTimeline({ durationSec: 1.5, cuts: [shot] }, scenes, [], castIds);
+  validate(cut);
+  assert.throws(() => validate({ ...cut, pieces: [] }), /handover.propId/);
+});

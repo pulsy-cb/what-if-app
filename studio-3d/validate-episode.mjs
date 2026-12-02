@@ -298,6 +298,9 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     if (cut.handover) {
       const { transfer } = handoverTrack(ep.cuts, cut);
       validateBeat(transfer, context, words);
+      if (transfer.propId !== undefined && !pieces.has(transfer.propId)) {
+        throw new Error(`${context}: handover.propId must identify a cut piece`);
+      }
       if (transfer.donor === transfer.receiver || !active.has(transfer.donor) || !active.has(transfer.receiver)) {
         throw new Error(`${context}: handover requires two active actors`);
       }

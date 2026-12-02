@@ -1688,13 +1688,20 @@ function evaluateEpisodeAtFrame(frameIdx) {
   // 5b. Optional 2-character animated handover or duo interaction
   if (window.__HAND_ENVELOPE__) window.__HAND_ENVELOPE__.visible = false;
   const { cut: sourceCut, transfer } = handoverTrack(EPISODE.cuts, cut);
+  let handoverObject;
   if (transfer && ACTORS[transfer.donor] && ACTORS[transfer.receiver]) {
     if (!window.__HAND_ENVELOPE__) {
       window.__HAND_ENVELOPE__ = createPaperReport();
     }
-    inst.scene.add(window.__HAND_ENVELOPE__);
+    handoverObject = transfer.propId ? resolveHoldPropMesh(transfer.propId) : window.__HAND_ENVELOPE__;
+    if (!handoverObject) throw new Error(`Missing handover prop: ${transfer.propId}`);
+    if (!transfer.propId) inst.scene.add(handoverObject);
+    const gripHalfLength = transfer.propId
+      ? (cut.pieces || []).find((piece) => piece.id === transfer.propId)?.size?.[1] / 2
+      : undefined;
     const startSec = resolveBeatTime(transfer, sourceCut.startSec);
-    solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], window.__HAND_ENVELOPE__, {
+    solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], handoverObject, {
+      gripHalfLength: gripHalfLength || undefined,
       localT: warpedElapsedSince(startSec),
       durationSec: transfer.durSec ?? sourceCut.endSec - startSec,
       receiverHold: transfer.receiverHold,
@@ -1752,7 +1759,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     ? cut.camera
     : applyCameraForCut(cut, animU, tSec, inst, baseSpecs, { motionTSec: animTSec });
   if (activeCamSpec.focus && activeActors.some(({ sp }) => sp.lookAt === 'camera')) {
-    applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, window.__HAND_ENVELOPE__);
+    applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject);
   }
 
   // 5c. 3D scene VFX particles
@@ -1805,7 +1812,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
   inst.scene.updateMatrixWorld(true);
 
-  if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, window.__HAND_ENVELOPE__);
+  if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject);
   return { inst, cut, tSec, lipStats, activeActors, activeCamSpec };
 }
 
@@ -2103,8 +2110,8 @@ window.renderEpisodeBoard = function () {
 
     let qa = { ok: true, issues: [], _seen: new Set() };
     let sightlineSummary = null;
-    if ((cut.actors || []).length === 0 && cut.subject !== 'insert2d' && !cut.overlay) {
-      pushUniqueIssue(qa, { code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors and is not an insert2d/overlay' }, cut.id, midSec);
+    if ((cut.actors || []).length === 0 && cut.subject !== 'insert2d' && !cut.overlay && !cut.camera?.focus) {
+      pushUniqueIssue(qa, { code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors, camera focus, or insert' }, cut.id, midSec);
     }
 
     const subjectId = cut.camera?.focus || cut.subject === 'insert2d'

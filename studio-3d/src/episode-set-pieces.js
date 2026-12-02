@@ -19,7 +19,7 @@ function cylinder(group, radii, height, position, color) {
   return mesh;
 }
 
-function print(group, size, position, lines, { flat = false, color = '#25373b', background = '#fbf4dd' } = {}) {
+function print(group, size, position, lines, { flat = false, color = '#25373b', background = '#fbf4dd', thickness = 0 } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
   canvas.height = 512;
@@ -37,9 +37,13 @@ function print(group, size, position, lines, { flat = false, color = '#25373b', 
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), new THREE.MeshBasicMaterial({ map }));
+  const face = new THREE.MeshBasicMaterial({ map });
+  const edge = new THREE.MeshBasicMaterial({ color: background });
+  const mesh = thickness > 0
+    ? new THREE.Mesh(new THREE.BoxGeometry(size[0], thickness, size[1]), [edge, edge, face, face, edge, edge])
+    : new THREE.Mesh(new THREE.PlaneGeometry(...size), face);
   mesh.position.set(...position);
-  if (flat) mesh.rotation.x = -Math.PI / 2;
+  if (flat && thickness === 0) mesh.rotation.x = -Math.PI / 2;
   group.add(mesh);
 }
 
@@ -48,7 +52,7 @@ export function createSetPiece(spec) {
   switch (spec.kind) {
     case 'report':
     case 'card':
-      print(group, spec.size ?? [0.30, 0.22], [0, 0.002, 0], spec.lines, { flat: true, background: spec.kind === 'card' ? '#f6cb73' : '#fbf4dd' });
+      print(group, spec.size ?? [0.30, 0.22], [0, 0.002, 0], spec.lines, { flat: true, thickness: spec.kind === 'card' ? 0.003 : 0, background: spec.color ?? (spec.kind === 'card' ? '#f6cb73' : '#fbf4dd') });
       break;
     case 'sign':
       print(group, spec.size ?? [1.5, 0.55], [0, 0, 0], spec.lines, { background: spec.color ?? '#fbf4dd' });

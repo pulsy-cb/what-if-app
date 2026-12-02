@@ -281,8 +281,11 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
   const donorReach = u < 0.75 ? mid.clone().add(new THREE.Vector3(-0.04, 0, 0)) : dPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
   const recvReach = u > 0.25 ? mid.clone().add(new THREE.Vector3(0.04, 0, 0)) : rPos.clone().add(new THREE.Vector3(0, 0.92, 0.22));
   const paperDirection = rPos.clone().sub(dPos).setY(0).normalize();
-  const paperRotation = new THREE.Euler(-0.22, Math.atan2(paperDirection.x, paperDirection.z), -0.68, 'YXZ');
-  const paperHalfLength = new THREE.Vector3(0, 0, 0.14).applyEuler(paperRotation);
+  const yaw = Math.atan2(paperDirection.x, paperDirection.z);
+  const paperRotation = opts.gripHalfLength
+    ? new THREE.Euler(0, yaw, 0, 'YXZ')
+    : new THREE.Euler(-0.22, yaw, -0.68, 'YXZ');
+  const paperHalfLength = new THREE.Vector3(0, 0, opts.gripHalfLength ?? 0.14).applyEuler(paperRotation);
   if (opts.staged) {
     const donorCarry = donor.vrm.scene.localToWorld(new THREE.Vector3(-0.21, 0.94, 0.24));
     const receiverRest = receiver.vrm.scene.localToWorld(new THREE.Vector3(-0.19, 0.74, 0.12));
@@ -325,6 +328,7 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
       const owner = u < 0.5 ? donor : receiver;
       mesh.rotation.copy(paperRotation);
       mesh.position.copy(paperGrip(owner)).addScaledVector(paperHalfLength, u < 0.5 ? 1 : -1);
+      if (opts.gripHalfLength) mesh.position.y += 0.015;
     } else {
       mesh.position.copy(propPos);
       mesh.rotation.set(0.12, 0, 0);
