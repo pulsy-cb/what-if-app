@@ -144,16 +144,144 @@ export function measureOcclusionAabbs(cameraPos, points, aabbs, opts = {}) {
 }
 
 /**
- * Three.js raycast occlusion check against inst.occluders.
+ * Build a world-space AABB for a non-target actor so sightline QA detects foreground-actor occlusion.
+ */
+export function buildActorOccluderAabb(actor, { radius = 0.21, heightM = null } = {}) {
+  const pos = actor?.pos || [0, 0, 0];
+  const h = Number.isFinite(Number(heightM ?? actor?.heightM)) ? Number(heightM ?? actor.heightM) : 1.65;
+  const r = Math.max(0.12, Number(radius) || 0.21);
+  return {
+    id: `actor:${actor?.id || 'unknown'}`,
+    actorId: actor?.id || 'unknown',
+    min: [pos[0] - r, (pos[1] ?? 0) + 0.08, pos[2] - r],
+    max: [pos[0] + r, (pos[1] ?? 0) + h, pos[2] + r],
+  };
+}
+
+/**
+ * Detect whether a camera position sits inside or underneath solid room furniture (e.g., under a desk).
+ */
+export function auditCameraFurnitureCollision(cameraPos, roomItems = [], { pad = 0.08 } = {}) {
+  if (!Array.isArray(cameraPos) || cameraPos.length < 3) {
+    return { ok: true, collisions: [], issues: [] };
+  }
+  const [cx, cy, cz] = cameraPos;
+  const collisions = [];
+  const issues = [];
+
+  for (const it of roomItems || []) {
+    if (!it || it.isFloorFlat || it.isWallFixture || it.dynamic || !it.fp) continue;
+    const minY = Number.isFinite(it.worldMinY) ? it.worldMinY : 0;
+    const maxY = Number.isFinite(it.worldMaxY) ? it.worldMaxY : 1.0;
+    if (maxY - minY < 0.18) continue;
+
+    const minX = it.fp.minX - pad;
+    const maxX = it.fp.maxX + pad;
+    const minZ = it.fp.minZ - pad;
+    const maxZ = it.fp.maxZ + pad;
+    const inXZ = cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ;
+    const inY = cy >= Math.max(0, minY - 0.04) && cy <= maxY + pad;
+    if (inXZ && inY) {
+      const col = {
+        propId: it.id,
+        cameraPos: [round(cx), round(cy), round(cz)],
+        aabb: { min: [round(minX), round(minY), round(minZ)], max: [round(maxX), round(maxY), round(maxZ)] },
+      };
+      collisions.push(col);
+      issues.push({
+        code: 'CAMERA_IN_GEOMETRY',
+        severity: 'error',
+        propId: it.id,
+        detail: `camera inside/under ${it.id} at [${round(cx, 2)}, ${round(cy, 2)}, ${round(cz, 2)}]`,
+        evidence: col,
+      });
+    }
+  }
+  return { ok: issues.length === 0, collisions, issues };
+}
+
+/**
+ * Detect when the camera sits directly inside a non-target actor's body cylinder.
+ */
+export function auditCameraActorCollision(cameraPos, otherActors = [], { minDistM = 0.36 } = {}) {
+  if (!Array.isArray(cameraPos) || cameraPos.length < 3) {
+    return { ok: true, collisions: [], issues: [] };
+  }
+  const [cx, cy, cz] = cameraPos;
+  const collisions = [];
+  const issues = [];
+  for (const a of otherActors || []) {
+    if (!a?.pos || a.pos.length < 3) continue;
+    const ay0 = a.pos[1] ?? 0;
+    const ay1 = ay0 + (a.heightM || 1.65) + 0.12;
+    if (cy < ay0 - 0.05 || cy > ay1) continue;
+    const dist = round(Math.hypot(cx - a.pos[0], cz - a.pos[2]), 3);
+    if (dist < minDistM) {
+      const ev = { actorId: a.id, distM: dist, cameraPos: [round(cx), round(cy), round(cz)] };
+      collisions.push(ev);
+      issues.push({
+        code: 'CAMERA_IN_GEOMETRY',
+        severity: 'error',
+        actorId: a.id,
+        propId: `actor:${a.id}`,
+        detail: `camera ${Math.round(dist * 100)}cm from actor ${a.id} (inside body clearance)`,
+        evidence: ev,
+      });
+    }
+  }
+  return { ok: issues.length === 0, collisions, issues };
+}
+
+/**
+ * Detect abrupt unintended intra-cut camera teleports across sampled frames.
+ * frameCamSnapshots: [{ tSec, frame, pos: [x,y,z] }]
+ */
+export function auditCameraTeleportJump(frameCamSnapshots = [], { maxJumpM = 0.85, allowedCutTimes = [] } = {}) {
+  const jumps = [];
+  const issues = [];
+  for (let i = 1; i < frameCamSnapshots.length; i++) {
+    const prev = frameCamSnapshots[i - 1];
+    const cur = frameCamSnapshots[i];
+    if (!prev?.pos || !cur?.pos) continue;
+    const dt = Math.max(1e-3, (cur.tSec ?? 0) - (prev.tSec ?? 0));
+    const dist = Math.hypot(cur.pos[0] - prev.pos[0], cur.pos[1] - prev.pos[1], cur.pos[2] - prev.pos[2]);
+    const isAllowedCut = allowedCutTimes.some((ct) => ct >= (prev.tSec ?? 0) - 0.02 && ct <= (cur.tSec ?? 0) + 0.02);
+    if (isAllowedCut) continue;
+    // Allow smooth pans/dollies up to ~2.8 m/s plus a base tolerance; flag discontinuous snaps
+    const allowedDist = Math.max(maxJumpM, dt * 3.2 + 0.45);
+    if (dist > allowedDist) {
+      const ev = {
+        fromSec: round(prev.tSec ?? 0, 3),
+        toSec: round(cur.tSec ?? 0, 3),
+        jumpM: round(dist, 3),
+        fromPos: prev.pos.map((v) => round(v, 2)),
+        toPos: cur.pos.map((v) => round(v, 2)),
+      };
+      jumps.push(ev);
+      issues.push({
+        code: 'CAMERA_TELEPORT_JUMP',
+        severity: 'error',
+        detail: `abrupt ${round(dist, 2)}m camera jump between ${ev.fromSec}s and ${ev.toSec}s`,
+        evidence: ev,
+      });
+    }
+  }
+  return { ok: issues.length === 0, jumps, issues };
+}
+
+/**
+ * Three.js raycast occlusion check against inst.occluders plus optional extraAabbs (e.g. foreground actors).
  */
 export function measureOcclusionThree(THREE, camera, points, occluderRoots = [], opts = {}) {
-  if (!points.length || !occluderRoots.length) {
+  const extraAabbs = Array.isArray(opts.extraAabbs) ? opts.extraAabbs : [];
+  if (!points.length || (!occluderRoots.length && !extraAabbs.length)) {
     return evaluateSightlineHits(points, points.map(() => null), opts);
   }
   const ignore = new Set(opts.ignorePropIds || []);
   const raycaster = new THREE.Raycaster();
   const camPos = new THREE.Vector3();
   camera.getWorldPosition(camPos);
+  const camArr = [camPos.x, camPos.y, camPos.z];
 
   const targetVec = new THREE.Vector3();
   const dirVec = new THREE.Vector3();
@@ -165,20 +293,35 @@ export function measureOcclusionThree(THREE, camera, points, occluderRoots = [],
     if (dist <= 0.12) return null;
     dirVec.divideScalar(dist);
 
-    raycaster.set(camPos, dirVec);
-    raycaster.near = 0.02;
-    raycaster.far = Math.max(0.05, dist - 0.08);
+    let best = null;
+    if (occluderRoots.length) {
+      raycaster.set(camPos, dirVec);
+      raycaster.near = 0.02;
+      raycaster.far = Math.max(0.05, dist - 0.08);
 
-    const hits = raycaster.intersectObjects(occluderRoots, true);
-    for (const h of hits) {
-      const mat = h.object?.material;
-      if (mat && mat.transparent && mat.opacity === 0) continue;
-      if (h.object && h.object.visible === false) continue;
-      const propId = findPropIdOnObject(h.object);
-      if (ignore.has(propId)) continue;
-      return { propId, distance: h.distance };
+      const hits = raycaster.intersectObjects(occluderRoots, true);
+      for (const h of hits) {
+        const mat = h.object?.material;
+        if (mat && mat.transparent && mat.opacity === 0) continue;
+        if (h.object && h.object.visible === false) continue;
+        const propId = findPropIdOnObject(h.object);
+        if (ignore.has(propId)) continue;
+        best = { propId, distance: h.distance };
+        break;
+      }
     }
-    return null;
+
+    if (extraAabbs.length) {
+      const dirArr = [dirVec.x, dirVec.y, dirVec.z];
+      for (const box of extraAabbs) {
+        if (!box || ignore.has(box.id)) continue;
+        const t = rayIntersectsAabb(camArr, dirArr, dist, box);
+        if (t !== null && (!best || t < best.distance)) {
+          best = { propId: box.id, distance: t };
+        }
+      }
+    }
+    return best;
   });
 
   return evaluateSightlineHits(points, pointHits, opts);
@@ -264,17 +407,21 @@ export function auditAxisContinuity(cutSnapshots = []) {
     ) {
       jumps.push({
         code: 'AXIS_JUMP_180',
-        severity: 'warning',
+        severity: 'error',
         prevCutId: prev.cutId,
         cutId: snap.cutId,
         room: snap.room,
         pair,
         fromSide: prev.side,
         toSide: side,
+        evidence: {
+          prevCameraPos: prev.cameraPos ? prev.cameraPos.map((v) => round(v, 2)) : null,
+          cameraPos: snap.cameraPos ? snap.cameraPos.map((v) => round(v, 2)) : null,
+        },
       });
     }
-    prev = { cutId: snap.cutId, room: snap.room, pairKey, side };
+    prev = { cutId: snap.cutId, room: snap.room, pairKey, side, cameraPos: snap.cameraPos || null };
   }
 
-  return { jumps, perCutSide };
+  return { ok: jumps.length === 0, jumps, perCutSide };
 }

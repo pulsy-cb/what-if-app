@@ -54,9 +54,10 @@ Author each cut individually with **`studio3d_edit_shot({ slug, id: "C01", cut: 
 - **Camera `beats` & Presets** (`camera: { cam, on, over, side, angle, move, handheld, tilt, beats: [{ atWord | atSec, cut, durSec, cam, on, over, angle, move, tilt, shake }] }`) or explicit `{ from, to }`. `move` supports `push` (38% push-in), `pull`, `pan`, `whip`, `snap` (0.20s back-out punch-in), and `still`; `cut.foreground` supports `'doorframe' | 'plant' | 'shoulder' | 'none'`; vary height (`low`/`level`/`high`).
 - **35+ `.vrma` Gestures & Mixamo External** (`studio3d_list_gestures`, `studio3d_create_gesture`, or drop `.vrma`/`.glb` in `studio-3d/gestures/external/`).
 - **Emotions**: `neutral`, `happy`, `laugh`, `smug`, `cool`, `determined`, `shock`, `scared`, `terrified`, `worried`, `sad`, `cry`, `angry`, `furious`, `disgust`, `shy`, `oops`, `dizzy`, `tired`, `cat_smile`, `playful`, `wink_l`, `wink_r`.
-- **Postures & Duo**: `stand`, `seat`, `floor`, `lie`, `kneel`, `crouch`, `walk_navmesh`, `walk_line`, `walk_to`, `cut.duo: { a, b, action: 'handshake'|'hug'|'push'|'whisper' }`, animated `cut.handover`.
+- **Postures, Transitions & Held Props**: `stand`, `seat`, `sit_down` (smooth stand->seat), `stand_up` (smooth seat->stand), `floor`, `lie`, `kneel`, `crouch`, `walk_navmesh`, `walk_line`, `walk_to` (grounded planted feet + distance-calibrated stride by default), composable `posture: 'upright'|'bend_inspect'|'look_under'|'lean_forward'|'slouch'` (works while seated OR standing!), `holdPropId` (binds room props OR `cut.pieces`) with `holdPose: 'carry'|'present'|'offer'|'eat_bite'|'inspect'|'none'`, `cut.requiredProps`, `cut.duo: { a, b, action: 'handshake'|'hug'|'push'|'whisper' }`, animated `cut.handover`.
+- **Gesture Lifecycle**: one-shot gestures (`shrug`, `question_palms`, `nod_yes`, `shock_recoil`, `bow_apology`, `sit_down`, `stand_up`, `slam_table`, etc.) automatically play once (and return smoothly to idle for `oneshot_return` gestures) instead of looping infinitely; beat gesture switches crossfade smoothly. Override with `gestureLoop: true|false` when needed.
 - **VFX & Overlays**: `charFx` (physical decals + clean 2D screen-space `shock_excl`, `sweat_drop`, `anger_vein`, `gloom_shadow`, `dizzy`, `focus`, `thought`), `vfx` (`burst`, `speed_lines`, `impact_flash`, `dramatic_vignette`, `whip_blur`, `camera_shake`), `overlays` (`notif`, `chat`, `story`, `title_card`, `stamp`, `tag` with animated counter), `look` (`vibrant|drama|memory|tension|revelation|nightmare|rewind`), automatic DOF on `close`/`ots`/`deep`, and 2D-style karaoke subtitles (semantic gold/red/green word highlight).
-- **Strict Dialogue-Only Lip-Sync**: `dialogueSpans` ONLY for explicit spoken lines (`speaker === actor.id`).
+- **Strict Dialogue-Only Lip-Sync**: `dialogueSpans` ONLY for explicit spoken lines (`speaker === actor.id`, speaker must be staged in overlapping cuts).
 
 ### Phase 5 — QA Board on Modal GPU T4 & Mandatory Independent Reviewer
 1. **`studio3d_render_board`** — **Modal GPU T4 is the default render engine** (do not use slow local CPU SwiftShader for boards or full videos). Renders `out/board.png` + `out/motion_strips.png` (4-frame strips for cuts `>= 2.0s`).
@@ -82,9 +83,12 @@ For a continuous handover, declare the donor, recipient and timing in the first 
 ## Wave-1 Deterministic Vision & QA Signals
 
 `studio3d_render_board` and `studio3d_request_review` automatically run deterministic geometric & pixel checks before/alongside LLM Vision:
-- **Sightline & 180°-Rule (`sightline-qa.js`)**:
-  - `HEAD_OCCLUDED` / `SUBJECT_OCCLUDED` (error when head is blocked or >= 50% of actor points are occluded; warning at 25–49%) — reports the exact blocking `propId` so you know which prop or camera angle to adjust.
-  - `AXIS_JUMP_180` (warning) — flags consecutive cuts in the same room that cross the 180° action line between the same two actors.
+- **Multi-Frame Sightline, Camera Clearance, Foot Sliding & Blocking 180°-Rule (`sightline-qa.js`, `motion-qa.js`)**:
+  - `HEAD_OCCLUDED` / `SUBJECT_OCCLUDED` (error when head is blocked or >= 50% of actor points are occluded by furniture OR foreground actors; warning at 25–49%) — sampled across `[8%, 25%, 50%, 78%, 92%]` + beat times.
+  - `AXIS_JUMP_180` (**blocking error**) — flags consecutive cuts in the same room that cross the 180° action line between the same two actors (preset cameras auto-lock axis continuity unless `camera.lockAxis: false`).
+  - `CAMERA_IN_GEOMETRY` / `CAMERA_TELEPORT_JUMP` (**blocking error**) — flags camera clipping inside/under furniture or inside an actor, and abrupt unintended intra-cut camera teleports.
+  - `FOOT_SLIDING` (warn > 7.5 cm, error > 14.5 cm stance slip) — checks walking cuts across frames.
+  - `ESTABLISHING_OVERUSE` / `FRAMING_MONOTONY` / `MISSING_REQUIRED_PROP` / `DIALOGUE_SPEAKER_MISSING` (**blocking error** in `studio3d_request_review`).
 - **Real-Pixel Lighting & Contrast (`lighting-qa.js`)**:
   - `TOO_DARK` (error if `meanLuma < 0.14` or `crushedPct > 55%`; warning if `meanLuma < 0.20` outside `night` lighting).
   - `CLIPPED_HIGHLIGHTS` (error > 35% clipped pixels, warning > 18%).

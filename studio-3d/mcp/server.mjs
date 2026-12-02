@@ -22,6 +22,8 @@ import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, u
 import { validatePropRecipe } from '../src/prop-recipe.js';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
+import { getGesturePolicy } from '../src/vrma-gestures.js';
+import { normalizeDialogueSpans } from '../src/facial-driver.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
 import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, propsDir as PROPS_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
@@ -1031,11 +1033,18 @@ async function handleTool(name, args = {}) {
     return {
       ok: true,
       gesturesDir: GESTURES_DIR,
-      gestures: files.map((f) => ({
-        id: f.replace(/\.vrma$/, ''),
-        file: f,
-        bytes: fs.statSync(path.join(GESTURES_DIR, f)).size,
-      })),
+      gestures: files.map((f) => {
+        const id = f.replace(/\.vrma$/, '');
+        const policy = getGesturePolicy(id);
+        return {
+          id,
+          file: f,
+          bytes: fs.statSync(path.join(GESTURES_DIR, f)).size,
+          mode: policy.mode,
+          defaultLoop: policy.defaultLoop,
+          fullBodyRecommended: !!policy.fullBodyRecommended,
+        };
+      }),
     };
   }
 
@@ -1169,6 +1178,23 @@ async function handleTool(name, args = {}) {
 
     if (cards.length >= 4 && cards.every((c) => (c.angle || 'level') === 'level')) {
       issues.push('Flat camera height: vary angle across cuts (low / high / level) instead of keeping every cut at level');
+    }
+
+    if (cards.length >= 5) {
+      const camHist = new Map();
+      for (const c of cards) {
+        const cam = String(c.cam || 'medium').toLowerCase();
+        camHist.set(cam, (camHist.get(cam) || 0) + 1);
+      }
+      const estCnt = camHist.get('establishing') || 0;
+      if (estCnt / cards.length > 0.5) {
+        issues.push(`ESTABLISHING_OVERUSE: ${estCnt}/${cards.length} staging cards use "establishing" (>50%) — diversify with wide/medium/close/ots`);
+      }
+      for (const [cam, cnt] of camHist.entries()) {
+        if (cam !== 'establishing' && cnt / cards.length > 0.7) {
+          issues.push(`FRAMING_MONOTONY: ${cnt}/${cards.length} staging cards use "${cam}" (>70%) — vary shot sizes`);
+        }
+      }
     }
 
     if (totalPeopleSlots >= 6) {
@@ -1647,14 +1673,23 @@ async function handleTool(name, args = {}) {
         } else if (
           iss.startsWith('IK_REACH_GAP:error') ||
           iss.startsWith('FOOT_FLOATING:error') ||
+          iss.startsWith('FOOT_SLIDING:error') ||
           iss.startsWith('ACTOR_PROP_PENETRATION:error') ||
           iss.startsWith('ACTOR_ACTOR_OVERLAP:error')
         ) {
           blocking.push(`MECHANICS_FAIL (${cq.id}): ${iss}`);
         } else if (
+          iss.startsWith('CAMERA_IN_GEOMETRY') ||
+          iss.startsWith('CAMERA_TELEPORT_JUMP') ||
+          iss.startsWith('MISSING_PROP_ASSET') ||
+          iss.startsWith('MISSING_GESTURE_ASSET')
+        ) {
+          blocking.push(`RUNTIME_FAIL (${cq.id}): ${iss}`);
+        } else if (
           iss.startsWith('IK_REACH_GAP:warning') ||
           iss.startsWith('FOOT_FLOATING:warning') ||
           iss.startsWith('FOOT_SINKING') ||
+          iss.startsWith('FOOT_SLIDING:warning') ||
           iss.startsWith('ACTOR_PROP_PENETRATION:warning') ||
           iss.startsWith('ACTOR_ACTOR_OVERLAP:warning')
         ) {
@@ -1663,7 +1698,7 @@ async function handleTool(name, args = {}) {
       }
     }
     for (const j of (qa.axisJumps || [])) {
-      warnings.push(
+      blocking.push(
         `AXIS_JUMP_180 (${j.prevCutId} -> ${j.cutId}): camera crossed 180° axis between ${j.pair.join(' & ')} (${j.fromSide} -> ${j.toSide})`
       );
     }
@@ -1776,6 +1811,58 @@ async function handleTool(name, args = {}) {
     }
     if (totalActorSlots >= 4 && flatFrontYawSlots / totalActorSlots > 0.60) {
       warnings.push(`FLAT_FRONT_YAW: ${flatFrontYawSlots}/${totalActorSlots} actor slots (>60%) stand straight front-facing (yaw~0) — use 3/4 or faceActor`);
+    }
+
+    // Episode-wide framing variety check (catches e.g. 9/13 establishing overuse)
+    if (cuts.length >= 5) {
+      const presetCounts = new Map();
+      let presetCuts = 0;
+      for (const c of cuts) {
+        if (!c.camera?.from && c.camera?.cam) {
+          presetCuts++;
+          presetCounts.set(c.camera.cam, (presetCounts.get(c.camera.cam) || 0) + 1);
+        }
+      }
+      const estCount = presetCounts.get('establishing') || 0;
+      if (estCount / cuts.length >= 0.60) {
+        blocking.push(`ESTABLISHING_OVERUSE: ${estCount}/${cuts.length} cuts (${Math.round((estCount / cuts.length) * 100)}%) use "establishing" — vary wide/medium/close/ots framing`);
+      } else if (presetCuts >= 5) {
+        const [topCam, topCnt] = [...presetCounts.entries()].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+        if (topCnt / cuts.length >= 0.75) {
+          blocking.push(`FRAMING_MONOTONY: ${topCnt}/${cuts.length} cuts use "${topCam}" — diversify shot scales`);
+        }
+      }
+    }
+
+    // Verify declared required narrative props (from staging cards or cut.requiredProps) actually exist
+    const cardById = new Map((staging?.cards || []).map((card) => [card.id, card]));
+    for (const c of cuts) {
+      const roomItemIds = new Set((scenes[c.room]?.items || []).map((it) => it.id));
+      const pieceIds = new Set((c.pieces || []).map((p) => p.id));
+      const card = cardById.get(c.id);
+      const declaredProps = [
+        ...(Array.isArray(c.requiredProps) ? c.requiredProps : []),
+        ...(Array.isArray(card?.requiredProps) ? card.requiredProps : []),
+        ...(Array.isArray(card?.props) ? card.props : []),
+      ];
+      for (const pid of new Set(declaredProps.filter((x) => typeof x === 'string' && x.trim()))) {
+        if (!roomItemIds.has(pid) && !pieceIds.has(pid)) {
+          blocking.push(`MISSING_REQUIRED_PROP (${c.id}): planned prop "${pid}" not found in room "${c.room}" items or cut.pieces`);
+        }
+      }
+    }
+
+    // Verify dialogueSpan speakers actually appear in cuts overlapping their speech window
+    const epWords = readJsonSafe(path.join(epDir, 'words.json'), []);
+    const allSpans = normalizeDialogueSpans([
+      ...(ep.dialogueSpans || []),
+      ...cuts.flatMap((c) => [...(c.dialogueSpans || []), ...(c.dialogue || [])]),
+    ], epWords);
+    for (const sp of allSpans) {
+      const overlapping = cuts.filter((c) => Number(c.endSec) > sp.start && Number(c.startSec) < sp.end);
+      if (overlapping.length > 0 && !overlapping.some((c) => (c.actors || []).some((a) => a.id === sp.speaker))) {
+        blocking.push(`DIALOGUE_SPEAKER_MISSING (${overlapping[0].id}): dialogueSpan speaker "${sp.speaker}" (${sp.start.toFixed(2)}s-${sp.end.toFixed(2)}s) is not staged in any overlapping cut`);
+      }
     }
 
     // Check cloned faces & outfits in cast catalog
@@ -1901,7 +1988,7 @@ async function handleTool(name, args = {}) {
     };
 
     const buildVisionPrompt = () =>
-      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) ONLY for clear, objective defects directly visible in the rendered pixels: a truly empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry clipping, or the primary speaking character completely out of frame or fully blocked behind another body/object. Put stylistic/editorial suggestions (wanting different angles, lighting contrast, extra props, minor framing polish, or non-blocking QA warnings such as AXIS_JUMP_180) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
+      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Put stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}`;
 
     if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {

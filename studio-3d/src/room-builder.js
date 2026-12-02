@@ -122,6 +122,7 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   }
 
   const byId = Object.fromEntries(roomData.items.map((it) => [it.id, it]));
+  scene.updateMatrixWorld(true);
   return { scene, hemi, key, rim, fill, shell, refs, byId, occluders, nightLights, lampGlowMeshes, cutLightPool: [], data: roomData };
 }
 

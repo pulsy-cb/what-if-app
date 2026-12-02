@@ -108,12 +108,13 @@ function aimBoneWorld(THREE, bone, child, targetArr) {
 function defaultPoleHint(THREE, actor, limb) {
   const yaw = actor.vrm.scene.rotation.y || 0;
   const fwd = [Math.sin(yaw), 0, Math.cos(yaw)];
-  const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  // In Three.js right-handed space (+Y up, +Z forward), +X is actor's LEFT and -X is actor's RIGHT
+  const left = [Math.cos(yaw), 0, -Math.sin(yaw)];
   if (limb === 'leftArm') {
-    return [-right[0] * 0.7 - fwd[0] * 0.25, -0.7, -right[2] * 0.7 - fwd[2] * 0.25];
+    return [left[0] * 0.7 - fwd[0] * 0.25, -0.7, left[2] * 0.7 - fwd[2] * 0.25];
   }
   if (limb === 'rightArm') {
-    return [right[0] * 0.7 - fwd[0] * 0.25, -0.7, right[2] * 0.7 - fwd[2] * 0.25];
+    return [-left[0] * 0.7 - fwd[0] * 0.25, -0.7, -left[2] * 0.7 - fwd[2] * 0.25];
   }
   return [fwd[0], 0.15, fwd[2]];
 }
@@ -154,8 +155,10 @@ export function solveVrmLimbIk(
   aimBoneWorld(THREE, lower, end, sol.endTarget);
 
   if (w < 0.999) {
-    upper.quaternion.copy(initUpperQ).slerp(upper.quaternion, w);
-    lower.quaternion.copy(initLowerQ).slerp(lower.quaternion, w);
+    const solvedUpperQ = upper.quaternion.clone();
+    const solvedLowerQ = lower.quaternion.clone();
+    upper.quaternion.copy(initUpperQ).slerp(solvedUpperQ, w);
+    lower.quaternion.copy(initLowerQ).slerp(solvedLowerQ, w);
   }
   if (keepEndRot && initEndWorldQ && end.parent) {
     end.updateWorldMatrix(true, false);
@@ -210,13 +213,17 @@ export function lockPropToVrmHand(
   { offset = [0, 0.02, 0.04], rotOffset = [0, 0, 0] } = {}
 ) {
   if (!actor?.vrm?.humanoid || !propObj) return false;
-  const boneName = side === 'left' ? 'leftHand' : 'rightHand';
-  const hand = actor.vrm.humanoid.getNormalizedBoneNode(boneName);
-  if (!hand) return false;
-
+  const h = actor.vrm.humanoid;
+  actor.vrm.update(0);
   actor.vrm.scene.updateMatrixWorld(true);
-  const handPos = hand.getWorldPosition(new THREE.Vector3());
-  const handQuat = hand.getWorldQuaternion(new THREE.Quaternion());
+  const handBone = side === 'left' ? 'leftHand' : 'rightHand';
+  const palmBone = side === 'left' ? 'leftMiddleProximal' : 'rightMiddleProximal';
+  const palm = h.getRawBoneNode?.(palmBone) || h.getRawBoneNode?.(handBone) || h.getNormalizedBoneNode?.(handBone);
+  const rotNode = h.getNormalizedBoneNode?.(handBone) || palm;
+  if (!palm) return false;
+
+  const handPos = palm.getWorldPosition(new THREE.Vector3());
+  const handQuat = rotNode.getWorldQuaternion(new THREE.Quaternion());
   const offVec = new THREE.Vector3(offset[0] || 0, offset[1] || 0, offset[2] || 0).applyQuaternion(handQuat);
   propObj.position.copy(handPos).add(offVec);
 

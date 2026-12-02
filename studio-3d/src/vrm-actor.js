@@ -215,6 +215,105 @@ export function applySeatedOnChair(actor, seatPos, yawRad, tSec = 0, { seatHeigh
   actor.vrm.scene.updateMatrixWorld(true);
 }
 
+/**
+ * Smooth stand <-> seat transition ('sit_down' or 'stand_up') so actors visibly sit down
+ * or stand up over time instead of teleporting into/out of chairs.
+ */
+export function applySeatTransition(
+  actor,
+  seatPos,
+  yawRad,
+  progress = 0.5,
+  tSec = 0,
+  { direction = 'sit_down', seatHeight = 0.44, forwardOffset = 0.06, standOffsetM = 0.24 } = {}
+) {
+  const rawU = THREE.MathUtils.clamp(Number(progress) || 0, 0, 1);
+  const sitU = direction === 'stand_up' ? 1 - rawU : rawU;
+  const smooth = sitU * sitU * (3 - 2 * sitU);
+
+  const fx = Math.sin(yawRad);
+  const fz = Math.cos(yawRad);
+  const standPos = [seatPos[0] + fx * (forwardOffset + standOffsetM), 0, seatPos[2] + fz * (forwardOffset + standOffsetM)];
+
+  // Capture standing bone quaternions + hips height
+  setRelaxedStandingPose(actor, standPos, yawRad, tSec);
+  const h = actor.vrm.humanoid;
+  const trackedBones = [
+    'hips', 'spine', 'chest', 'upperChest', 'neck', 'head',
+    'leftUpperLeg', 'leftLowerLeg', 'leftFoot',
+    'rightUpperLeg', 'rightLowerLeg', 'rightFoot',
+    'leftUpperArm', 'leftLowerArm', 'rightUpperArm', 'rightLowerArm',
+  ];
+  const standSnap = new Map();
+  for (const b of trackedBones) {
+    const n = h.getNormalizedBoneNode(b);
+    if (n) standSnap.set(b, { q: n.quaternion.clone(), p: b === 'hips' ? n.position.clone() : null });
+  }
+  const standRoot = actor.vrm.scene.position.clone();
+
+  // Capture seated bone quaternions + hips height
+  applySeatedOnChair(actor, seatPos, yawRad, tSec, { seatHeight, forwardOffset });
+  const seatRoot = actor.vrm.scene.position.clone();
+
+  // Interpolate root & bones cleanly
+  actor.vrm.scene.position.lerpVectors(standRoot, seatRoot, smooth);
+  actor.vrm.scene.rotation.set(0, yawRad, 0);
+  for (const b of trackedBones) {
+    const n = h.getNormalizedBoneNode(b);
+    const st = standSnap.get(b);
+    if (!n || !st) continue;
+    const seatQ = n.quaternion.clone();
+    n.quaternion.copy(st.q).slerp(seatQ, smooth);
+    if (b === 'hips' && st.p) {
+      n.position.lerpVectors(st.p, n.position, smooth);
+      // Slight dip during weight transfer
+      n.position.y -= Math.sin(smooth * Math.PI) * 0.04;
+    }
+  }
+  // Natural forward torso counter-balance while sitting down / standing up
+  const midWeight = Math.sin(smooth * Math.PI);
+  const spine = h.getNormalizedBoneNode('spine');
+  const chest = h.getNormalizedBoneNode('chest');
+  if (spine) spine.rotation.x += midWeight * 0.24;
+  if (chest) chest.rotation.x += midWeight * 0.12;
+
+  actor.vrm.update(0);
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+/**
+ * Composable upper-body posture overlay usable BOTH while standing AND while seated.
+ */
+export function applyUpperBodyPosture(actor, posture, { isSeated = false, intensity = 1.0 } = {}) {
+  if (!posture || posture === 'upright' || posture === 'neutral') return;
+  const h = actor.vrm.humanoid;
+  const k = THREE.MathUtils.clamp(Number(intensity ?? 1.0), 0, 1.5);
+  const spine = h.getNormalizedBoneNode('spine');
+  const chest = h.getNormalizedBoneNode('chest');
+  const neck = h.getNormalizedBoneNode('neck');
+  const head = h.getNormalizedBoneNode('head');
+  const lUA = h.getNormalizedBoneNode('leftUpperArm');
+  const rUA = h.getNormalizedBoneNode('rightUpperArm');
+
+  if (posture === 'bend_inspect' || posture === 'look_under') {
+    const deep = posture === 'look_under' ? 1.2 : 1.0;
+    if (spine) spine.rotation.x += (isSeated ? 0.36 : 0.42) * deep * k;
+    if (chest) chest.rotation.x += (isSeated ? 0.24 : 0.26) * deep * k;
+    if (neck) neck.rotation.x += 0.16 * deep * k;
+    if (head) head.rotation.x += 0.22 * deep * k;
+    if (lUA) lUA.rotation.x += 0.16 * k;
+    if (rUA) rUA.rotation.x += 0.16 * k;
+  } else if (posture === 'lean_forward') {
+    if (spine) spine.rotation.x += 0.22 * k;
+    if (chest) chest.rotation.x += 0.12 * k;
+    if (head) head.rotation.x -= 0.08 * k;
+  } else if (posture === 'slouch') {
+    if (spine) spine.rotation.x += 0.18 * k;
+    if (chest) chest.rotation.x += 0.16 * k;
+    if (head) head.rotation.x += 0.12 * k;
+  }
+}
+
 export function applyWalkingStep(actor, worldPos, yawRad, phaseRad, speedNorm = 0.75) {
   actor.session.resetPose();
   actor.vrm.scene.position.set(worldPos[0], 0, worldPos[2]);
@@ -237,58 +336,139 @@ export function aimBoneAt(bone, child, target) {
 }
 
 export function applyPlantedWalk(actor, from, to, yaw, progress, settled = 0) {
+  applyPlantedRouteWalk(actor, [from, to], progress, {
+    yawOverride: Number.isFinite(yaw) ? yaw : null,
+    settled,
+    stepLenM: 0.34,
+  });
+}
+
+/**
+ * Polyline arc-length planted walk so `walk_to` / `walk_navmesh` feet anchor on the floor
+ * with distance-calibrated step counts and minimal foot sliding.
+ */
+export function applyPlantedRouteWalk(actor, route, progress, { yawOverride = null, settled = 0, stepLenM = 0.34 } = {}) {
+  if (!Array.isArray(route) || route.length < 2) {
+    const p = route?.[0] || [0, 0];
+    setRelaxedStandingPose(actor, [p[0], 0, p[1]], yawOverride ?? 0, 0);
+    return;
+  }
+  const u = THREE.MathUtils.clamp(Number(progress) || 0, 0, 1);
+  const segs = [];
+  let totalLen = 0;
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1];
+    const b = route[i];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    segs.push({ a, b, len, startDist: totalLen, endDist: totalLen + len });
+    totalLen += len;
+  }
+  if (totalLen < 0.04) {
+    const p = route.at(-1);
+    setRelaxedStandingPose(actor, [p[0], 0, p[1]], yawOverride ?? 0, 0);
+    return;
+  }
+
+  const sampleAtDist = (d) => {
+    const clamped = THREE.MathUtils.clamp(d, 0, totalLen);
+    for (const seg of segs) {
+      if (clamped <= seg.endDist || seg === segs.at(-1)) {
+        const f = seg.len > 1e-5 ? (clamped - seg.startDist) / seg.len : 0;
+        const dx = seg.b[0] - seg.a[0];
+        const dz = seg.b[1] - seg.a[1];
+        return {
+          x: seg.a[0] + dx * f,
+          z: seg.a[1] + dz * f,
+          yaw: seg.len > 1e-5 ? Math.atan2(dx, dz) : 0,
+        };
+      }
+    }
+    const last = route.at(-1);
+    return { x: last[0], z: last[1], yaw: 0 };
+  };
+
+  // Add one closing half-step so the trailing foot steps smoothly alongside the lead foot at totalLen
+  const strideCount = Math.max(2, Math.ceil(totalLen / Math.max(0.24, stepLenM)));
+  const stepLen = totalLen / strideCount;
+  const totalSteps = strideCount + 1;
+  const phase = u * totalSteps;
+  const step = Math.min(totalSteps - 1, Math.floor(phase));
+  const swing = Math.min(1, phase - step);
+
+  // Center hips cleanly between planted stance foot and landing target so stance leg stays well within reach
+  const hipDist = step >= strideCount
+    ? totalLen
+    : THREE.MathUtils.clamp((step + swing * 0.92 - 0.12) * stepLen, 0, totalLen);
+  const cur = sampleAtDist(hipDist);
+  const yaw = yawOverride ?? cur.yaw;
+
   const root = actor.vrm.scene;
   const humanoid = actor.vrm.humanoid;
-  const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
-  const stepCount = Math.max(2, Math.ceil(distance / 0.36));
-  const stepLength = distance / stepCount;
-  const phase = progress * stepCount;
-  const step = Math.min(stepCount - 1, Math.floor(phase));
-  const swing = Math.min(1, phase - step);
-  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+
+  // Read rest foot offsets in actor local frame
   actor.session.resetPose();
-  root.position.set(from[0], 0, from[1]);
-  root.rotation.set(0, yaw, 0);
+  root.position.set(0, 0, 0);
+  root.rotation.set(0, 0, 0);
   root.updateMatrixWorld(true);
   const legs = ['left', 'right'].map((side) => {
     const upper = humanoid.getNormalizedBoneNode(`${side}UpperLeg`);
     const lower = humanoid.getNormalizedBoneNode(`${side}LowerLeg`);
     const foot = humanoid.getNormalizedBoneNode(`${side}Foot`);
-    return { upper, lower, foot, rest: foot?.getWorldPosition(new THREE.Vector3()),
-      rotation: foot?.getWorldQuaternion(new THREE.Quaternion()) };
+    const localRest = foot ? foot.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(side === 'left' ? 0.09 : -0.09, 0.085, 0);
+    return {
+      upper,
+      lower,
+      foot,
+      lateralX: localRest.x,
+      restY: localRest.y,
+    };
   });
-  applyWalkingStep(actor, [
-    THREE.MathUtils.lerp(from[0], to[0], progress), 0,
-    THREE.MathUtils.lerp(from[1], to[1], progress),
-  ], yaw, phase * Math.PI, 0.78);
 
+  const walkEnergy = step >= strideCount ? (1 - swing) * 0.45 : 0.72;
+  applyWalkingStep(actor, [cur.x, 0, cur.z], yaw, phase * Math.PI, walkEnergy);
   const hips = humanoid.getNormalizedBoneNode('hips');
-  if (hips) hips.position.y -= THREE.MathUtils.lerp(0.085, 0.025, settled);
+  if (hips) hips.position.y -= THREE.MathUtils.lerp(0.08, 0.02, settled);
   root.updateMatrixWorld(true);
-  for (const [index, { upper, lower, foot, rest, rotation }] of legs.entries()) {
+
+  const footTargetAtDist = (distAlong, lateralX, restY) => {
+    const sp = sampleAtDist(distAlong);
+    const rightX = Math.cos(sp.yaw);
+    const rightZ = -Math.sin(sp.yaw);
+    return new THREE.Vector3(sp.x + rightX * lateralX, restY, sp.z + rightZ * lateralX);
+  };
+
+  const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const footWorldQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
+
+  for (const [index, { upper, lower, foot, lateralX, restY }] of legs.entries()) {
     if (!upper || !lower || !foot) continue;
     const moving = step % 2 === index;
-    const previous = index === 0 ? -0.5 : 0.5;
-    const footStep = moving ? step - 0.5 + 2 * THREE.MathUtils.smoothstep(swing, 0, 1)
-      : step + 0.5;
-    const anchor = step === 0 && !moving ? previous : footStep;
-    const target = rest.addScaledVector(forward, anchor * stepLength);
-    if (moving) target.y += Math.sin(swing * Math.PI) ** 2 * 0.085;
+    const prevAnchor = Math.min(totalLen, Math.max(0, (step - 1) * stepLen));
+    const nextAnchor = Math.min(totalLen, (step + 1) * stepLen);
+    const stanceAnchor = Math.min(totalLen, step * stepLen);
+    const plantedDist = moving
+      ? THREE.MathUtils.lerp(prevAnchor, nextAnchor, THREE.MathUtils.smoothstep(swing, 0.16, 0.84))
+      : stanceAnchor;
+    const target = footTargetAtDist(plantedDist, lateralX, restY);
+    if (moving) target.y += Math.sin(swing * Math.PI) * 0.135;
+
     const hip = upper.getWorldPosition(new THREE.Vector3());
     const knee = lower.getWorldPosition(new THREE.Vector3());
     const ankle = foot.getWorldPosition(new THREE.Vector3());
     const a = hip.distanceTo(knee);
     const b = knee.distanceTo(ankle);
     const axis = target.clone().sub(hip);
-    const reach = THREE.MathUtils.clamp(axis.length(), Math.abs(a - b) + 0.001, a + b - 0.001);
+    const reach = THREE.MathUtils.clamp(axis.length(), Math.abs(a - b) + 0.002, a + b - 0.002);
     axis.normalize();
-    const along = (a * a - b * b + reach * reach) / (2 * reach);
-    const bend = forward.clone().addScaledVector(axis, -forward.dot(axis)).normalize();
+    const along = THREE.MathUtils.clamp((a * a - b * b + reach * reach) / (2 * reach), -a, a);
+    const bend = forward.clone().addScaledVector(axis, -forward.dot(axis));
+    if (bend.lengthSq() < 1e-6) bend.set(0, 0, 1);
+    bend.normalize();
     const kneeTarget = hip.clone().addScaledVector(axis, along)
       .addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
     aimBoneAt(upper, lower, kneeTarget);
-    aimBoneAt(lower, foot, hip.addScaledVector(axis, reach));
-    foot.quaternion.copy(foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(rotation));
+    aimBoneAt(lower, foot, hip.clone().addScaledVector(axis, reach));
+    foot.quaternion.copy(foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(footWorldQ));
   }
   actor.vrm.update(0);
   root.updateMatrixWorld(true);
@@ -460,27 +640,33 @@ export function resolveArmTorsoSelfCollision(actor, { allowCrossed = false } = {
   spine.getWorldPosition(p0);
   chest.getWorldPosition(p1);
   const torsoCenter = p0.lerp(p1, 0.55);
-  const minR = 0.155;
+  const minR = 0.145;
 
   let fixes = 0;
-  for (const side of ['left', 'right']) {
-    const hand = h.getNormalizedBoneNode(`${side}Hand`);
-    const uArm = h.getNormalizedBoneNode(`${side}UpperArm`);
-    if (!hand || !uArm) continue;
-    const hw = new THREE.Vector3();
-    hand.getWorldPosition(hw);
-    const dx = hw.x - torsoCenter.x;
-    const dz = hw.z - torsoCenter.z;
-    const dy = Math.abs(hw.y - torsoCenter.y);
-    const distXZ = Math.hypot(dx, dz);
-    if (dy < 0.22 && distXZ < minR) {
-      const sgn = side === 'left' ? 1 : -1;
-      uArm.rotation.z += sgn * 0.22;
-      uArm.rotation.x -= 0.10;
-      fixes++;
+  for (let pass = 0; pass < 2; pass++) {
+    let passFixes = 0;
+    for (const side of ['left', 'right']) {
+      const hand = h.getNormalizedBoneNode(`${side}Hand`);
+      const uArm = h.getNormalizedBoneNode(`${side}UpperArm`);
+      if (!hand || !uArm) continue;
+      const hw = new THREE.Vector3();
+      hand.getWorldPosition(hw);
+      const dx = hw.x - torsoCenter.x;
+      const dz = hw.z - torsoCenter.z;
+      const dy = Math.abs(hw.y - torsoCenter.y);
+      const distXZ = Math.hypot(dx, dz);
+      if (dy < 0.21 && distXZ < minR) {
+        const sgn = side === 'left' ? 1 : -1;
+        const depthFrac = Math.min(1, (minR - distXZ) / minR);
+        uArm.rotation.z += sgn * (0.09 + 0.12 * depthFrac);
+        uArm.rotation.x -= 0.05 * depthFrac;
+        passFixes++;
+        fixes++;
+      }
     }
+    if (!passFixes) break;
+    actor.vrm.scene.updateMatrixWorld(true);
   }
-  if (fixes > 0) actor.vrm.scene.updateMatrixWorld(true);
   return fixes;
 }
 
@@ -614,7 +800,7 @@ export function applyCrouchPose(actor, worldPos, yawRad, tSec = 0) {
 }
 
 /**
- * Apply discrete hand shapes: 'relaxed' | 'fist' | 'palm' | 'point' | 'thumb'
+ * Apply discrete hand shapes: 'relaxed' | 'fist' | 'grip' | 'pinch' | 'palm' | 'point' | 'thumb'
  */
 export function applyHandPreset(actor, side = 'right', preset = 'relaxed') {
   if (!preset || preset === 'relaxed') return;
@@ -633,6 +819,28 @@ export function applyHandPreset(actor, side = 'right', preset = 'relaxed') {
     for (const f of fingers) setFinger(f, 1.15);
     const th = h.getNormalizedBoneNode(`${side}ThumbProximal`);
     if (th) th.rotation.y = sgn * 0.55;
+  } else if (preset === 'grip') {
+    setFinger('Index', 0.82);
+    setFinger('Middle', 0.92);
+    setFinger('Ring', 0.98);
+    setFinger('Little', 1.02);
+    const thP = h.getNormalizedBoneNode(`${side}ThumbProximal`);
+    const thD = h.getNormalizedBoneNode(`${side}ThumbDistal`);
+    if (thP) {
+      thP.rotation.y = sgn * 0.48;
+      thP.rotation.z = -sgn * 0.28;
+    }
+    if (thD) thD.rotation.z = -sgn * 0.25;
+  } else if (preset === 'pinch') {
+    setFinger('Index', 0.55);
+    setFinger('Middle', 0.45);
+    setFinger('Ring', 0.48);
+    setFinger('Little', 0.52);
+    const thP = h.getNormalizedBoneNode(`${side}ThumbProximal`);
+    if (thP) {
+      thP.rotation.y = sgn * 0.42;
+      thP.rotation.z = -sgn * 0.22;
+    }
   } else if (preset === 'palm') {
     for (const f of fingers) setFinger(f, 0.02);
   } else if (preset === 'point') {

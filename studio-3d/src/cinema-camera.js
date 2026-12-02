@@ -273,6 +273,338 @@ export function clampCameraToRoom(pos, roomData, pad = 0.22) {
   ];
 }
 
+function getSolidFurnitureBoxes(roomData, pad = 0.14) {
+  const items = roomData?.items || [];
+  const boxes = [];
+  for (const it of items) {
+    if (!it || it.isFloorFlat || it.isWallFixture || it.dynamic || !it.fp) continue;
+    const minY = Number.isFinite(it.worldMinY) ? it.worldMinY : 0;
+    const maxY = Number.isFinite(it.worldMaxY) ? it.worldMaxY : 1.0;
+    if (maxY - minY < 0.18) continue;
+    boxes.push({
+      id: it.id,
+      role: it.role || '',
+      minX: it.fp.minX - pad,
+      maxX: it.fp.maxX + pad,
+      minY: Math.max(0, minY - 0.04),
+      maxY: maxY + pad,
+      rawMaxY: maxY,
+      minZ: it.fp.minZ - pad,
+      maxZ: it.fp.maxZ + pad,
+    });
+  }
+  return boxes;
+}
+
+function pointInsideBox(p, b) {
+  return (
+    p[0] >= b.minX && p[0] <= b.maxX &&
+    p[1] >= b.minY && p[1] <= b.maxY &&
+    p[2] >= b.minZ && p[2] <= b.maxZ
+  );
+}
+
+/**
+ * Push a camera position outside solid furniture AABBs (and prevent dipping under desks/tables)
+ * while staying within room bounds.
+ */
+export function avoidCameraFurnitureCollision(pos, target, roomData, { pad = 0.14 } = {}) {
+  const cur = roomData ? clampCameraToRoom(pos, roomData) : [...pos];
+  const boxes = getSolidFurnitureBoxes(roomData, pad);
+  if (!boxes.length) return { pos: cur, adjusted: false, clearedProps: [] };
+
+  const clearedProps = [];
+  let adjusted = false;
+  for (let pass = 0; pass < 3; pass++) {
+    let hitAny = false;
+    for (const b of boxes) {
+      const underTabletop =
+        b.rawMaxY >= 0.45 &&
+        cur[0] >= b.minX && cur[0] <= b.maxX &&
+        cur[2] >= b.minZ && cur[2] <= b.maxZ &&
+        cur[1] <= b.maxY &&
+        (!target || target[1] >= b.rawMaxY - 0.12);
+      if (!pointInsideBox(cur, b) && !underTabletop) continue;
+
+      hitAny = true;
+      adjusted = true;
+      if (!clearedProps.includes(b.id)) clearedProps.push(b.id);
+
+      const candidates = [
+        { axis: 'y+', pos: [cur[0], b.maxY + 0.06, cur[2]], cost: Math.abs((b.maxY + 0.06) - cur[1]) * 0.75 },
+        { axis: 'x-', pos: [b.minX - 0.04, cur[1], cur[2]], cost: Math.abs(cur[0] - (b.minX - 0.04)) },
+        { axis: 'x+', pos: [b.maxX + 0.04, cur[1], cur[2]], cost: Math.abs((b.maxX + 0.04) - cur[0]) },
+        { axis: 'z-', pos: [cur[0], cur[1], b.minZ - 0.04], cost: Math.abs(cur[2] - (b.minZ - 0.04)) },
+        { axis: 'z+', pos: [cur[0], cur[1], b.maxZ + 0.04], cost: Math.abs((b.maxZ + 0.04) - cur[2]) },
+      ];
+      // Prefer candidates that stay inside room bounds and don't land inside another furniture box
+      const valid = candidates
+        .map((c) => {
+          const clamped = roomData ? clampCameraToRoom(c.pos, roomData) : c.pos;
+          const stillInSame = pointInsideBox(clamped, b);
+          const inOther = boxes.some((o) => o !== b && pointInsideBox(clamped, o));
+          const moveDist = Math.hypot(clamped[0] - cur[0], clamped[1] - cur[1], clamped[2] - cur[2]);
+          const penalty = (stillInSame ? 100 : 0) + (inOther ? 20 : 0) + (moveDist < 0.02 ? 50 : 0);
+          return { ...c, clamped, score: c.cost + penalty };
+        })
+        .sort((a, b2) => a.score - b2.score);
+      cur[0] = valid[0].clamped[0];
+      cur[1] = valid[0].clamped[1];
+      cur[2] = valid[0].clamped[2];
+    }
+    if (!hitAny) break;
+  }
+
+  return { pos: cur, adjusted, clearedProps };
+}
+
+/**
+ * Horizontal side of action line (posA -> posB) matching sightline-qa.sideOfActionLine.
+ */
+function horizontalActionSide(posA, posB, camPos, eps = 0.06) {
+  const ax = posB[0] - posA[0];
+  const az = posB[2] - posA[2];
+  const len = Math.hypot(ax, az);
+  if (len < 1e-4) return null;
+  const signed = (az * (camPos[0] - posA[0]) - ax * (camPos[2] - posA[2])) / len;
+  if (Math.abs(signed) < eps) return 'on-axis';
+  return signed > 0 ? 'left' : 'right';
+}
+
+/**
+ * Choose local sideSign (+1 or -1 relative to targetActor's right vector) so that a preset
+ * camera looking at targetActor stays on `preferredWorldSide` ('left' | 'right') of the
+ * 180-degree action line between the actor pair.
+ */
+export function resolveAxisSafeSide({
+  targetActor,
+  otherActors = [],
+  preferredWorldSide = null,
+  pairOrder = null,
+  fallbackSideSign = 1,
+  dist = 2.0,
+} = {}) {
+  if (!targetActor || !preferredWorldSide || (preferredWorldSide !== 'left' && preferredWorldSide !== 'right')) {
+    return { sideSign: fallbackSideSign, matched: false };
+  }
+  const partner = otherActors.find((a) => a && a.id !== targetActor.id && Array.isArray(a.pos));
+  if (!partner) return { sideSign: fallbackSideSign, matched: false };
+
+  const pair = Array.isArray(pairOrder) && pairOrder.length === 2
+    ? pairOrder
+    : [targetActor.id, partner.id].sort((a, b) => a.localeCompare(b));
+  const posA = pair[0] === targetActor.id ? targetActor.pos : partner.pos;
+  const posB = pair[1] === targetActor.id ? targetActor.pos : partner.pos;
+
+  const fwd = norm3(targetActor.forward || [0, 0, 1]);
+  const right = norm3([-fwd[2], 0, fwd[0]]);
+  const testCandidate = (sgn) => {
+    const cam = [
+      targetActor.pos[0] + fwd[0] * dist + right[0] * (dist * 0.45 * sgn),
+      (targetActor.pos[1] ?? 0) + 1.4,
+      targetActor.pos[2] + fwd[2] * dist + right[2] * (dist * 0.45 * sgn),
+    ];
+    return horizontalActionSide(posA, posB, cam);
+  };
+
+  const sFallback = testCandidate(fallbackSideSign);
+  if (sFallback === preferredWorldSide) return { sideSign: fallbackSideSign, matched: true };
+  const sFlipped = testCandidate(-fallbackSideSign);
+  if (sFlipped === preferredWorldSide) return { sideSign: -fallbackSideSign, matched: true };
+  return { sideSign: fallbackSideSign, matched: false };
+}
+
+function actorBlockingRay(camPos, targetPos, actor, minClearanceM = 0.44) {
+  if (!actor?.pos) return false;
+  const ax = actor.pos[0];
+  const az = actor.pos[2];
+  const ay0 = actor.pos[1] ?? 0;
+  const ay1 = ay0 + (actor.heightM || 1.65);
+
+  const dx = targetPos[0] - camPos[0];
+  const dy = targetPos[1] - camPos[1];
+  const dz = targetPos[2] - camPos[2];
+  const horizLenSq = dx * dx + dz * dz;
+  if (horizLenSq < 1e-4) return false;
+
+  const t = ((ax - camPos[0]) * dx + (az - camPos[2]) * dz) / horizLenSq;
+  if (t <= 0.06 || t >= 0.94) return false;
+  const px = camPos[0] + dx * t;
+  const py = camPos[1] + dy * t;
+  const pz = camPos[2] + dz * t;
+  if (py < ay0 - 0.1 || py > ay1 + 0.12) return false;
+  const perpDist = Math.hypot(ax - px, az - pz);
+  return perpDist < minClearanceM;
+}
+
+function rayIntersectsBox(origin, target, box) {
+  const dx = target[0] - origin[0];
+  const dy = target[1] - origin[1];
+  const dz = target[2] - origin[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.12) return false;
+  const dir = [dx / dist, dy / dist, dz / dist];
+  let tMin = 0.04;
+  let tMax = dist - 0.10;
+  const bMin = [box.minX, box.minY, box.minZ];
+  const bMax = [box.maxX, box.maxY, box.maxZ];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dir[i]) < 1e-8) {
+      if (origin[i] < bMin[i] || origin[i] > bMax[i]) return false;
+      continue;
+    }
+    let t1 = (bMin[i] - origin[i]) / dir[i];
+    let t2 = (bMax[i] - origin[i]) / dir[i];
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+  return tMin <= tMax;
+}
+
+function sightlineBlockedByTallFurniture(camPos, targetPos, roomData) {
+  const boxes = getSolidFurnitureBoxes(roomData, 0.10).filter((b) => b.rawMaxY >= 0.85);
+  if (!boxes.length) return false;
+  const sampleTargets = [
+    targetPos,
+    [targetPos[0], targetPos[1] + 0.25, targetPos[2]],
+    [targetPos[0], targetPos[1] + 0.42, targetPos[2]],
+  ];
+  return boxes.some((b) => sampleTargets.some((tp) => rayIntersectsBox(camPos, tp, b)));
+}
+
+function cameraTooCloseToActor(camPos, actor, minDistM = 0.56) {
+  if (!actor?.pos) return false;
+  const ay0 = actor.pos[1] ?? 0;
+  const ay1 = ay0 + (actor.heightM || 1.65) + 0.18;
+  if (camPos[1] < ay0 - 0.12 || camPos[1] > ay1) return false;
+  return Math.hypot(camPos[0] - actor.pos[0], camPos[2] - actor.pos[2]) < minDistM;
+}
+
+/**
+ * Orbit a preset camera around targetPos when another active actor or tall furniture blocks
+ * the sightline or sits directly on top of the camera position, preferring the current sideSign
+ * and preserving preferredWorldSide (180-degree axis) without swinging behind targetForward.
+ */
+export function avoidForegroundActorOcclusion(
+  camPos,
+  targetPos,
+  otherActors = [],
+  {
+    sideSign = 1,
+    roomData = null,
+    minClearanceM = 0.48,
+    preferredWorldSide = null,
+    pairPositions = null,
+    targetForward = null,
+  } = {}
+) {
+  const others = (otherActors || []).filter((a) => a && Array.isArray(a.pos));
+
+  const isAxisViolation = (p) => {
+    if (!preferredWorldSide || !pairPositions) return false;
+    const s = horizontalActionSide(pairPositions[0], pairPositions[1], p);
+    return Boolean(s && s !== 'on-axis' && s !== preferredWorldSide);
+  };
+  const isBehindTarget = (p, minDot = 0.12) => {
+    if (!Array.isArray(targetForward) || targetForward.length < 3) return false;
+    const vx = p[0] - targetPos[0];
+    const vz = p[2] - targetPos[2];
+    const len = Math.hypot(vx, vz);
+    const flen = Math.hypot(targetForward[0], targetForward[2]);
+    if (len < 1e-4 || flen < 1e-4) return false;
+    const dot = (vx * targetForward[0] + vz * targetForward[2]) / (len * flen);
+    return dot < minDot;
+  };
+  const isBlocked = (p) =>
+    others.some((a) => actorBlockingRay(p, targetPos, a, minClearanceM) || cameraTooCloseToActor(p, a, minClearanceM + 0.10)) ||
+    sightlineBlockedByTallFurniture(p, targetPos, roomData);
+
+  if (!isBlocked(camPos) && !isAxisViolation(camPos) && !isBehindTarget(camPos, 0.12)) {
+    return { pos: [...camPos], adjusted: false, swungDeg: 0 };
+  }
+
+  const rx = camPos[0] - targetPos[0];
+  const rz = camPos[2] - targetPos[2];
+  const baseRadius = Math.max(0.85, Math.hypot(rx, rz));
+  const baseYaw = Math.atan2(rx, rz);
+  const sgn = sideSign >= 0 ? 1 : -1;
+
+  // Test increasing azimuth swings around targetPos while avoiding swinging behind the subject's back
+  const angleOffsetsDeg = [
+    0,
+    24 * sgn, 38 * sgn, 52 * sgn, 66 * sgn, 82 * sgn, 98 * sgn, 114 * sgn,
+    -24 * sgn, -38 * sgn, -52 * sgn, -66 * sgn, -82 * sgn, -98 * sgn, -114 * sgn,
+  ];
+  const radii = baseRadius > 1.8 ? [baseRadius, baseRadius * 0.74] : [baseRadius];
+
+  let bestProfileAxisSafe = null;
+  let bestFrontFallback = null;
+  let bestAnyFallback = null;
+  for (const radius of radii) {
+    for (const deg of angleOffsetsDeg) {
+      const yaw = baseYaw + deg * DEG;
+      const raw = [
+        targetPos[0] + Math.sin(yaw) * radius,
+        camPos[1],
+        targetPos[2] + Math.cos(yaw) * radius,
+      ];
+      const furnSafe = avoidCameraFurnitureCollision(raw, targetPos, roomData).pos;
+      if (isBlocked(furnSafe)) continue;
+
+      const behindFront = isBehindTarget(furnSafe, 0.12);
+      const behindProfile = isBehindTarget(furnSafe, -0.18);
+      const axisBad = isAxisViolation(furnSafe);
+      if (!behindFront && !axisBad) {
+        return { pos: furnSafe, adjusted: deg !== 0 || radius !== baseRadius, swungDeg: deg };
+      }
+      if (!behindProfile && !axisBad && !bestProfileAxisSafe) {
+        bestProfileAxisSafe = { pos: furnSafe, adjusted: deg !== 0 || radius !== baseRadius, swungDeg: deg };
+      }
+      if (!behindFront && !bestFrontFallback) {
+        bestFrontFallback = { pos: furnSafe, adjusted: deg !== 0 || radius !== baseRadius, swungDeg: deg };
+      }
+      if (!bestAnyFallback) {
+        bestAnyFallback = { pos: furnSafe, adjusted: deg !== 0 || radius !== baseRadius, swungDeg: deg };
+      }
+    }
+  }
+
+  if (bestProfileAxisSafe) return bestProfileAxisSafe;
+  if (bestFrontFallback) return bestFrontFallback;
+  if (bestAnyFallback) return bestAnyFallback;
+  return { pos: [...camPos], adjusted: false, swungDeg: 0 };
+}
+
+/**
+ * Compute a safe camera push-in endpoint that never enters a foreground actor or furniture box.
+ */
+export function computeSafePushTarget(fromPos, targetPos, pushFrac = 0.28, { otherActors = [], roomData = null, minDist = 0.85 } = {}) {
+  const dx = targetPos[0] - fromPos[0];
+  const dy = targetPos[1] - fromPos[1];
+  const dz = targetPos[2] - fromPos[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist <= minDist) return [...fromPos];
+
+  const maxAllowedFrac = Math.max(0, Math.min(pushFrac, (dist - minDist) / dist));
+  const steps = [maxAllowedFrac, maxAllowedFrac * 0.65, maxAllowedFrac * 0.35, 0];
+  for (const f of steps) {
+    const cand = [
+      fromPos[0] + dx * f,
+      fromPos[1] + dy * f,
+      fromPos[2] + dz * f,
+    ];
+    const clamped = roomData ? clampCameraToRoom(cand, roomData) : cand;
+    const furn = avoidCameraFurnitureCollision(clamped, targetPos, roomData);
+    const blockedActor = (otherActors || []).some(
+      (a) => actorBlockingRay(furn.pos, targetPos, a, 0.44) || cameraTooCloseToActor(furn.pos, a, 0.52)
+    );
+    if (!blockedActor && !furn.adjusted) return furn.pos;
+  }
+  return [...fromPos];
+}
+
 function projectPointsNdc(pos, target, fovDeg, aspect, points) {
   const fwd = norm3([target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]]);
   const right = norm3(cross3(fwd, [0, 1, 0]));

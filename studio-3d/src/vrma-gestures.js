@@ -21,6 +21,155 @@ const FULL_BODY_BONES = new Set([
 
 const RIGHT_ARM_BONES = new Set(['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand']);
 
+/**
+ * Canonical gesture lifecycle policies:
+ * - 'loop': continuous cyclic idle/activity animations
+ * - 'oneshot_return': plays once, holds briefly, then blends smoothly back to base pose
+ * - 'oneshot_hold': plays once and settles into end pose (unless returnToIdle=true)
+ */
+export const GESTURE_POLICIES = Object.freeze({
+  // Continuous loops
+  idle_relaxed: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  talk_explain: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  think_chin: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  crossed_arms_annoyed: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  hands_on_hips: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  hands_in_pockets: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  cheer_both_hands: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  excited_wave: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  head_shake_no: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  clap_hands: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  lean_forward_desk: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  rummage_bag: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  typing_fast: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  read_book: { mode: 'loop', defaultLoop: true, fullBodyRecommended: false },
+  // One-shot return-to-idle gestures
+  nod_yes: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.25, blendOutSec: 0.30, fullBodyRecommended: false },
+  shrug: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.40, blendOutSec: 0.35, fullBodyRecommended: false },
+  question_palms: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.45, blendOutSec: 0.35, fullBodyRecommended: false },
+  bow_apology: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.20, blendOutSec: 0.35, fullBodyRecommended: false },
+  pick_up_floor: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.15, blendOutSec: 0.35, fullBodyRecommended: true },
+  push_shove: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.20, blendOutSec: 0.35, fullBodyRecommended: false },
+  // One-shot hold gestures
+  shock_recoil: { mode: 'oneshot_hold', defaultLoop: false, holdSec: 0.90, blendOutSec: 0.40, fullBodyRecommended: false },
+  startle_jump: { mode: 'oneshot_return', defaultLoop: false, holdSec: 0.20, blendOutSec: 0.35, fullBodyRecommended: true },
+  slump_defeat: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  sit_down: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: true },
+  stand_up: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: true },
+  slam_table: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  point_forward: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  stop_palm: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  thumbs_up: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  fist_raise: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  open_arms_plea: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  hands_on_head_panic: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  cover_mouth_gasp: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  facepalm: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+  shout_lean: { mode: 'oneshot_hold', defaultLoop: false, fullBodyRecommended: false },
+});
+
+function baseGestureKey(name) {
+  return String(name || '').replace(/^.*[/\\]/, '').replace(/\.(vrma|glb|gltf)$/i, '').trim();
+}
+
+export function getGesturePolicy(gestureName, vrmAsset = null) {
+  const key = baseGestureKey(gestureName);
+  if (GESTURE_POLICIES[key]) {
+    return { name: key, ...GESTURE_POLICIES[key] };
+  }
+  const metaLoop = vrmAsset?.metaLoop;
+  if (typeof metaLoop === 'boolean') {
+    return {
+      name: key,
+      mode: metaLoop ? 'loop' : 'oneshot_hold',
+      defaultLoop: metaLoop,
+      holdSec: 0.45,
+      blendOutSec: 0.35,
+      fullBodyRecommended: false,
+    };
+  }
+  return {
+    name: key,
+    mode: 'loop',
+    defaultLoop: true,
+    holdSec: 0.45,
+    blendOutSec: 0.35,
+    fullBodyRecommended: false,
+  };
+}
+
+/**
+ * Pure deterministic gesture lifecycle evaluator (blend-in, active, hold, blend-out, done).
+ */
+export function evaluateGesturePlayback(gestureName, localTimeSec, durationSec = 1.2, opts = {}) {
+  const policy = getGesturePolicy(gestureName, opts.vrmAsset || null);
+  const dur = Math.max(0.05, Number(durationSec) || 1.2);
+  const tLocal = Math.max(0, Number(localTimeSec) || 0);
+  const loop = typeof opts.loop === 'boolean' ? opts.loop : policy.defaultLoop;
+  const blendInSec = Math.max(0.02, Number(opts.blendInSec ?? 0.14));
+  const overshoot = Number(opts.overshoot ?? 0.12);
+  const rampIn = computeBeatEnvelope(tLocal, blendInSec, { overshoot });
+
+  if (loop) {
+    const sampleTime = ((tLocal % dur) + dur) % dur;
+    return {
+      loop: true,
+      sampleTime,
+      weightScale: Math.max(0, rampIn),
+      phase: tLocal < blendInSec ? 'blend_in' : 'active',
+      mode: policy.mode,
+    };
+  }
+
+  const sampleTime = Math.min(dur, tLocal);
+  const returnToIdle = typeof opts.returnToIdle === 'boolean'
+    ? opts.returnToIdle
+    : policy.mode === 'oneshot_return';
+
+  if (!returnToIdle) {
+    return {
+      loop: false,
+      sampleTime,
+      weightScale: Math.max(0, rampIn),
+      phase: tLocal < blendInSec ? 'blend_in' : (tLocal < dur ? 'active' : 'hold'),
+      mode: policy.mode,
+    };
+  }
+
+  const holdSec = Math.max(0, Number(opts.holdSec ?? policy.holdSec ?? 0.35));
+  const blendOutSec = Math.max(0.05, Number(opts.blendOutSec ?? policy.blendOutSec ?? 0.35));
+  const fadeStart = dur + holdSec;
+  const fadeEnd = fadeStart + blendOutSec;
+
+  if (tLocal <= fadeStart) {
+    return {
+      loop: false,
+      sampleTime,
+      weightScale: Math.max(0, rampIn),
+      phase: tLocal < blendInSec ? 'blend_in' : (tLocal < dur ? 'active' : 'hold'),
+      mode: policy.mode,
+    };
+  }
+  if (tLocal >= fadeEnd) {
+    return {
+      loop: false,
+      sampleTime: dur,
+      weightScale: 0,
+      phase: 'done',
+      mode: policy.mode,
+    };
+  }
+  const outU = (tLocal - fadeStart) / blendOutSec;
+  const smoothOut = 1 - outU * outU * (3 - 2 * outU);
+  return {
+    loop: false,
+    sampleTime: dur,
+    weightScale: Math.max(0, smoothOut),
+    phase: 'blend_out',
+    mode: policy.mode,
+  };
+}
+
 function remapMixamoClipToVrm(rawClip, vrm) {
   const tracks = [];
   for (const tr of rawClip.tracks || []) {
@@ -48,11 +197,13 @@ export async function loadExternalAnimation(url) {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
   const gltf = await loader.loadAsync(url);
+  const animExtras = gltf.parser?.json?.animations?.[0]?.extras?.textToMotionLoop;
+  const metaLoop = typeof animExtras?.enabled === 'boolean' ? animExtras.enabled : undefined;
   if (gltf.userData?.vrmAnimations?.length) {
-    return { kind: 'vrma', anim: gltf.userData.vrmAnimations[0] };
+    return { kind: 'vrma', anim: gltf.userData.vrmAnimations[0], metaLoop };
   }
   if (gltf.animations?.length) {
-    return { kind: 'mixamo', clip: gltf.animations[0] };
+    return { kind: 'mixamo', clip: gltf.animations[0], metaLoop };
   }
   throw new Error(`No VRMAnimation or GLTF AnimationClip found in ${url}`);
 }
@@ -156,18 +307,44 @@ function slerpWithOvershoot(qFrom, qTo, t) {
 
 /**
  * Deterministically apply a binary .vrma (or Mixamo .glb) gesture at `localTimeSec`
- * with snappy anticipation/overshoot quaternion slerp crossfade from the current base pose.
+ * with policy-aware one-shot vs loop lifecycle and snappy anticipation/overshoot crossfade.
  */
 export function applyVrmaGesture(
   actor,
   gestureName,
   vrmAsset,
   localTimeSec,
-  { loop = true, weight = 1.0, skipRightArm = false, fullBody = false, blendInSec = 0.14, overshoot = 0.14 } = {}
+  {
+    loop = undefined,
+    weight = 1.0,
+    skipRightArm = false,
+    fullBody = false,
+    blendInSec = 0.14,
+    holdSec = undefined,
+    blendOutSec = undefined,
+    returnToIdle = undefined,
+    overshoot = 0.12,
+  } = {}
 ) {
-  if (!vrmAsset || weight <= 0.001) return;
+  if (!vrmAsset || weight <= 0.001) {
+    return { activeWeight: 0, phase: 'done', duration: 0, loop: false };
+  }
   const entry = getGestureClipEntry(actor, gestureName, vrmAsset, { skipRightArm, fullBody });
   const { mixer, action, duration, nodes } = entry;
+
+  const pb = evaluateGesturePlayback(gestureName, localTimeSec, duration, {
+    vrmAsset,
+    loop,
+    blendInSec,
+    holdSec,
+    blendOutSec,
+    returnToIdle,
+    overshoot,
+  });
+  const effW = Math.max(0, weight * pb.weightScale);
+  if (effW <= 0.001) {
+    return { activeWeight: 0, phase: pb.phase, duration, loop: pb.loop };
+  }
 
   // Snapshot base pose before mixer overwrites bones
   const baseSnap = nodes.map(({ node, bName }) => ({
@@ -177,14 +354,9 @@ export function applyVrmaGesture(
     p: bName === 'hips' ? node.position.clone() : null,
   }));
 
-  const t = loop
-    ? ((localTimeSec % duration) + duration) % duration
-    : Math.min(duration, Math.max(0, localTimeSec));
   action.setEffectiveWeight(1.0);
-  mixer.setTime(t);
+  mixer.setTime(pb.sampleTime);
 
-  const ramp = computeBeatEnvelope(localTimeSec, blendInSec, { overshoot });
-  const effW = Math.max(0, weight * ramp);
   if (Math.abs(effW - 1.0) > 0.001) {
     for (const s of baseSnap) {
       s.node.quaternion.copy(slerpWithOvershoot(s.q, s.node.quaternion, effW));
@@ -193,6 +365,7 @@ export function applyVrmaGesture(
       }
     }
   }
+  return { activeWeight: Math.min(1, effW), phase: pb.phase, duration, loop: pb.loop };
 }
 
 export function applyUpperBodyVrmaGesture(actor, gestureName, vrmAsset, localTimeSec, opts = {}) {

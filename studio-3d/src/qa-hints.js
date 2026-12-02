@@ -162,6 +162,28 @@ export function buildQaFixHint(issue, context = {}) {
     case 'MISSING_DIRECTOR':
       hint = 'Call studio3d_write_director with >= 200 characters of direction notes before requesting review.';
       break;
+    case 'CAMERA_TELEPORT_JUMP':
+      hint = 'Initialize walkTo/route at cut start (or align actor yaw / use camera.followActor or camera.beats with explicit cut:true) to eliminate abrupt mid-shot camera jumps.';
+      break;
+    case 'FOOT_SLIDING':
+      hint = `Use grounded walking (plantFeet: true / calibrated walk_to route duration matching distance)${actorRef || ' for the walking actor'} so stance feet do not slip across the floor.`;
+      break;
+    case 'MISSING_PROP_ASSET':
+    case 'MISSING_REQUIRED_PROP':
+      hint = propId
+        ? `Add missing story prop${propRef} to the room items (Polyfork or prop_recipe) or cut.pieces instead of omitting it.`
+        : 'Add every required narrative prop to room items or cut.pieces so actions reference real visible geometry.';
+      break;
+    case 'MISSING_GESTURE_ASSET':
+      hint = 'Reference an existing .vrma gesture from studio3d_list_gestures or create one via studio3d_create_gesture.';
+      break;
+    case 'FRAMING_MONOTONY':
+    case 'ESTABLISHING_OVERUSE':
+      hint = 'Diversify camera.cam across establishing, wide, medium, close, and ots with varied lensMm (28/35/50/85mm) instead of repeating establishing shots.';
+      break;
+    case 'DIALOGUE_SPEAKER_MISSING':
+      hint = 'Stage the dialogueSpan speaker inside the cut covering their spoken line, or adjust dialogueSpans timestamps to match on-screen speech.';
+      break;
     default:
       return null;
   }

@@ -372,16 +372,23 @@ export function solveDuoInteraction(actorA, actorB, action = 'handshake', localT
 
 export function attachHeldPropToHand(actor, propMesh, hand = 'right', offset = [0, 0.02, 0.03]) {
   if (!actor || !propMesh) return;
-  const boneName = hand === 'left' ? 'leftHand' : 'rightHand';
-  const handNode = actor.vrm.humanoid.getNormalizedBoneNode(boneName);
-  if (!handNode) return;
+  const h = actor.vrm?.humanoid;
+  if (!h) return;
+  actor.vrm.update(0);
   actor.vrm.scene.updateMatrixWorld(true);
-  const wp = getWorldPos(handNode);
+  const handBone = hand === 'left' ? 'leftHand' : 'rightHand';
+  const palmBone = hand === 'left' ? 'leftMiddleProximal' : 'rightMiddleProximal';
+  // Prefer raw skinned bones so the prop tracks the rendered mesh even when seated/scaled
+  const palmNode = h.getRawBoneNode?.(palmBone) || h.getRawBoneNode?.(handBone) || h.getNormalizedBoneNode?.(handBone);
+  const rotNode = h.getNormalizedBoneNode?.(handBone) || palmNode;
+  if (!palmNode) return;
+  const wp = getWorldPos(palmNode);
   const wq = new THREE.Quaternion();
-  handNode.getWorldQuaternion(wq);
+  rotNode.getWorldQuaternion(wq);
   const off = new THREE.Vector3(...offset).applyQuaternion(wq);
   propMesh.position.copy(wp).add(off);
   propMesh.quaternion.copy(wq);
+  propMesh.updateMatrixWorld(true);
   propMesh.visible = true;
 }
 

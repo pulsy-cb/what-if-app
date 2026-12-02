@@ -217,6 +217,31 @@ export function planEpisodeShots(epDir, args = {}) {
     rhythmWarnings.push(`Rhythm ${cutsPerMin.toFixed(1)} cuts/min is below 9:16 target (12+ cuts/min)`);
   }
 
+  // Framing variety audit across the planned episode
+  const camCounts = {};
+  for (const c of plannedCuts) {
+    camCounts[c.cam] = (camCounts[c.cam] || 0) + 1;
+  }
+  const uniqueCams = Object.keys(camCounts);
+  if (plannedCuts.length >= 4) {
+    const estCount = camCounts.establishing || 0;
+    const estShare = estCount / plannedCuts.length;
+    if (estShare > 0.4) {
+      rhythmWarnings.push(
+        `ESTABLISHING_OVERUSE: ${estCount}/${plannedCuts.length} cuts (${Math.round(estShare * 100)}%) use "establishing" — vary shot scales (wide/medium/close/ots)`
+      );
+    }
+    const [topCam, topCount] = Object.entries(camCounts).sort((a, b) => b[1] - a[1])[0] || ['medium', 0];
+    if (topCount / plannedCuts.length > 0.65 && topCam !== 'establishing') {
+      rhythmWarnings.push(
+        `FRAMING_MONOTONY: ${topCount}/${plannedCuts.length} cuts use "${topCam}" — mix wide/medium/close/ots for visual variety`
+      );
+    }
+    if (uniqueCams.length < 2) {
+      rhythmWarnings.push(`LOW_SHOT_VARIETY: all ${plannedCuts.length} cuts use the same cam preset "${uniqueCams[0]}"`);
+    }
+  }
+
   const planObj = {
     slug: meta.slug || path.basename(epDir),
     mood,

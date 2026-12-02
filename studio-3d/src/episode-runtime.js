@@ -9,8 +9,11 @@ import {
   sampleNavMeshPath,
   setRelaxedStandingPose,
   applySeatedOnChair,
+  applySeatTransition,
+  applyUpperBodyPosture,
   applyWalkingStep,
   applyPlantedWalk,
+  applyPlantedRouteWalk,
   applyTalkingGestures,
   applyHeadLookAt,
   applyIdleMicroMotion,
@@ -53,6 +56,11 @@ import {
   extractActorSamplePoints,
   measureOcclusionThree,
   auditAxisContinuity,
+  buildActorOccluderAabb,
+  auditCameraFurnitureCollision,
+  auditCameraActorCollision,
+  auditCameraTeleportJump,
+  sideOfActionLine,
 } from './sightline-qa.js';
 import {
   measureFrameLighting,
@@ -72,6 +80,7 @@ import {
   auditFootSupportGap,
   auditActorFurniturePenetration,
   auditActorOverlap,
+  auditFootSliding,
 } from './motion-qa.js';
 import {
   parseLensMm,
@@ -80,6 +89,10 @@ import {
   sampleCatmullRomRail,
   computeMultiSubjectFraming,
   clampCameraToRoom,
+  avoidCameraFurnitureCollision,
+  resolveAxisSafeSide,
+  avoidForegroundActorOcclusion,
+  computeSafePushTarget,
   solveHoldBodyAdjustment,
 } from './cinema-camera.js';
 import { collectCutFixHints, buildQaFixHint } from './qa-hints.js';
@@ -120,7 +133,9 @@ function ensurePropSavedAndReset(inst) {
       obj.position.copy(saved.pos);
       obj.quaternion.copy(saved.quat);
     }
+    obj.updateMatrixWorld(true);
   }
+  inst.scene?.updateMatrixWorld(true);
 }
 
 function resolveIkTargetPos(specTarget, inst) {
@@ -171,6 +186,172 @@ let GESTURES = {};
 let HAND_PHONE = null;
 let HAND_MUG = null;
 let LAST_CUT_ID = null;
+let LAST_EVAL_FRAME_IDX = null;
+const CUT_AXIS_LOCK = new Map(); // cutId -> { pairKey, pairOrder, preferredWorldSide }
+
+function estimateActorStaticPos(aSpec, roomData) {
+  if (Array.isArray(aSpec?.pos) && aSpec.pos.length >= 3) return aSpec.pos;
+  if (aSpec?.seatItem && roomData?.sockets?.seats) {
+    const s = roomData.sockets.seats.find((x) => x.id === aSpec.seatItem);
+    if (s) return [s.x, 0, s.z];
+  }
+  if (aSpec?.seatItem && roomData?.items) {
+    const it = roomData.items.find((x) => x.id === aSpec.seatItem);
+    if (it) return [it.centerX, 0, it.centerZ];
+  }
+  if (Array.isArray(aSpec?.from) && aSpec.from.length >= 2) return [aSpec.from[0], 0, aSpec.from[1]];
+  return [0, 0, 0];
+}
+
+function estimateActorYawForAxis(aSpec, actors, roomData) {
+  const pos = estimateActorStaticPos(aSpec, roomData);
+  if (aSpec.faceActor) {
+    const faced = actors.find((a) => a.id === aSpec.faceActor);
+    if (faced) {
+      const fp = estimateActorStaticPos(faced, roomData);
+      if (Math.hypot(fp[0] - pos[0], fp[2] - pos[2]) > 0.05) {
+        return Math.atan2(fp[0] - pos[0], fp[2] - pos[2]);
+      }
+    }
+  }
+  if (aSpec.seatItem && roomData?.sockets?.seats) {
+    const s = roomData.sockets.seats.find((x) => x.id === aSpec.seatItem);
+    if (s && Number.isFinite(Number(s.yaw))) return Number(s.yaw);
+  }
+  if (aSpec.seatItem && roomData?.items) {
+    const it = roomData.items.find((x) => x.id === aSpec.seatItem);
+    if (it && Number.isFinite(Number(it.rotY))) return Number(it.rotY);
+  }
+  if (aSpec.route?.length >= 2) {
+    return Math.atan2(aSpec.route[1][0] - aSpec.route[0][0], aSpec.route[1][1] - aSpec.route[0][1]);
+  }
+  const dest = aSpec.walkTo || (aSpec.beats || []).find((b) => b.walkTo)?.walkTo;
+  if (Array.isArray(dest) && dest.length >= 2) {
+    const dx = dest[0] - pos[0];
+    const dz = dest[1] - pos[2];
+    if (Math.hypot(dx, dz) > 0.05) return Math.atan2(dx, dz);
+  }
+  if (Number.isFinite(Number(aSpec.yaw))) return Number(aSpec.yaw);
+  return 0;
+}
+
+function isActionSideFrontFacing(posA, posB, onPos, fwd, side) {
+  const ax = posB[0] - posA[0];
+  const az = posB[2] - posA[2];
+  const len = Math.hypot(ax, az);
+  if (len < 1e-4) return true;
+  // Normal pointing to the 'left' side of action line (matching sideOfActionLine: signed > 0)
+  const nx = az / len;
+  const nz = -ax / len;
+  const dirX = side === 'left' ? nx : -nx;
+  const dirZ = side === 'left' ? nz : -nz;
+  // Strictly check front hemisphere so unilateral cuts don't tie with behind-the-back sides
+  const dot = dirX * fwd[0] + dirZ * fwd[2];
+  return dot > -0.10;
+}
+
+function buildEpisodeAxisLockMap(episode, scenesData) {
+  CUT_AXIS_LOCK.clear();
+  const cuts = episode?.cuts || [];
+
+  // Group consecutive cuts sharing the same room and primary actor pair
+  const chains = [];
+  let curChain = null;
+  for (const cut of cuts) {
+    const actors = (cut.actors || []).filter((a) => a && a.id);
+    if (actors.length < 2) {
+      curChain = null;
+      continue;
+    }
+    const sorted = [...actors].sort((a, b) => a.id.localeCompare(b.id));
+    const pairOrder = [sorted[0].id, sorted[1].id];
+    const pairKey = pairOrder.join('|');
+    if (curChain && curChain.room === cut.room && curChain.pairKey === pairKey) {
+      curChain.cuts.push({ cut, actors, sorted });
+    } else {
+      curChain = { room: cut.room, pairKey, pairOrder, cuts: [{ cut, actors, sorted }] };
+      chains.push(curChain);
+    }
+  }
+
+  for (const chain of chains) {
+    const roomData = scenesData?.[chain.room] || null;
+    let leftScore = 0;
+    let rightScore = 0;
+    let firstAuthoredSide = null;
+
+    for (let ci = 0; ci < chain.cuts.length; ci++) {
+      const { cut, actors, sorted } = chain.cuts[ci];
+      const posA = estimateActorStaticPos(sorted[0], roomData);
+      const posB = estimateActorStaticPos(sorted[1], roomData);
+      const rawCam = cut.camera || {};
+
+      if (rawCam.from?.pos) {
+        const s = sideOfActionLine(posA, posB, rawCam.from.pos);
+        if (s === 'left') leftScore += 2.5;
+        else if (s === 'right') rightScore += 2.5;
+        if (ci === 0 && (s === 'left' || s === 'right')) firstAuthoredSide = s;
+        continue;
+      }
+
+      const onId = rawCam.on || cut.on || actors[0].id;
+      const onSpec = actors.find((a) => a.id === onId) || actors[0];
+      const onPos = estimateActorStaticPos(onSpec, roomData);
+      const yaw = estimateActorYawForAxis(onSpec, actors, roomData);
+      const fwd = [Math.sin(yaw), 0, Math.cos(yaw)];
+
+      if (isActionSideFrontFacing(posA, posB, onPos, fwd, 'left')) leftScore += 1.0;
+      if (isActionSideFrontFacing(posA, posB, onPos, fwd, 'right')) rightScore += 1.0;
+
+      // Also prefer the unobstructed side of the room (e.g. avoid parking camera behind tall wardrobes/walls)
+      const ax = posB[0] - posA[0];
+      const az = posB[2] - posA[2];
+      const aLen = Math.hypot(ax, az);
+      if (aLen > 1e-4 && roomData?.items?.length) {
+        const nx = az / aLen;
+        const nz = -ax / aLen;
+        const tallBoxes = roomData.items.filter((it) => it?.fp && !it.isFloorFlat && !it.isWallFixture && (it.worldMaxY ?? 0) >= 1.2);
+        const sideClear = (sgn) => {
+          const cx = onPos[0] + fwd[0] * 1.6 + nx * sgn * 1.1;
+          const cz = onPos[2] + fwd[2] * 1.6 + nz * sgn * 1.1;
+          const rw = (roomData.size?.[0] || 6) * 0.5 - 0.25;
+          const rd = (roomData.size?.[1] || 6) * 0.5 - 0.25;
+          if (Math.abs(cx) > rw || Math.abs(cz) > rd) return false;
+          return !tallBoxes.some((b) => cx >= b.fp.minX - 0.25 && cx <= b.fp.maxX + 0.25 && cz >= b.fp.minZ - 0.25 && cz <= b.fp.maxZ + 0.25);
+        };
+        if (sideClear(1)) leftScore += 0.35;
+        if (sideClear(-1)) rightScore += 0.35;
+      }
+
+      if (ci === 0) {
+        const right = [-fwd[2], 0, fwd[0]];
+        const sideSign = (rawCam.side || cut.side) === 'left' ? -1 : 1;
+        const probeCam = [
+          onPos[0] + fwd[0] * 2.0 + right[0] * (0.9 * sideSign),
+          1.4,
+          onPos[2] + fwd[2] * 2.0 + right[2] * (0.9 * sideSign),
+        ];
+        const s = sideOfActionLine(posA, posB, probeCam);
+        if (s === 'left' || s === 'right') firstAuthoredSide = s;
+      }
+    }
+
+    let chosenSide;
+    if (Math.abs(leftScore - rightScore) > 0.25) {
+      chosenSide = leftScore > rightScore ? 'left' : 'right';
+    } else {
+      chosenSide = firstAuthoredSide || 'right';
+    }
+
+    for (const { cut } of chain.cuts) {
+      CUT_AXIS_LOCK.set(cut.id, {
+        pairKey: chain.pairKey,
+        pairOrder: chain.pairOrder,
+        preferredWorldSide: chosenSide,
+      });
+    }
+  }
+}
 
 function getHeadWorld(actor) {
   const h = actor.vrm.humanoid.getNormalizedBoneNode('head');
@@ -238,6 +419,9 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
   const merged = { ...baseSp };
   let actionStart = cutStartSec;
   let gestureStart = cutStartSec;
+  let prevGesture = null;
+  let prevGestureStart = cutStartSec;
+  let gestureTransitionT = Infinity;
   let emotionSinceSec = cutStartSec;
   let prevEmotion = baseSp.emotion;
   let lastBeatSec = null;
@@ -252,8 +436,17 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
     if (tSec + 1e-4 < t) break;
     lastBeatSec = t;
     beatIndex++;
-    if (['action', 'phoneAction', 'holdPropId', 'seatItem', 'walkTo'].some((key) => Object.hasOwn(b, key))) actionStart = t;
-    if (Object.hasOwn(b, 'gesture')) gestureStart = t;
+    if (['action', 'phoneAction', 'holdPropId', 'seatItem', 'walkTo', 'posture'].some((key) => Object.hasOwn(b, key))) {
+      actionStart = t;
+    }
+    if (Object.hasOwn(b, 'gesture') && b.gesture !== merged.gesture) {
+      if (merged.gesture) {
+        prevGesture = merged.gesture;
+        prevGestureStart = gestureStart;
+      }
+      gestureStart = t;
+      gestureTransitionT = Math.max(0, tSec - t);
+    }
     if (b.emotion && b.emotion !== prevEmotion) {
       emotionSinceSec = t;
       prevEmotion = b.emotion;
@@ -267,6 +460,9 @@ function resolveActorSpecAtTime(baseSp, cutStartSec, tSec) {
     sp: merged,
     actionLocalT: Math.max(0, tSec - actionStart),
     gestureLocalT: Math.max(0, tSec - gestureStart),
+    prevGesture,
+    prevGestureLocalT: Math.max(0, tSec - prevGestureStart),
+    gestureTransitionT,
     emotionSinceSec,
     lastBeatSec,
     beatIndex,
@@ -279,7 +475,7 @@ function resolveCamFov(spec, fallbackFov) {
   return Number.isFinite(Number(spec?.fov)) ? Number(spec.fov) : fallbackFov;
 }
 
-function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
+function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
   if (camSpec.from) {
     const baseFov = resolveCamFov(camSpec, 40);
     const fromFov = resolveCamFov(camSpec.from, baseFov);
@@ -306,25 +502,57 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
 
   const onId = camSpec.on || activeSpecs[0]?.id;
   const targetActor = onId && ACTORS[onId] ? ACTORS[onId] : null;
+  const targetBaseSpec = activeSpecs.find((s) => s.id === onId) || null;
   let anchor = new THREE.Vector3(0, 1.35, 0);
   let fwd = new THREE.Vector3(0, 0, 1);
 
+  let walkMidPos = null;
   if (targetActor) {
     targetActor.vrm.scene.updateMatrixWorld(true);
     const head = getHeadWorld(targetActor);
     const feet = targetActor.vrm.scene.position.clone();
     anchor = preset === 'close' ? head.clone().add(new THREE.Vector3(0, -0.02, 0)) : feet.clone().lerp(head, 0.72);
     fwd = getForwardWorld(targetActor);
+
+    // Stabilize camera heading & orbit reference for walking actors so delayed walkTo/route beats never teleport the camera
+    const walkBeat = (targetBaseSpec?.beats || []).find((b) => b.route?.length >= 2 || b.walkTo);
+    const refRoute = targetBaseSpec?.route?.length >= 2
+      ? targetBaseSpec.route
+      : walkBeat?.route?.length >= 2
+        ? walkBeat.route
+        : null;
+    const rawWalkDest = targetBaseSpec?.walkTo || targetBaseSpec?.to || walkBeat?.walkTo || null;
+    let walkStartPt = null;
+    let walkEndPt = null;
+    if (refRoute) {
+      walkStartPt = refRoute[0];
+      walkEndPt = refRoute.at(-1);
+    } else if (
+      (['walk_to', 'walk_line'].includes(targetBaseSpec?.action || '') || Boolean(rawWalkDest)) &&
+      Array.isArray(rawWalkDest) && rawWalkDest.length >= 2
+    ) {
+      walkStartPt = targetBaseSpec?.from || [targetBaseSpec?.pos?.[0] ?? feet.x, targetBaseSpec?.pos?.[2] ?? feet.z];
+      walkEndPt = rawWalkDest.length >= 3 ? [rawWalkDest[0], rawWalkDest[2]] : rawWalkDest;
+    }
+    if (walkStartPt && walkEndPt && targetBaseSpec?.yaw === undefined) {
+      const dx = walkEndPt[0] - walkStartPt[0];
+      const dz = walkEndPt[1] - walkStartPt[1];
+      if (Math.hypot(dx, dz) > 0.08) {
+        const wYaw = Math.atan2(dx, dz);
+        fwd.set(Math.sin(wYaw), 0, Math.cos(wYaw)).normalize();
+      }
+      walkMidPos = [(walkStartPt[0] + walkEndPt[0]) * 0.5, feet.y, (walkStartPt[1] + walkEndPt[1]) * 0.5];
+    }
   }
 
   let dist = 1.75;
-  let fov = 37;
-  if (preset === 'establishing') { dist = 4.2; fov = 46; }
-  else if (preset === 'wide') { dist = 2.95; fov = 43; }
-  else if (preset === 'medium') { dist = 1.75; fov = 37; }
-  else if (preset === 'close') { dist = 0.92; fov = 32; }
-  else if (preset === 'deep') { dist = 2.25; fov = 44; }
-  else if (preset === 'ots') { dist = 1.48; fov = 35; }
+  let defaultFov = 37;
+  if (preset === 'establishing') { dist = 4.2; defaultFov = 46; }
+  else if (preset === 'wide') { dist = 2.95; defaultFov = 43; }
+  else if (preset === 'medium') { dist = 1.75; defaultFov = 37; }
+  else if (preset === 'close') { dist = 1.02; defaultFov = 32; }
+  else if (preset === 'deep') { dist = 2.25; defaultFov = 44; }
+  else if (preset === 'ots') { dist = 1.48; defaultFov = 35; }
   else if (preset === 'pov' && targetActor) {
     const head = getHeadWorld(targetActor);
     const pFrom = head.clone().add(fwd.clone().multiplyScalar(0.16)).add(new THREE.Vector3(0, 0.04, 0));
@@ -338,22 +566,72 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
       targetActorId: targetActor.id,
     };
   }
-  fov = resolveCamFov(camSpec, fov);
+  let fov = resolveCamFov(camSpec, defaultFov);
+  // Step camera back for telephoto lenses so close-ups/mediums stay naturally framed (never shrink wide dist)
+  if (camSpec.lensMm != null || camSpec.lens != null || camSpec.fov != null) {
+    const tanDefault = Math.tan(THREE.MathUtils.degToRad(defaultFov) * 0.5);
+    const tanActual = Math.tan(THREE.MathUtils.degToRad(Math.max(14, Math.min(82, fov))) * 0.5);
+    const opticalScale = THREE.MathUtils.clamp(tanDefault / Math.max(0.1, tanActual), 1.0, 1.75);
+    dist *= opticalScale;
+  }
 
   let yOff = 0.04;
-  if (angle === 'low') yOff = -0.58;
-  else if (angle === 'high') yOff = 0.78;
+  if (angle === 'low') yOff = preset === 'close' ? -0.22 : -0.42;
+  else if (angle === 'high') yOff = preset === 'close' ? 0.34 : 0.72;
 
-  const sideSign = camSpec.side === 'left' ? -1 : 1;
+  // Collect other active actors for 180° axis locking & foreground occlusion avoidance
+  const otherActors = activeSpecs
+    .filter((s) => s.id !== onId && ACTORS[s.id]?.vrm?.scene)
+    .map((s) => {
+      const a = ACTORS[s.id];
+      a.vrm.scene.updateMatrixWorld(true);
+      const p = a.vrm.scene.position;
+      return { id: s.id, pos: [p.x, p.y, p.z], heightM: a.heightM || 1.65 };
+    });
+
+  let sideSign = camSpec.side === 'left' ? -1 : 1;
+  const axisLock = cut?.id && camSpec.lockAxis !== false ? CUT_AXIS_LOCK.get(cut.id) : null;
+  let preferredWorldSide = camSpec.axisSide === 'left' || camSpec.axisSide === 'right'
+    ? camSpec.axisSide
+    : (axisLock?.preferredWorldSide || null);
+  let pairPositions = null;
+
+  const camRefAnchor = walkMidPos
+    ? new THREE.Vector3(walkMidPos[0], anchor.y, walkMidPos[2])
+    : anchor.clone();
+
+  if (targetActor && otherActors.length >= 1 && preferredWorldSide && camSpec.lockAxis !== false) {
+    const tPos = walkMidPos
+      ? { x: walkMidPos[0], y: walkMidPos[1], z: walkMidPos[2] }
+      : targetActor.vrm.scene.position;
+    const axisChoice = resolveAxisSafeSide({
+      targetActor: { id: targetActor.id, pos: [tPos.x, tPos.y, tPos.z], forward: [fwd.x, fwd.y, fwd.z] },
+      otherActors,
+      preferredWorldSide,
+      pairOrder: axisLock?.pairOrder || null,
+      fallbackSideSign: sideSign,
+      dist,
+    });
+    if (axisChoice.matched) {
+      sideSign = axisChoice.sideSign;
+    }
+    const partner = otherActors.find((o) => !axisLock?.pairOrder || axisLock.pairOrder.includes(o.id)) || otherActors[0];
+    if (partner) {
+      const pair = axisLock?.pairOrder || [targetActor.id, partner.id].sort((a, b) => a.localeCompare(b));
+      pairPositions = pair[0] === targetActor.id ? [[tPos.x, tPos.y, tPos.z], partner.pos] : [partner.pos, [tPos.x, tPos.y, tPos.z]];
+    }
+  }
+
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
 
   // Rule-of-thirds / lead room offset so subject is off-center looking into the frame
   if (targetActor && (preset === 'medium' || preset === 'wide' || preset === 'close')) {
-    anchor.add(right.clone().multiplyScalar(dist * 0.07 * -sideSign));
+    anchor.add(right.clone().multiplyScalar(dist * 0.06 * -sideSign));
   }
 
-  const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * 0.24 * sideSign));
-  let basePos = anchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
+  const lateralFrac = otherActors.length > 0 && preset !== 'establishing' ? 0.38 : 0.26;
+  const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * lateralFrac * sideSign));
+  let basePos = camRefAnchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
 
   // Multi-subject framing when camSpec.subjects names >= 2 actors/props
   if (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) {
@@ -380,7 +658,7 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
         fovDeg: fov,
         aspect: RW / RH,
         angle,
-        side: camSpec.side || 'right',
+        side: sideSign < 0 ? 'left' : 'right',
       });
       basePos.set(framed.pos[0], framed.pos[1], framed.pos[2]);
       anchor.set(framed.target[0], framed.target[1], framed.target[2]);
@@ -389,14 +667,16 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
     }
   }
 
-  // Real 3D OTS framing: place camera just behind the interlocutor's shoulder
+  // Real 3D OTS framing: place camera behind the interlocutor's shoulder with clean lateral clearance
   let isOtsBehindOver = false;
+  let otsOverId = null;
   if (preset === 'ots' && targetActor) {
     const overSpec = camSpec.over
       ? activeSpecs.find((s) => s.id === camSpec.over)
       : activeSpecs.find((s) => s.id !== onId);
     const overActor = overSpec && ACTORS[overSpec.id] ? ACTORS[overSpec.id] : null;
     if (overActor) {
+      otsOverId = overActor.id;
       overActor.vrm.scene.updateMatrixWorld(true);
       const overHead = getHeadWorld(overActor);
       const overDir = overHead.clone().sub(anchor);
@@ -404,15 +684,43 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
       if (overDir.lengthSq() > 0.04) {
         overDir.normalize();
         const overRight = new THREE.Vector3(-overDir.z, 0, overDir.x).normalize();
+        // Choose shoulder side matching preferredWorldSide if axis lock is active
+        let otsSign = sideSign;
+        if (preferredWorldSide && pairPositions) {
+          const probe = (s) => overHead.clone().add(overDir.clone().multiplyScalar(0.68)).add(overRight.clone().multiplyScalar(0.42 * s));
+          if (sideOfActionLine(pairPositions[0], pairPositions[1], probe(otsSign).toArray()) !== preferredWorldSide &&
+              sideOfActionLine(pairPositions[0], pairPositions[1], probe(-otsSign).toArray()) === preferredWorldSide) {
+            otsSign = -otsSign;
+          }
+        }
         basePos = overHead
           .clone()
-          .add(overDir.multiplyScalar(0.55))
-          .add(overRight.multiplyScalar(0.28 * sideSign))
-          .add(new THREE.Vector3(0, yOff * 0.45, 0));
+          .add(overDir.multiplyScalar(0.76))
+          .add(overRight.multiplyScalar(0.54 * otsSign))
+          .add(new THREE.Vector3(0, yOff * 0.40 + 0.08, 0));
         isOtsBehindOver = true;
       }
     }
   }
+
+  // Avoid furniture clipping, tall furniture sightline occlusion & foreground actor occlusion on preset cameras
+  const anchorArr = [anchor.x, anchor.y, anchor.z];
+  const camRefArr = [camRefAnchor.x, camRefAnchor.y, camRefAnchor.z];
+  let safeBase = avoidCameraFurnitureCollision([basePos.x, basePos.y, basePos.z], camRefArr, inst?.data).pos;
+  const occActors = isOtsBehindOver ? otherActors.filter((a) => a.id !== otsOverId) : otherActors;
+  if (preset !== 'establishing') {
+    safeBase = avoidForegroundActorOcclusion(safeBase, camRefArr, occActors, {
+      sideSign,
+      roomData: inst?.data,
+      minClearanceM: walkMidPos ? 0.65 : (preset === 'close' ? 0.56 : 0.48),
+      preferredWorldSide,
+      pairPositions,
+      targetForward: targetActor ? [fwd.x, 0, fwd.z] : null,
+    }).pos;
+    safeBase = avoidCameraFurnitureCollision(safeBase, camRefArr, inst?.data).pos;
+  }
+  basePos.set(safeBase[0], safeBase[1], safeBase[2]);
+  baseDir.copy(basePos).sub(camRefAnchor);
 
   const toPos = basePos.clone();
   let toFov = fov;
@@ -420,36 +728,40 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs) {
 
   if (move === 'push') {
     if (isOtsBehindOver) {
-      toPos.lerp(anchor, 0.14).add(right.clone().multiplyScalar(0.10 * sideSign));
-      toFov = fov - 6;
+      const safeTo = computeSafePushTarget(safeBase, anchorArr, 0.12, { otherActors, roomData: inst?.data, minDist: 0.95 });
+      toPos.set(safeTo[0], safeTo[1], safeTo[2]);
+      toFov = fov - 5;
     } else {
-      toPos.lerp(anchor, 0.38);
+      const safeTo = computeSafePushTarget(safeBase, anchorArr, 0.24, { otherActors, roomData: inst?.data, minDist: preset === 'close' ? 0.80 : 1.15 });
+      toPos.set(safeTo[0], safeTo[1], safeTo[2]);
       toFov = fov - 4;
     }
   } else if (move === 'pull') {
-    toPos.add(baseDir.clone().multiplyScalar(0.42));
+    toPos.add(baseDir.clone().multiplyScalar(0.38));
     toFov = fov + 4;
   } else if (move === 'pan') {
-    toPos.add(right.clone().multiplyScalar(0.65 * sideSign));
+    toPos.add(right.clone().multiplyScalar(0.55 * sideSign));
   } else if (move === 'whip') {
-    basePos.add(right.clone().multiplyScalar(1.25 * sideSign));
+    basePos.add(right.clone().multiplyScalar(1.10 * sideSign));
     moveCurve = 'whip';
   } else if (move === 'snap') {
     if (isOtsBehindOver) {
-      toPos.lerp(anchor, 0.14).add(right.clone().multiplyScalar(0.10 * sideSign));
-      toFov = fov - 6;
+      const safeTo = computeSafePushTarget(safeBase, anchorArr, 0.12, { otherActors, roomData: inst?.data, minDist: 0.95 });
+      toPos.set(safeTo[0], safeTo[1], safeTo[2]);
+      toFov = fov - 5;
     } else {
-      toPos.lerp(anchor, 0.32);
+      const safeTo = computeSafePushTarget(safeBase, anchorArr, 0.24, { otherActors, roomData: inst?.data, minDist: preset === 'close' ? 0.80 : 1.15 });
+      toPos.set(safeTo[0], safeTo[1], safeTo[2]);
       toFov = fov - 5;
     }
     moveCurve = 'snap';
   }
 
-  const clampedFrom = clampCameraToRoom([basePos.x, basePos.y, basePos.z], inst?.data);
-  const clampedTo = clampCameraToRoom([toPos.x, toPos.y, toPos.z], inst?.data);
+  const clampedFrom = avoidCameraFurnitureCollision([basePos.x, basePos.y, basePos.z], anchorArr, inst?.data).pos;
+  const clampedTo = avoidCameraFurnitureCollision([toPos.x, toPos.y, toPos.z], anchorArr, inst?.data).pos;
   return {
-    from: { pos: clampedFrom, target: [anchor.x, anchor.y, anchor.z], fov },
-    to: { pos: clampedTo, target: [anchor.x, anchor.y, anchor.z], fov: toFov },
+    from: { pos: clampedFrom, target: anchorArr, fov },
+    to: { pos: clampedTo, target: anchorArr, fov: toFov },
     tilt: camSpec.tilt ?? 0,
     moveCurve,
     targetActorId: targetActor?.id || null,
@@ -674,8 +986,8 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
     baseTilt = fol.tilt;
     targetActorId = fol.targetActorId;
   } else {
-    const epCur = resolvePresetCameraEndpoints(activeCamSpec, inst, activeSpecs);
-    const epPrev = resolvePresetCameraEndpoints(prevCamSpec, inst, activeSpecs);
+    const epCur = resolvePresetCameraEndpoints(activeCamSpec, inst, activeSpecs, cut);
+    const epPrev = resolvePresetCameraEndpoints(prevCamSpec, inst, activeSpecs, cut);
     const interpEp = (ep, localT) => {
       const s = evalMoveProgress(u, localT, ep.moveCurve);
       return {
@@ -745,12 +1057,15 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
   }
   camera.updateMatrixWorld(true);
 
-  // Headroom safety guard for preset cameras: keep top of head inside frame
+  // Headroom safety guard for preset cameras: keep top of head inside frame without overshooting into the ceiling
   if (!activeCamSpec.from && !useHoldBody && targetActorId && ACTORS[targetActorId]) {
-    const headTop = getHeadWorld(ACTORS[targetActorId]).add(new THREE.Vector3(0, 0.20, 0));
+    const headTop = getHeadWorld(ACTORS[targetActorId]).add(new THREE.Vector3(0, 0.17, 0));
     const ndc = headTop.project(camera);
-    if (ndc.y > 0.84) {
-      lookTarget.y += (ndc.y - 0.80) * 0.35;
+    if (ndc.y > 0.84 && ndc.z >= -1 && ndc.z <= 1) {
+      const camDist = Math.max(0.5, camera.position.distanceTo(lookTarget));
+      const halfH = camDist * Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+      const liftY = THREE.MathUtils.clamp((ndc.y - 0.78) * halfH * 0.85, 0, Math.min(0.42, halfH * 0.90));
+      lookTarget.y += liftY;
       camera.lookAt(lookTarget);
       if (Math.abs(tiltDeg) > 0.01) {
         camera.rotateZ(THREE.MathUtils.degToRad(tiltDeg));
@@ -872,6 +1187,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
 
   window.__LAST_IK_REPORTS__ = [];
+  window.__RUNTIME_DIAGNOSTICS__ = [];
 
   // 4. Attach active actors & resolve per-actor beat state
   detachAllActors();
@@ -882,52 +1198,99 @@ function evaluateEpisodeAtFrame(frameIdx) {
     if (!actor) continue;
     inst.scene.add(actor.vrm.scene);
     const resolved = resolveActorSpecAtTime(baseSp, cut.startSec, tSec);
-    activeActors.push({ actor, ...resolved });
+    activeActors.push({ actor, baseSp, ...resolved });
   }
 
   // 5. Pose each active actor + morphology + calibrated interaction + beats + micro-motions
   const lipStats = {};
+  const pendingHeldPropSyncs = [];
   const INTERACTION_ACTIONS = new Set([
     'phone', 'phone_stand', 'film_camera', 'call_ear', 'text_view',
     'drink_handle', 'carry_body', 'pick_thin_pinch', 'type_discrete_keys',
     'play_two_hands', 'press_button',
   ]);
 
+  const resolveHoldPropMesh = (propId) => {
+    if (!propId) return null;
+    if (inst.refs?.[propId]) return inst.refs[propId];
+    if (pieces) {
+      const p = pieces.getObjectByName(propId);
+      if (p) return p;
+    }
+    return null;
+  };
+
   for (let ai = 0; ai < activeActors.length; ai++) {
-    const { actor, sp, actionLocalT, gestureLocalT, emotionSinceSec, lastBeatSec, beatIndex } = activeActors[ai];
+    const {
+      actor,
+      baseSp,
+      sp,
+      actionLocalT,
+      gestureLocalT,
+      prevGesture,
+      prevGestureLocalT,
+      gestureTransitionT,
+      emotionSinceSec,
+      lastBeatSec,
+      beatIndex,
+    } = activeActors[ai];
     const warpedActionLocalT = warpedElapsedSince(tSec - actionLocalT);
     const warpedGestureLocalT = warpedElapsedSince(tSec - gestureLocalT);
     const action = sp.action || (sp.walkTo ? 'walk_to' : 'stand');
-    let rightArmBusy = !!(sp.report || sp.heldPiece);
+    const holdHand = sp.hand === 'left' ? 'left' : 'right';
+    const hasHeldProp = Boolean(sp.holdPropId && !INTERACTION_ACTIONS.has(action));
+    let rightArmBusy = !!(sp.report || sp.heldPiece || (hasHeldProp && holdHand === 'right'));
+    let leftArmBusy = !!(hasHeldProp && holdHand === 'left');
     let isSeated = false;
+    let isWalking = false;
 
     if (sp.bodyBuild || actor.defaultBodyBuild) {
       applyBodyMorphology(actor, sp.bodyBuild || actor.defaultBodyBuild);
     }
 
     if (action === 'walk_navmesh') {
+      isWalking = true;
       const fromU = sp.fromU ?? 0;
       const toU = sp.toU ?? 1;
       const navU = fromU + (toU - fromU) * animU;
-      const wp = sampleNavMeshPath(inst.data.nav?.path, navU);
-      applyWalkingStep(actor, [wp.x, 0, wp.z], wp.yaw, navU * Math.PI * (sp.cycles ?? 5.0), sp.speed ?? 0.78);
+      const rawNav = inst.data.nav?.path || [];
+      if (sp.plantFeet !== false && rawNav.length >= 2) {
+        const sliced = [];
+        const steps = 16;
+        for (let k = 0; k <= steps; k++) {
+          const uSample = fromU + (toU - fromU) * (k / steps);
+          const wp = sampleNavMeshPath(rawNav, uSample);
+          sliced.push([wp.x, wp.z]);
+        }
+        applyPlantedRouteWalk(actor, sliced, animU, { yawOverride: sp.yaw ?? null, stepLenM: sp.stepLenM ?? 0.42 });
+      } else {
+        const wp = sampleNavMeshPath(rawNav, navU);
+        applyWalkingStep(actor, [wp.x, 0, wp.z], wp.yaw, navU * Math.PI * (sp.cycles ?? 5.0), sp.speed ?? 0.78);
+      }
     } else if (action === 'walk_to' && sp.route?.length) {
+      isWalking = true;
       const walkStart = sp.fromSec ?? tSec - actionLocalT;
-      const duration = Math.max(0.25, sp.durSec ?? animDur);
-      const progress = THREE.MathUtils.clamp(warpedElapsedSince(walkStart) / duration, 0, 1);
+      const duration = Math.max(0.25, sp.durSec ?? Math.max(0.4, cut.endSec - walkStart));
+      const elapsedWalk = warpedElapsedSince(walkStart);
+      const progress = THREE.MathUtils.clamp(elapsedWalk / duration, 0, 1);
       const wp = sampleNavRoute(sp.route, progress);
       const yaw = sp.yaw ?? wp.yaw;
-      if (progress === 1 || sp.route.length === 1) {
+      if (progress >= 0.999 || sp.route.length === 1) {
+        isWalking = false;
         setRelaxedStandingPose(actor, [wp.x, 0, wp.z], yaw, animTSec);
+      } else if (sp.plantFeet !== false) {
+        const settle = THREE.MathUtils.smoothstep(elapsedWalk - duration, 0, sp.settleSec ?? 0.20);
+        applyPlantedRouteWalk(actor, sp.route, progress, { yawOverride: sp.yaw ?? null, settled: settle, stepLenM: sp.stepLenM ?? 0.42 });
       } else {
         applyWalkingStep(actor, [wp.x, 0, wp.z], yaw, progress * Math.PI * (sp.cycles ?? 3.2), sp.speed ?? 0.82);
       }
     } else if (action === 'walk_line' || (action === 'walk_to' && sp.walkTo)) {
+      isWalking = true;
       const p0 = sp.from || [sp.pos?.[0] ?? 0, sp.pos?.[2] ?? 0];
       const rawDest = sp.walkTo || sp.to || [0, 0.5];
       let p1 = [0, 0.5];
       if (Array.isArray(rawDest) && rawDest.length >= 2) {
-        p1 = rawDest;
+        p1 = rawDest.length >= 3 ? [rawDest[0], rawDest[2]] : rawDest;
       } else if (typeof rawDest === 'string' && inst.byId?.[rawDest]) {
         p1 = [inst.byId[rawDest].centerX, inst.byId[rawDest].centerZ];
       } else if (rawDest && typeof rawDest === 'object' && typeof rawDest.anchor === 'string' && inst.byId?.[rawDest.anchor]) {
@@ -935,22 +1298,42 @@ function evaluateEpisodeAtFrame(frameIdx) {
         p1 = [inst.byId[rawDest.anchor].centerX + (off[0] || 0), inst.byId[rawDest.anchor].centerZ + (off[1] || 0)];
       }
       const walkStart = sp.fromSec ?? tSec - actionLocalT;
-      const walkDur = Math.max(0.25, sp.durSec ?? animDur);
-      const wu = Math.max(0, Math.min(1, warpedElapsedSince(walkStart) / walkDur));
+      const walkDur = Math.max(0.25, sp.durSec ?? Math.max(0.4, cut.endSec - walkStart));
+      const elapsedWalk = warpedElapsedSince(walkStart);
+      const wu = Math.max(0, Math.min(1, elapsedWalk / walkDur));
       const x = p0[0] + (p1[0] - p0[0]) * wu;
       const z = p0[1] + (p1[1] - p0[1]) * wu;
       const yaw = sp.yaw ?? Math.atan2(p1[0] - p0[0], p1[1] - p0[1]);
-      if (sp.plantFeet) {
+      if (wu >= 0.999 && sp.stopAction !== 'walk') {
+        isWalking = false;
+        setRelaxedStandingPose(actor, [x, 0, z], yaw, animTSec);
+      } else if (sp.plantFeet !== false) {
         const braking = Math.max(0, (wu - 0.72) / 0.28);
         const progress = wu + 0.28 * braking * braking * (1 - braking);
-        const settle = THREE.MathUtils.smoothstep(warpedElapsedSince(walkStart) - walkDur, 0, sp.settleSec ?? 0.20);
+        const settle = THREE.MathUtils.smoothstep(elapsedWalk - walkDur, 0, sp.settleSec ?? 0.20);
         applyPlantedWalk(actor, p0, p1, yaw, progress, settle);
-      } else if (wu >= 0.999 && sp.stopAction !== 'walk') {
-        setRelaxedStandingPose(actor, [x, 0, z], yaw, animTSec);
       } else {
-        applyWalkingStep(actor, [x, 0, z], yaw, wu * Math.PI * (sp.cycles ?? 3.2), sp.speed ?? 0.82);
+        const dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        const autoCycles = Math.max(1.5, dist / 0.42);
+        applyWalkingStep(actor, [x, 0, z], yaw, wu * Math.PI * (sp.cycles ?? autoCycles), sp.speed ?? 0.82);
       }
-    } else if (action === 'seat' || action === 'phone') {
+    } else if (action === 'sit_down' || action === 'stand_up') {
+      const item = sp.seatItem ? inst.byId[sp.seatItem] : null;
+      const seat = inst.data.sockets?.seats?.find((socket) => socket.id === sp.seatItem);
+      const pos = sp.pos || (seat ? [seat.x, 0, seat.z] : item ? [item.centerX, 0, item.centerZ] : [0, 0, 0]);
+      const yaw = sp.yaw ?? seat?.rotY ?? item?.rotY ?? 0;
+      if (sp.seatItem && sp.chairYaw !== undefined && inst.refs[sp.seatItem]) {
+        inst.refs[sp.seatItem].rotation.y = sp.chairYaw;
+      }
+      const transDur = Math.max(0.35, sp.durSec ?? Math.min(1.2, Math.max(0.65, animDur * 0.75)));
+      const transU = THREE.MathUtils.clamp(warpedActionLocalT / transDur, 0, 1);
+      isSeated = action === 'sit_down' ? transU >= 0.5 : transU < 0.5;
+      applySeatTransition(actor, pos, yaw, transU, animTSec, {
+        direction: action,
+        seatHeight: sp.seatHeight ?? seat?.y ?? 0.44,
+        forwardOffset: sp.forwardOffset ?? 0.05,
+      });
+    } else if (action === 'seat' || action === 'phone' || (action === 'bend_inspect' && sp.seatItem)) {
       isSeated = true;
       const item = sp.seatItem ? inst.byId[sp.seatItem] : null;
       const seat = inst.data.sockets?.seats?.find((socket) => socket.id === sp.seatItem);
@@ -981,6 +1364,8 @@ function evaluateEpisodeAtFrame(frameIdx) {
           durationSec: Math.max(1.2, animDur),
         });
         window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
+      } else if (action === 'bend_inspect') {
+        applyUpperBodyPosture(actor, 'bend_inspect', { isSeated: true, intensity: sp.postureIntensity ?? 1.0 });
       }
     } else {
       const pos = sp.pos || [0, 0, 0];
@@ -991,6 +1376,22 @@ function evaluateEpisodeAtFrame(frameIdx) {
         const ox = otherSpec?.pos?.[0] ?? otherItem?.centerX ?? 0;
         const oz = otherSpec?.pos?.[2] ?? otherItem?.centerZ ?? 0;
         yaw = Math.atan2(ox - pos[0], oz - pos[2]);
+      } else if (action === 'walk_to' && sp.yaw === undefined) {
+        // Pre-orient standing actor toward upcoming beat walkTo/route so there is no 180° flip when walking starts
+        const nextWalkBeat = (baseSp?.beats || []).find((b) => b.route?.length >= 2 || b.walkTo);
+        if (nextWalkBeat?.route?.length >= 2) {
+          const pA = nextWalkBeat.route[0];
+          const pB = nextWalkBeat.route.at(-1);
+          if (Math.hypot(pB[0] - pA[0], pB[1] - pA[1]) > 0.05) {
+            yaw = Math.atan2(pB[0] - pA[0], pB[1] - pA[1]);
+          }
+        } else if (Array.isArray(nextWalkBeat?.walkTo) && nextWalkBeat.walkTo.length >= 2) {
+          const wx = nextWalkBeat.walkTo[0];
+          const wz = nextWalkBeat.walkTo.length >= 3 ? nextWalkBeat.walkTo[2] : nextWalkBeat.walkTo[1];
+          if (Math.hypot(wx - pos[0], wz - pos[2]) > 0.05) {
+            yaw = Math.atan2(wx - pos[0], wz - pos[2]);
+          }
+        }
       }
 
       if (action === 'floor') {
@@ -1012,43 +1413,78 @@ function evaluateEpisodeAtFrame(frameIdx) {
         rightArmBusy = true;
         const intAction = sp.phoneAction || (action === 'phone_stand' ? 'text_view' : action);
         const isPhone = intAction === 'call_ear' || intAction === 'text_view' || intAction === 'film_camera';
-        const propMesh = sp.holdPropId && inst.refs[sp.holdPropId]
-          ? inst.refs[sp.holdPropId]
+        const resolvedProp = sp.holdPropId ? resolveHoldPropMesh(sp.holdPropId) : null;
+        if (sp.holdPropId && !resolvedProp) {
+          window.__RUNTIME_DIAGNOSTICS__.push({
+            code: 'MISSING_PROP_ASSET',
+            severity: 'error',
+            actorId: actor.id,
+            propId: sp.holdPropId,
+            detail: `Requested holdPropId "${sp.holdPropId}" not found in room refs or cut.pieces`,
+          });
+        }
+        const propMesh = resolvedProp
+          ? resolvedProp
           : isPhone
             ? HAND_PHONE
-            : HAND_MUG;
+            : (!sp.holdPropId ? HAND_MUG : null);
         if (propMesh) {
-          inst.scene.add(propMesh);
+          if (!propMesh.parent) inst.scene.add(propMesh);
           propMesh.visible = true;
-        }
-        const resInt = solveCalibratedInteraction(actor, {
-          action: intAction,
-          mesh: propMesh,
-          yaw,
-          basePos: [pos[0], 0, pos[2]],
-          hand: sp.hand || 'right',
-          localT: warpedActionLocalT,
-          durationSec: Math.max(1.2, animDur),
-        });
-        if (isPhone) {
-          window.__LAST_PHONE_SOLVE__ = { action: intAction, feasible: resInt.feasible, state: resInt.state };
+          const resInt = solveCalibratedInteraction(actor, {
+            action: intAction,
+            mesh: propMesh,
+            yaw,
+            basePos: [pos[0], 0, pos[2]],
+            hand: sp.hand || 'right',
+            localT: warpedActionLocalT,
+            durationSec: Math.max(1.2, animDur),
+          });
+          if (isPhone) {
+            window.__LAST_PHONE_SOLVE__ = { action: intAction, feasible: resInt.feasible, state: resInt.state };
+          }
         }
       } else if (action === 'bend_inspect') {
-        const spn = actor.vrm.humanoid.getNormalizedBoneNode('spine');
-        const chs = actor.vrm.humanoid.getNormalizedBoneNode('chest');
-        if (spn) spn.rotation.x += 0.42;
-        if (chs) chs.rotation.x += 0.25;
+        applyUpperBodyPosture(actor, 'bend_inspect', { isSeated: false, intensity: sp.postureIntensity ?? 1.0 });
       }
     }
 
-    // Optional binary .vrma / Mixamo gesture (supports fullBody + crossfade)
-    if (sp.gesture && GESTURES[sp.gesture] && (!rightArmBusy || sp.report)) {
-      applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], warpedGestureLocalT, {
-        loop: sp.gestureLoop !== false,
-        weight: sp.gestureWeight ?? 1.0,
-        fullBody: !!sp.gestureFullBody,
+    // Composable posture overlay (works both seated & standing!)
+    if (sp.posture) {
+      applyUpperBodyPosture(actor, sp.posture, { isSeated, intensity: sp.postureIntensity ?? 1.0 });
+    }
+
+    // Optional binary .vrma / Mixamo gesture (policy-aware one-shot vs loop + smooth beat crossfade)
+    let gestureState = { activeWeight: 0, phase: 'done', duration: 0, loop: false };
+    const blendSec = Math.max(0.06, sp.gestureBlendSec ?? 0.18);
+    if (prevGesture && GESTURES[prevGesture] && gestureTransitionT < blendSec && (!rightArmBusy || sp.report)) {
+      const fadeOut = 1 - (gestureTransitionT / blendSec);
+      const warpedPrevT = warpedElapsedSince(tSec - prevGestureLocalT);
+      applyVrmaGesture(actor, prevGesture, GESTURES[prevGesture], warpedPrevT, {
+        weight: (sp.gestureWeight ?? 1.0) * fadeOut,
+        fullBody: !!sp.gestureFullBody && !isSeated,
         skipRightArm: rightArmBusy,
-        blendInSec: sp.gestureBlendSec ?? 0.14,
+        blendInSec: 0.04,
+        overshoot: 0,
+      });
+    }
+    if (sp.gesture && GESTURES[sp.gesture] && (!rightArmBusy || sp.report || sp.holdPropId)) {
+      gestureState = applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], warpedGestureLocalT, {
+        loop: sp.gestureLoop, // undefined -> policy-driven one-shot vs loop!
+        weight: sp.gestureWeight ?? 1.0,
+        fullBody: !!sp.gestureFullBody && !isSeated,
+        skipRightArm: rightArmBusy,
+        blendInSec: blendSec,
+        holdSec: sp.gestureHoldSec,
+        blendOutSec: sp.gestureBlendOutSec,
+        returnToIdle: sp.gestureReturnToIdle,
+      });
+    } else if (sp.gesture && !GESTURES[sp.gesture]) {
+      window.__RUNTIME_DIAGNOSTICS__.push({
+        code: 'MISSING_GESTURE_ASSET',
+        severity: 'error',
+        actorId: actor.id,
+        detail: `Requested gesture "${sp.gesture}" failed to load`,
       });
     }
 
@@ -1058,7 +1494,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
       listening: !!sp.listening,
       seed: ai + 1,
       isSeated,
-      skipHands: rightArmBusy || !!sp.handL || !!sp.handR,
+      skipHands: rightArmBusy || leftArmBusy || !!sp.handL || !!sp.handR,
     });
 
     if (lastBeatSec !== null && tSec - lastBeatSec <= 0.38) {
@@ -1070,35 +1506,104 @@ function evaluateEpisodeAtFrame(frameIdx) {
     }
 
     if (sp.handL) applyHandPreset(actor, 'left', sp.handL);
+    else if (leftArmBusy) applyHandPreset(actor, 'left', 'grip');
     if (sp.handR) applyHandPreset(actor, 'right', sp.handR);
+    else if (rightArmBusy) applyHandPreset(actor, 'right', 'grip');
 
-    // Facial acting + STRICT dialogue-only lip-sync + beat emotion overrides
+    // Facial acting + STRICT dialogue-only lip-sync + controlled talking gestures composition
     const ft = FACIALS[actor.id];
     if (ft) {
       const ovEmo = sp.emotion
         ? { emotion: sp.emotion, intensity: sp.emotionIntensity ?? 1.0, sinceSec: emotionSinceSec }
         : null;
       lipStats[actor.id] = ft.apply(actor.vrm, tSec, ovEmo);
-      if (lipStats[actor.id].speakingEnergy > 0.05 && !sp.gesture) {
-        applyTalkingGestures(actor, tSec, lipStats[actor.id].speakingEnergy * 0.72, { rightArmBusy });
+      const allowTalkGest = sp.talkingGestures !== false && (
+        !sp.gesture ||
+        sp.gesture === 'idle_relaxed' ||
+        gestureState.activeWeight < 0.35
+      );
+      if (lipStats[actor.id].speakingEnergy > 0.05 && allowTalkGest) {
+        const atten = sp.gesture && sp.gesture !== 'idle_relaxed'
+          ? Math.max(0.25, 1 - gestureState.activeWeight * 0.65)
+          : 1.0;
+        applyTalkingGestures(actor, tSec, lipStats[actor.id].speakingEnergy * 0.72 * atten, {
+          rightArmBusy,
+          leftArmBusy,
+        });
       }
     }
 
     if (sp.eyes) applyEyeGaze(actor, sp.eyes);
 
-    // Generic held prop (from room refs) + optional release trajectory
-    if (sp.holdPropId && inst.refs[sp.holdPropId] && !INTERACTION_ACTIONS.has(action)) {
-      const pm = inst.refs[sp.holdPropId];
-      attachHeldPropToHand(actor, pm, sp.hand || 'right', sp.holdOffset || [0, 0.02, 0.03]);
-      if (sp.release) {
-        evaluatePropRelease(pm, pm.position.clone(), sp.release, tSec);
+    // Generic held prop (from room refs OR cut.pieces) with IK arm presentation + optional release
+    if (sp.holdPropId && !INTERACTION_ACTIONS.has(action)) {
+      const pm = resolveHoldPropMesh(sp.holdPropId);
+      if (!pm) {
+        window.__RUNTIME_DIAGNOSTICS__.push({
+          code: 'MISSING_PROP_ASSET',
+          severity: 'error',
+          actorId: actor.id,
+          propId: sp.holdPropId,
+          detail: `Requested holdPropId "${sp.holdPropId}" not found in room refs or cut.pieces`,
+        });
+      } else {
+        const holdPose = sp.holdPose || 'carry';
+        const limbName = holdHand === 'left' ? 'leftArm' : 'rightArm';
+        const hasManualArmIk = Boolean(sp.ik?.[limbName]);
+        if (!hasManualArmIk && holdPose !== 'none') {
+          actor.vrm.update(0);
+          actor.vrm.scene.updateMatrixWorld(true);
+          const headW = getHeadWorld(actor);
+          const chestNode = actor.vrm.humanoid.getNormalizedBoneNode('upperChest') || actor.vrm.humanoid.getNormalizedBoneNode('chest');
+          const chestPos = chestNode
+            ? chestNode.getWorldPosition(new THREE.Vector3())
+            : new THREE.Vector3(actor.vrm.scene.position.x, actor.vrm.scene.position.y + 1.18, actor.vrm.scene.position.z);
+          const fwdW = getForwardWorld(actor);
+          // In Three.js (+Y up, +Z forward), +X is actor's LEFT and -X is actor's RIGHT
+          const leftW = new THREE.Vector3(fwdW.z, 0, -fwdW.x).normalize();
+          const sideSign = holdHand === 'left' ? 1 : -1;
+
+          let targetV;
+          if (holdPose === 'eat_bite') {
+            const biteCycle = 0.5 - 0.5 * Math.cos(Math.min(Math.PI * 2, warpedActionLocalT * 2.6));
+            // Keep palm at chin/lower-mouth level so held food reaches mouth without obscuring eyes/nose
+            const biteY = THREE.MathUtils.lerp(chestPos.y - 0.02, headW.y - 0.17, biteCycle);
+            const biteFwd = THREE.MathUtils.lerp(0.30, 0.25, biteCycle);
+            const biteLat = THREE.MathUtils.lerp(0.16, 0.08, biteCycle) * sideSign;
+            targetV = new THREE.Vector3(chestPos.x, biteY, chestPos.z)
+              .addScaledVector(fwdW, biteFwd)
+              .addScaledVector(leftW, biteLat);
+          } else if (holdPose === 'inspect') {
+            targetV = new THREE.Vector3(chestPos.x, chestPos.y - 0.02, chestPos.z)
+              .addScaledVector(fwdW, 0.38)
+              .addScaledVector(leftW, 0.15 * sideSign);
+          } else if (holdPose === 'present' || holdPose === 'offer') {
+            targetV = new THREE.Vector3(chestPos.x, chestPos.y + 0.04, chestPos.z)
+              .addScaledVector(fwdW, 0.40)
+              .addScaledVector(leftW, 0.14 * sideSign);
+          } else {
+            // 'carry': clearly visible at waist/lower-chest height in front of torso
+            targetV = new THREE.Vector3(chestPos.x, chestPos.y - 0.06, chestPos.z)
+              .addScaledVector(fwdW, 0.28)
+              .addScaledVector(leftW, 0.18 * sideSign);
+          }
+          solveVrmLimbIk(THREE, actor, limbName, [targetV.x, targetV.y, targetV.z], { weight: 0.94 });
+        }
+        const holdOff = sp.holdOffset || [0, -0.028, 0.015];
+        attachHeldPropToHand(actor, pm, holdHand, holdOff);
+        pendingHeldPropSyncs.push({ kind: 'attach', actor, pm, hand: holdHand, offset: holdOff, release: sp.release || null });
+        if (sp.release) {
+          evaluatePropRelease(pm, pm.position.clone(), sp.release, tSec);
+        }
       }
     }
 
     if (sp.boneOffsets) applyBoneOffsets(actor, sp.boneOffsets);
-    resolveArmTorsoSelfCollision(actor, { allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed });
+    resolveArmTorsoSelfCollision(actor, {
+      allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed || hasHeldProp,
+    });
 
-    // Wave-3 analytical 2-bone IK + prop hand-lock + foot grounding
+    // Wave-3 analytical 2-bone IK + prop hand-lock + automatic foot grounding
     if (sp.ik && typeof sp.ik === 'object') {
       const ramp = sp.ik.reachInSec
         ? Math.max(0, Math.min(1, localT / Math.max(0.05, Number(sp.ik.reachInSec))))
@@ -1129,17 +1634,22 @@ function evaluateEpisodeAtFrame(frameIdx) {
             reachGapM: res.reachGapM,
           });
         }
-        if (limbSpec.carryProp && inst.refs[limbSpec.carryProp]) {
-          const propObj = inst.refs[limbSpec.carryProp];
-          lockPropToVrmHand(THREE, actor, limb === 'leftArm' ? 'left' : 'right', propObj, {
-            offset: limbSpec.carryOffset || [0, 0.02, 0.04],
-            rotOffset: limbSpec.carryRot || [0, 0, 0],
-          });
+        if (limbSpec.carryProp) {
+          const propObj = resolveHoldPropMesh(limbSpec.carryProp);
+          if (propObj) {
+            const cSide = limb === 'leftArm' ? 'left' : 'right';
+            const cOff = limbSpec.carryOffset || [0, 0.02, 0.04];
+            const cRot = limbSpec.carryRot || [0, 0, 0];
+            lockPropToVrmHand(THREE, actor, cSide, propObj, { offset: cOff, rotOffset: cRot });
+            pendingHeldPropSyncs.push({ kind: 'lock', actor, pm: propObj, hand: cSide, offset: cOff, rotOffset: cRot });
+          }
         }
       }
-      if (sp.ik.groundFeet === true && !['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed'].includes(action)) {
-        groundVrmFeet(THREE, actor, { floorY: sp.pos?.[1] ?? 0 });
-      }
+    }
+    const nonGroundedActions = new Set(['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed', 'sit_down', 'stand_up']);
+    const shouldGroundFeet = sp.ik?.groundFeet !== false && !isSeated && !isWalking && !nonGroundedActions.has(action);
+    if (shouldGroundFeet) {
+      groundVrmFeet(THREE, actor, { floorY: sp.pos?.[1] ?? 0 });
     }
     if (sp.report) {
       if (!HELD_REPORTS.has(sp.id)) HELD_REPORTS.set(sp.id, createPaperReport());
@@ -1244,12 +1754,30 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
 
   const cutChanged = cut.id !== LAST_CUT_ID;
+  const nonSequential = LAST_EVAL_FRAME_IDX === null || frameIdx !== LAST_EVAL_FRAME_IDX + 1;
   LAST_CUT_ID = cut.id;
+  LAST_EVAL_FRAME_IDX = frameIdx;
   for (const { actor } of activeActors) {
-    actor.vrm.update((1 / fps) * speedEnv.speedScale);
-    if (cutChanged) actor.vrm.springBoneManager?.reset();
+    if (cutChanged || nonSequential) {
+      actor.vrm.springBoneManager?.reset();
+      actor.vrm.update(1 / 60);
+      actor.vrm.update(1 / 60);
+    } else {
+      actor.vrm.update((1 / fps) * speedEnv.speedScale);
+    }
     actor.vrm.scene.updateMatrixWorld(true);
   }
+
+  // Final post-update held-prop lock so props stay glued to the finalized skinned palm mesh
+  for (const sync of pendingHeldPropSyncs) {
+    if (sync.kind === 'lock') {
+      lockPropToVrmHand(THREE, sync.actor, sync.hand, sync.pm, { offset: sync.offset, rotOffset: sync.rotOffset });
+    } else {
+      attachHeldPropToHand(sync.actor, sync.pm, sync.hand, sync.offset);
+      if (sync.release) evaluatePropRelease(sync.pm, sync.pm.position.clone(), sync.release, tSec);
+    }
+  }
+  inst.scene.updateMatrixWorld(true);
 
   return { inst, cut, tSec, lipStats, activeActors, activeCamSpec };
 }
@@ -1518,69 +2046,210 @@ window.renderEpisodeBoard = function () {
   }
 
   const qaResults = [];
+  const tileMeta = [];
   const axisSnapshots = [];
   const blockingSnapshots = [];
+  const structuredDiagnostics = [];
+
+  const pushUniqueIssue = (qaObj, iss, cutId, tSec) => {
+    if (!iss) return;
+    const key = `${iss.code}|${iss.severity}|${iss.detail || ''}`;
+    if (!qaObj._seen) qaObj._seen = new Set();
+    if (qaObj._seen.has(key)) return;
+    qaObj._seen.add(key);
+    qaObj.issues.push(iss);
+    if (iss.severity === 'error') qaObj.ok = false;
+    structuredDiagnostics.push({
+      code: iss.code,
+      severity: iss.severity || 'warning',
+      cutId,
+      tSec: Number((tSec ?? 0).toFixed(3)),
+      detail: iss.detail || '',
+      ...(iss.evidence ? { evidence: iss.evidence } : {}),
+    });
+  };
+
   cuts.forEach((cut, idx) => {
+    const cutDur = Math.max(1e-3, cut.endSec - cut.startSec);
     const midSec = (cut.startSec + cut.endSec) * 0.5;
     const midFrame = Math.min(totalFrames - 1, Math.round(midSec * fps));
-    const { inst } = renderFrameToOutCanvas(midFrame);
 
-    let qa = { ok: true, issues: [] };
+    let qa = { ok: true, issues: [], _seen: new Set() };
     let sightlineSummary = null;
     if ((cut.actors || []).length === 0 && cut.subject !== 'insert2d' && !cut.overlay) {
-      qa.issues.push({ code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors and is not an insert2d/overlay' });
-      qa.ok = false;
+      pushUniqueIssue(qa, { code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors and is not an insert2d/overlay' }, cut.id, midSec);
     }
+
     const subjectId = cut.subject === 'insert2d'
       ? null
       : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
+
+    // Multi-frame geometric QA across [10%, 50%, 90%] + beat times (catches start jumps, progressive occlusion, desk clipping)
+    const beatOffsets = [];
+    for (const a of (cut.actors || [])) {
+      for (const b of (a.beats || [])) {
+        const bt = resolveBeatTime(b, cut.startSec);
+        if (bt > cut.startSec && bt < cut.endSec) beatOffsets.push(Math.min(cut.endSec - 0.04, bt + 0.12));
+      }
+    }
+    const sampleTimes = [...new Set([
+      cut.startSec + cutDur * 0.08,
+      cut.startSec + cutDur * 0.25,
+      midSec,
+      cut.startSec + cutDur * 0.78,
+      cut.startSec + cutDur * 0.92,
+      ...beatOffsets,
+    ])].sort((a, b) => a - b);
+
+    const allowedCutTimes = (cut.camera?.beats || [])
+      .filter((b) => b.cut === true)
+      .map((b) => resolveBeatTime(b, cut.startSec));
+    const camTrack = [];
+    let worstSightline = null;
+    const mechanics = { ikGaps: [], footGaps: [], footSlides: [], penetrations: [], overlaps: [] };
+
+    for (const sSec of sampleTimes) {
+      const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(sSec * fps)));
+      const evalRes = evaluateEpisodeAtFrame(fIdx);
+      const { inst: evInst, activeActors: evActors, activeCamSpec: evCam } = evalRes;
+      const camPosArr = camera.position.toArray();
+      camTrack.push({ tSec: sSec, frame: fIdx, pos: camPosArr });
+
+      // Runtime diagnostics (missing props/gestures)
+      for (const rd of (window.__RUNTIME_DIAGNOSTICS__ || [])) {
+        pushUniqueIssue(qa, rd, cut.id, sSec);
+      }
+
+      // Camera-furniture collision check
+      const camFurn = auditCameraFurnitureCollision(camPosArr, evInst.data?.items || []);
+      for (const iss of camFurn.issues) pushUniqueIssue(qa, iss, cut.id, sSec);
+
+      // Camera-actor collision check (non-POV)
+      const isPov = (evCam?.cam || cut.camera?.cam) === 'pov';
+      if (!isPov) {
+        const otherActorInfos = evActors
+          .filter(({ actor }) => actor.id !== subjectId)
+          .map(({ actor }) => ({ id: actor.id, pos: actor.vrm.scene.position.toArray(), heightM: actor.heightM || 1.65 }));
+        const camActorCol = auditCameraActorCollision(camPosArr, otherActorInfos);
+        for (const iss of camActorCol.issues) pushUniqueIssue(qa, iss, cut.id, sSec);
+      }
+
+      // Sightline occlusion including foreground actors
+      if (subjectId && ACTORS[subjectId]) {
+        const isOts = (evCam?.cam || cut.camera?.cam) === 'ots';
+        const otsOverId = isOts
+          ? (evCam?.over || cut.camera?.over || evActors.find(({ actor }) => actor.id !== subjectId)?.actor?.id || null)
+          : null;
+        const otherAabbs = evActors
+          .filter(({ actor }) => actor.id !== subjectId)
+          .map(({ actor }) => buildActorOccluderAabb({
+            id: actor.id,
+            pos: actor.vrm.scene.position.toArray(),
+            heightM: actor.heightM || 1.65,
+          }));
+        const heldPropIds = new Set(
+          evActors.map(({ sp }) => sp?.holdPropId).filter(Boolean)
+        );
+        const filteredOccluders = (evInst.occluders || []).filter(
+          (o) => !heldPropIds.has(o?.userData?.propId)
+        );
+        const pts = extractActorSamplePoints(THREE, ACTORS[subjectId]);
+        const sightline = measureOcclusionThree(THREE, camera, pts, filteredOccluders, { extraAabbs: otherAabbs });
+        if (!worstSightline || sightline.occludedShare > worstSightline.occludedShare || (sightline.headBlocked && !worstSightline.headBlocked)) {
+          worstSightline = sightline;
+        }
+        for (const iss of sightline.issues) {
+          // For intentional OTS over-shoulder framing, allow non-head warning-level (25%-49%) shoulder overlap from the over-actor
+          if (isOts && otsOverId && iss.code === 'SUBJECT_OCCLUDED' && iss.severity === 'warning' && iss.detail?.includes(`actor:${otsOverId}`)) {
+            continue;
+          }
+          pushUniqueIssue(qa, { ...iss, evidence: { tSec: Number(sSec.toFixed(2)), occludedShare: sightline.occludedShare, blockers: sightline.blockers } }, cut.id, sSec);
+        }
+      }
+    }
+
+    // Check intra-cut camera teleport jumps
+    const jumpCheck = auditCameraTeleportJump(camTrack, { allowedCutTimes });
+    for (const iss of jumpCheck.issues) pushUniqueIssue(qa, iss, cut.id, midSec);
+
+    // Check foot sliding on cuts with walking actions
+    const walkingActorIds = (cut.actors || [])
+      .filter((a) =>
+        ['walk_to', 'walk_line', 'walk_navmesh'].includes(a.action || '') ||
+        Boolean(a.walkTo) ||
+        (a.beats || []).some((b) => ['walk_to', 'walk_line', 'walk_navmesh'].includes(b.action || '') || Boolean(b.walkTo))
+      )
+      .map((a) => a.id);
+    if (walkingActorIds.length) {
+      // Sample strictly inside [cut.startSec + 0.02, cut.endSec - 0.04] at ~15 Hz so we never step into the next cut
+      const slideStart = cut.startSec + Math.min(0.02, cutDur * 0.05);
+      const slideEnd = Math.max(slideStart + 0.02, cut.endSec - Math.min(0.04, cutDur * 0.05));
+      const slideSpan = Math.max(0.02, slideEnd - slideStart);
+      const slideSteps = Math.max(12, Math.min(48, Math.ceil(slideSpan * 15)));
+      const samplesByActor = new Map(walkingActorIds.map((id) => [id, []]));
+      for (let si = 0; si < slideSteps; si++) {
+        const sSec = slideStart + slideSpan * (si / Math.max(1, slideSteps - 1));
+        const fIdx = Math.min(totalFrames - 1, Math.max(0, Math.round(sSec * fps)));
+        evaluateEpisodeAtFrame(fIdx);
+        for (const aid of walkingActorIds) {
+          const actor = ACTORS[aid];
+          const hum = actor?.vrm?.humanoid;
+          if (!hum) continue;
+          const lf = hum.getRawBoneNode?.('leftFoot') || hum.getNormalizedBoneNode('leftFoot');
+          const rf = hum.getRawBoneNode?.('rightFoot') || hum.getNormalizedBoneNode('rightFoot');
+          if (!lf || !rf) continue;
+          samplesByActor.get(aid).push({
+            tSec: sSec,
+            left: lf.getWorldPosition(new THREE.Vector3()).toArray(),
+            right: rf.getWorldPosition(new THREE.Vector3()).toArray(),
+          });
+        }
+      }
+      for (const [aid, samples] of samplesByActor.entries()) {
+        const slideRes = auditFootSliding(samples, { actorId: aid, floorY: 0 });
+        mechanics.footSlides.push({ actorId: aid, maxSlideM: slideRes.maxSlideM, worstFoot: slideRes.worstFoot });
+        for (const iss of slideRes.issues) pushUniqueIssue(qa, iss, cut.id, midSec);
+      }
+    }
+
+    // Render visual board thumbnail at midpoint and run framing/lighting/mechanics checks
+    const { inst } = renderFrameToOutCanvas(midFrame);
     if (subjectId && ACTORS[subjectId]) {
-      qa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[subjectId], true)], {
+      const kimodoQa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[subjectId], true)], {
         occluderRoots: inst.occluders,
         minCharacterHeightFrac: 0.14,
         minFacingDot: -0.35,
       });
+      for (const iss of (kimodoQa.issues || [])) pushUniqueIssue(qa, iss, cut.id, midSec);
       const headTop = getHeadWorld(ACTORS[subjectId]).add(new THREE.Vector3(0, 0.18, 0));
       const ndc = headTop.project(camera);
       if (ndc.y > 0.94 || ndc.y < -0.95) {
-        qa.issues.push({ code: 'HEAD_CROPPED', severity: 'error' });
-        qa.ok = false;
+        pushUniqueIssue(qa, { code: 'HEAD_CROPPED', severity: 'error', detail: `head ndc.y=${ndc.y.toFixed(2)}` }, cut.id, midSec);
       }
-      const pts = extractActorSamplePoints(THREE, ACTORS[subjectId]);
-      const sightline = measureOcclusionThree(THREE, camera, pts, inst.occluders || []);
-      sightlineSummary = {
-        occludedShare: sightline.occludedShare,
-        headBlocked: sightline.headBlocked,
-        blockers: sightline.blockers,
-      };
-      for (const iss of sightline.issues) {
-        qa.issues.push(iss);
-        if (iss.severity === 'error') qa.ok = false;
-      }
+      sightlineSummary = worstSightline
+        ? {
+            occludedShare: worstSightline.occludedShare,
+            headBlocked: worstSightline.headBlocked,
+            blockers: worstSightline.blockers,
+          }
+        : null;
     }
 
     const { stats: lightingStats, diag: lightingDiag } = probeOutCanvasLighting(cut, camera);
-    for (const iss of lightingDiag.issues) {
-      qa.issues.push(iss);
-      if (iss.severity === 'error') qa.ok = false;
-    }
+    for (const iss of lightingDiag.issues) pushUniqueIssue(qa, iss, cut.id, midSec);
 
     // Wave-3 Mechanical QA (IK reach, foot support gap, actor-furniture penetration, actor-actor overlap)
-    const mechanics = { ikGaps: [], footGaps: [], penetrations: [], overlaps: [] };
     for (const ikRep of (window.__LAST_IK_REPORTS__ || [])) {
       const rCheck = auditReachError(ikRep.endWorld, ikRep.targetPos, { label: `${ikRep.actorId}.${ikRep.limb}` });
       mechanics.ikGaps.push({ actorId: ikRep.actorId, limb: ikRep.limb, gapM: rCheck.gapM });
-      if (rCheck.issue) {
-        qa.issues.push(rCheck.issue);
-        if (rCheck.issue.severity === 'error') qa.ok = false;
-      }
+      if (rCheck.issue) pushUniqueIssue(qa, rCheck.issue, cut.id, midSec);
     }
     for (const aSpec of (cut.actors || [])) {
       const actor = ACTORS[aSpec.id];
       if (!actor?.vrm?.scene) continue;
       actor.vrm.scene.updateMatrixWorld(true);
       const act = aSpec.action || 'stand';
-      const skipFeet = ['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed'].includes(act);
+      const skipFeet = ['seat', 'phone', 'floor', 'lie', 'kneel', 'sit_chair', 'sit_floor', 'lie_bed', 'sit_down', 'stand_up'].includes(act);
       const lFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('leftFoot');
       const rFoot = actor.vrm.humanoid?.getNormalizedBoneNode?.('rightFoot');
       if (lFoot && rFoot) {
@@ -1592,10 +2261,7 @@ window.renderEpisodeBoard = function () {
           actorId: aSpec.id,
         });
         mechanics.footGaps.push({ actorId: aSpec.id, minGapM: fCheck.minGapM });
-        if (fCheck.issue) {
-          qa.issues.push(fCheck.issue);
-          if (fCheck.issue.severity === 'error') qa.ok = false;
-        }
+        if (fCheck.issue) pushUniqueIssue(qa, fCheck.issue, cut.id, midSec);
       }
       const ignoreIds = [];
       if (aSpec.seatItem) ignoreIds.push(aSpec.seatItem);
@@ -1617,10 +2283,7 @@ window.renderEpisodeBoard = function () {
         actorId: aSpec.id,
       });
       for (const pen of pCheck.penetrations) mechanics.penetrations.push({ actorId: aSpec.id, ...pen });
-      for (const iss of pCheck.issues) {
-        qa.issues.push(iss);
-        if (iss.severity === 'error') qa.ok = false;
-      }
+      for (const iss of pCheck.issues) pushUniqueIssue(qa, iss, cut.id, midSec);
     }
     const overlapCheck = auditActorOverlap(
       (cut.actors || [])
@@ -1628,10 +2291,7 @@ window.renderEpisodeBoard = function () {
         .map((a) => ({ id: a.id, pos: ACTORS[a.id].vrm.scene.position.toArray() }))
     );
     mechanics.overlaps.push(...overlapCheck.overlaps);
-    for (const iss of overlapCheck.issues) {
-      qa.issues.push(iss);
-      if (iss.severity === 'error') qa.ok = false;
-    }
+    for (const iss of overlapCheck.issues) pushUniqueIssue(qa, iss, cut.id, midSec);
 
     axisSnapshots.push({
       cutId: cut.id,
@@ -1678,28 +2338,55 @@ window.renderEpisodeBoard = function () {
     const row = Math.floor(idx / cols);
     const x = pad + col * (cw + gap);
     const y = hh + row * (lh + ch + gap);
+    ctx.drawImage(outCanvas, x, y + lh, cw, ch);
+    tileMeta.push({ cut, idx, x, y });
+  });
+
+  const axisReport = auditAxisContinuity(axisSnapshots);
+  // Propagate blocking AXIS_JUMP_180 errors onto affected cut verdicts, fixHints & structured diagnostics
+  for (const j of (axisReport.jumps || [])) {
+    const cutQa = qaResults.find((r) => r.id === j.cutId);
+    const detail = `${j.prevCutId}->${j.cutId} crossed 180° axis (${j.fromSide}->${j.toSide})`;
+    const builtHint = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId });
+    const hintLine = builtHint ? `[${j.cutId}] ${builtHint.code}: ${builtHint.hint}` : null;
+    if (cutQa) {
+      cutQa.issues.push(`AXIS_JUMP_180:error (${detail})`);
+      cutQa.ok = false;
+      if (hintLine && !cutQa.fixHints.includes(hintLine)) cutQa.fixHints.push(hintLine);
+    }
+    structuredDiagnostics.push({
+      code: 'AXIS_JUMP_180',
+      severity: 'error',
+      cutId: j.cutId,
+      detail,
+      evidence: j,
+    });
+  }
+
+  // Paint cut labels, borders, and QA badges AFTER axis propagation so board.png always matches qa_summary.json
+  for (const { cut, idx, x, y } of tileMeta) {
+    const cutQa = qaResults[idx];
+    const errorsCount = (cutQa.issues || []).filter((s) => !/:warning\b/.test(s)).length;
+    const warningsCount = cutQa.warningsCount || 0;
 
     ctx.font = 'bold 14px sans-serif';
-    ctx.fillStyle = !qa.ok ? '#F59E0B' : (warningsCount ? '#FACC15' : '#4CE09A');
+    ctx.fillStyle = !cutQa.ok ? '#F59E0B' : (warningsCount ? '#FACC15' : '#4CE09A');
     ctx.fillText(String(cut.label || cut.id).slice(0, 52), x, y + 24);
-    ctx.drawImage(outCanvas, x, y + lh, cw, ch);
-    ctx.strokeStyle = !qa.ok ? '#F59E0B' : (warningsCount ? '#EAB308' : '#22C55E');
+    ctx.strokeStyle = !cutQa.ok ? '#F59E0B' : (warningsCount ? '#EAB308' : '#22C55E');
     ctx.lineWidth = 3;
     ctx.strokeRect(x, y + lh, cw, ch);
 
-    ctx.fillStyle = !qa.ok
+    ctx.fillStyle = !cutQa.ok
       ? 'rgba(180, 83, 9, 0.9)'
       : (warningsCount ? 'rgba(161, 98, 7, 0.9)' : 'rgba(22, 101, 52, 0.9)');
     ctx.fillRect(x + 8, y + lh + 8, 142, 26);
     ctx.font = 'bold 13px monospace';
     ctx.fillStyle = '#FFFFFF';
-    const badgeTxt = !qa.ok
-      ? `QA: ${errorsCount} err`
+    const badgeTxt = !cutQa.ok
+      ? `QA: ${Math.max(1, errorsCount)} err`
       : (warningsCount ? `QA: ${warningsCount} warn` : 'QA: PASS');
     ctx.fillText(badgeTxt, x + 16, y + lh + 26);
-  });
-
-  const axisReport = auditAxisContinuity(axisSnapshots);
+  }
   const axisHints = (axisReport.jumps || []).map((j) => {
     const built = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId });
     return built ? `[${j.cutId}] ${built.code}: ${built.hint}` : null;
@@ -1718,6 +2405,7 @@ window.renderEpisodeBoard = function () {
     authorizedDialogueFrames,
     lastPhoneSolve: window.__LAST_PHONE_SOLVE__ || null,
     axisJumps: axisReport.jumps,
+    diagnostics: structuredDiagnostics,
     fixHints: allFixHints,
     cuts: qaResults,
   };
@@ -1964,6 +2652,7 @@ async function init() {
   for (const [roomName, roomData] of Object.entries(SCENES_DATA)) {
     ROOMS[roomName] = buildRoomInstance(roomData);
   }
+  buildEpisodeAxisLockMap(EPISODE, SCENES_DATA);
 
   // Collect unique gestures referenced in cuts, actor beats, and phoneScene PiP overlays
   const gestureSet = new Set();

@@ -145,3 +145,100 @@ export function auditActorOverlap(actorsList = [], { minWarnM = 0.42, minErrM = 
     issues,
   };
 }
+
+/**
+ * Audit horizontal foot sliding during grounded stance windows across consecutive frames.
+ * footSamples: [{ tSec, left: [x,y,z], right: [x,y,z] }]
+ */
+export function auditFootSliding(
+  footSamples = [],
+  {
+    actorId = 'actor',
+    floorY = 0,
+    soleOffset = 0.085,
+    stanceBandM = 0.055,
+    warnSlideM = 0.075,
+    errSlideM = 0.145,
+  } = {}
+) {
+  if (!Array.isArray(footSamples) || footSamples.length < 2) {
+    return { ok: true, maxSlideM: 0, worstFoot: null, worstWindow: null, issues: [] };
+  }
+  const stanceCeilingY = floorY + soleOffset + stanceBandM;
+  let maxSlideM = 0;
+  let worstFoot = null;
+  let worstWindow = null;
+
+  for (const foot of ['left', 'right']) {
+    let anchorPos = null;
+    let windowStartSec = null;
+    let windowMaxSlide = 0;
+    let windowEndSec = null;
+
+    const flushWindow = () => {
+      if (anchorPos && windowMaxSlide > maxSlideM) {
+        maxSlideM = windowMaxSlide;
+        worstFoot = foot;
+        worstWindow = {
+          startSec: round(windowStartSec ?? 0, 3),
+          endSec: round(windowEndSec ?? windowStartSec ?? 0, 3),
+          slideM: round(windowMaxSlide, 3),
+        };
+      }
+      anchorPos = null;
+      windowStartSec = null;
+      windowMaxSlide = 0;
+      windowEndSec = null;
+    };
+
+    for (const sample of footSamples) {
+      const p = sample?.[foot];
+      if (!Array.isArray(p) || p.length < 3 || !p.every(Number.isFinite)) {
+        flushWindow();
+        continue;
+      }
+      if (p[1] <= stanceCeilingY) {
+        if (!anchorPos) {
+          anchorPos = [p[0], p[2]];
+          windowStartSec = sample.tSec ?? 0;
+          windowEndSec = windowStartSec;
+          windowMaxSlide = 0;
+        } else {
+          const d = Math.hypot(p[0] - anchorPos[0], p[2] - anchorPos[1]);
+          if (d > windowMaxSlide) windowMaxSlide = d;
+          windowEndSec = sample.tSec ?? windowEndSec;
+        }
+      } else {
+        flushWindow();
+      }
+    }
+    flushWindow();
+  }
+
+  maxSlideM = round(maxSlideM, 3);
+  const issues = [];
+  if (maxSlideM > errSlideM) {
+    issues.push({
+      code: 'FOOT_SLIDING',
+      severity: 'error',
+      actorId,
+      detail: `${actorId} ${worstFoot} foot slid ${Math.round(maxSlideM * 100)}cm while planted`,
+      evidence: { actorId, worstFoot, maxSlideM, worstWindow },
+    });
+  } else if (maxSlideM > warnSlideM) {
+    issues.push({
+      code: 'FOOT_SLIDING',
+      severity: 'warning',
+      actorId,
+      detail: `${actorId} ${worstFoot} foot slid ${Math.round(maxSlideM * 100)}cm while planted`,
+      evidence: { actorId, worstFoot, maxSlideM, worstWindow },
+    });
+  }
+  return {
+    ok: !issues.some((i) => i.severity === 'error'),
+    maxSlideM,
+    worstFoot,
+    worstWindow,
+    issues,
+  };
+}

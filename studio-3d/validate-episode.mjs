@@ -3,8 +3,15 @@ import { handoverTrack } from './src/handover-track.js';
 import { findNavRoute } from './src/nav-route.js';
 import { validateSpeedEnvelope } from './src/speed-envelope.js';
 import { LIGHTING_PRESETS } from './src/cinema-lighting.js';
+import { validatePropRecipe } from './src/prop-recipe.js';
 
 const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
+const VALID_PIECE_KINDS = new Set([
+  'report', 'card', 'sign', 'counter', 'kettle', 'hospitalBed',
+  'shelf', 'food', 'glass', 'river', 'tree', 'recipe',
+]);
+const VALID_POSTURES = new Set(['upright', 'neutral', 'bend_inspect', 'look_under', 'lean_forward', 'slouch']);
+const VALID_HOLD_POSES = new Set(['carry', 'present', 'offer', 'eat_bite', 'inspect', 'none']);
 
 function routePoint(input, room, context) {
   if (Array.isArray(input) && input.length === 2 && input.every(Number.isFinite)) return input;
@@ -93,8 +100,29 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     if (cut.lighting !== undefined && !VALID_LIGHTING.has(String(cut.lighting))) {
       throw new Error(`${context}: unknown lighting "${cut.lighting}" (valid: ${[...VALID_LIGHTING].join(', ')})`);
     }
-    const pieces = new Set((cut.pieces || []).map((p) => p.id));
+    const pieces = new Set();
+    for (const p of (cut.pieces || [])) {
+      if (!p || typeof p !== 'object' || !p.id) {
+        throw new Error(`${context}: every cut.pieces entry must have a valid id`);
+      }
+      const isRecipePiece = p.kind === 'recipe' || p.asset === 'prop_recipe' || Boolean(p.recipe) || Boolean(p.preset);
+      if (isRecipePiece) {
+        const targetRec = p.recipe || p.params || (p.preset ? p : null);
+        if (!targetRec) throw new Error(`${context}: piece "${p.id}" requires recipe or preset`);
+        validatePropRecipe(targetRec);
+      } else if (!VALID_PIECE_KINDS.has(p.kind)) {
+        throw new Error(`${context}: piece "${p.id}" has invalid kind "${p.kind}" (valid: ${[...VALID_PIECE_KINDS].join(', ')} or preset/recipe)`);
+      }
+      pieces.add(p.id);
+    }
     const roomProps = new Set((scenes[cut.room].items || []).map((p) => p.id));
+    if (Array.isArray(cut.requiredProps)) {
+      for (const pid of cut.requiredProps) {
+        if (!roomProps.has(pid) && !pieces.has(pid)) {
+          throw new Error(`${context}: requiredProp "${pid}" not found in room "${cut.room}" items or cut.pieces`);
+        }
+      }
+    }
     const checkMotion = (motion) => {
       validateBeat(motion, context, words, cut);
       if (motion.pos !== undefined) {
@@ -105,10 +133,19 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       if (motion.yaw !== undefined && !Number.isFinite(Number(motion.yaw))) {
         throw new Error(`${context}: actor yaw must be a number in radians (e.g. 0, 0.6, -0.6, 3.14), or use faceActor (got ${JSON.stringify(motion.yaw)})`);
       }
+      if (motion.posture !== undefined && !VALID_POSTURES.has(motion.posture)) {
+        throw new Error(`${context}: unknown posture "${motion.posture}" (valid: ${[...VALID_POSTURES].join(', ')})`);
+      }
+      if (motion.holdPose !== undefined && !VALID_HOLD_POSES.has(motion.holdPose)) {
+        throw new Error(`${context}: unknown holdPose "${motion.holdPose}" (valid: ${[...VALID_HOLD_POSES].join(', ')})`);
+      }
       if (motion.gesture && !gestureAsset(motion.gesture)) throw new Error(`${context}: unknown gesture "${motion.gesture}"`);
       if (motion.heldPiece && !pieces.has(motion.heldPiece.id)) throw new Error(`${context}: unknown piece "${motion.heldPiece.id}"`);
-      for (const key of ['holdPropId', 'seatItem']) {
-        if (motion[key] && !roomProps.has(motion[key])) throw new Error(`${context}: unknown room item "${motion[key]}"`);
+      if (motion.holdPropId && !roomProps.has(motion.holdPropId) && !pieces.has(motion.holdPropId)) {
+        throw new Error(`${context}: unknown holdPropId "${motion.holdPropId}" (not in room items or cut.pieces)`);
+      }
+      if (motion.seatItem && !roomProps.has(motion.seatItem)) {
+        throw new Error(`${context}: unknown room item "${motion.seatItem}"`);
       }
       if (motion.ik !== undefined) {
         if (!motion.ik || typeof motion.ik !== 'object') throw new Error(`${context}: ik must be an object`);
@@ -121,12 +158,12 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
           if (!ls) continue;
           const tgt = ls.target ?? ls;
           const validVec = Array.isArray(tgt) && tgt.length === 3 && tgt.every(Number.isFinite);
-          const validProp = typeof tgt === 'string' && roomProps.has(tgt);
+          const validProp = typeof tgt === 'string' && (roomProps.has(tgt) || pieces.has(tgt));
           const validActor = tgt && typeof tgt === 'object' && !Array.isArray(tgt) && castIds.has(tgt.actor);
           if (!validVec && !validProp && !validActor) {
             throw new Error(`${context}: invalid ik.${limb} target`);
           }
-          if (ls.carryProp && !roomProps.has(ls.carryProp)) {
+          if (ls.carryProp && !roomProps.has(ls.carryProp) && !pieces.has(ls.carryProp)) {
             throw new Error(`${context}: unknown ik.${limb}.carryProp "${ls.carryProp}"`);
           }
         }
@@ -147,7 +184,14 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
           if (motion.gesture && !gestureAsset(motion.gesture)) throw new Error(`${context}: unknown gesture "${motion.gesture}"`);
         };
         validateMotion(actor);
-        if (index === 0) prepareWalkRoute(actor, actor, scenes[cut.room], context);
+        if (index === 0) {
+          prepareWalkRoute(actor, actor, scenes[cut.room], context);
+          const hasAnyWalkDest = Boolean(actor.walkTo || actor.route?.length) ||
+            (actor.beats || []).some((b) => Boolean(b.walkTo || b.route?.length));
+          if (actor.action === 'walk_to' && !hasAnyWalkDest) {
+            throw new Error(`${context}: actor "${actor.id}" has action "walk_to" without any walkTo destination or route`);
+          }
+        }
         let motion = actor;
         for (const beat of actor.beats || []) {
           validateMotion(beat);

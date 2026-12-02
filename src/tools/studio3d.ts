@@ -425,7 +425,7 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_list_gestures',
-    'List all available binary .vrma and Mixamo gestures in studio-3d/gestures/.',
+    'List all available binary .vrma and Mixamo gestures in studio-3d/gestures/ with lifecycle policy (loop vs oneshot_return/oneshot_hold).',
     { type: 'object', properties: {}, additionalProperties: false },
     { timeoutMs: 20_000, mutating: false },
   ),
@@ -540,12 +540,12 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_stage_shots',
-    'Validate staging cards BEFORE editing shots: concrete physical action verbs, varied cam/angle, and beatsCount >= 1 on cuts > 2.0s.',
+    'Validate staging cards BEFORE editing shots: concrete physical action verbs, varied cam/angle (blocks establishing overuse >50%), optional requiredProps/props list, and beatsCount >= 1 on cuts > 2.0s.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam, angle, durationSec, beatsCount, people: [{ who, does }] }].', items: { type: 'object' } },
+        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam, angle, durationSec, beatsCount, props?: string[], people: [{ who, does }] }].', items: { type: 'object' } },
       },
       required: ['slug', 'cards'],
       additionalProperties: false,
