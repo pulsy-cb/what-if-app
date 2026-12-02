@@ -39,6 +39,14 @@ export class ToolRegistry {
       .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
   }
 
+  /** Filtered schema list for a specialized sub-agent whitelist. */
+  schemasFor(allowedNames: Iterable<string>): OpenAIishToolSchema[] {
+    const allow = new Set(allowedNames);
+    return this.list()
+      .filter((t) => t.policy !== 'deny' && allow.has(t.name))
+      .map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }));
+  }
+
   /** Validate arguments, then run. Errors become a failed ToolResult instead of throwing at the agent loop. */
   async run(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {
     const tool = this.get(name);

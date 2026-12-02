@@ -1355,7 +1355,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
         seatHeight: sp.seatHeight ?? seat?.y ?? 0.44,
         forwardOffset: sp.forwardOffset ?? 0.05,
       });
-    } else if (action === 'seat' || action === 'phone' || (action === 'bend_inspect' && sp.seatItem)) {
+    } else if (action === 'seat' || (action === 'bend_inspect' && sp.seatItem) || (action === 'phone' && sp.seatItem)) {
       isSeated = true;
       const item = sp.seatItem ? inst.byId[sp.seatItem] : null;
       const seat = inst.data.sockets?.seats?.find((socket) => socket.id === sp.seatItem);
@@ -1386,7 +1386,27 @@ function evaluateEpisodeAtFrame(frameIdx) {
           durationSec: Math.max(1.2, animDur),
         });
         window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state };
-      } else if (action === 'bend_inspect') {
+      }
+    } else if (action === 'phone') {
+      const pos = sp.pos || [0, 0, 0];
+      const yaw = sp.yaw ?? 0;
+      setRelaxedStandingPose(actor, pos, yaw, animTSec);
+      rightArmBusy = true;
+      inst.scene.add(HAND_PHONE);
+      HAND_PHONE.visible = true;
+      const phoneAction = (sp.switchAtFrac !== undefined && u >= sp.switchAtFrac)
+        ? (sp.secondPhoneAction || 'text_view')
+        : (sp.phoneAction || 'call_ear');
+      const resPhone = solveCalibratedInteraction(actor, {
+        action: phoneAction,
+        mesh: HAND_PHONE,
+        yaw,
+        basePos: [pos[0], 0, pos[2]],
+        hand: sp.hand || 'right',
+        localT: warpedActionLocalT,
+        durationSec: Math.max(1.2, animDur),
+      });
+      window.__LAST_PHONE_SOLVE__ = { action: phoneAction, feasible: resPhone.feasible, state: resPhone.state }; else if (action === 'bend_inspect') {
         applyUpperBodyPosture(actor, 'bend_inspect', { isSeated: true, intensity: sp.postureIntensity ?? 1.0 });
       }
     } else {
@@ -1558,7 +1578,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     if (sp.eyes) applyEyeGaze(actor, sp.eyes);
 
     // Generic held prop (from room refs OR cut.pieces) with IK arm presentation + optional release
-    if (sp.holdPropId && !INTERACTION_ACTIONS.has(action)) {
+    if (sp.holdPropId && !INTERACTION_ACTIONS.has(action) && action !== 'phone') {
       const pm = resolveHoldPropMesh(sp.holdPropId);
       if (!pm) {
         window.__RUNTIME_DIAGNOSTICS__.push({

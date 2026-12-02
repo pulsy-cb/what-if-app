@@ -55,6 +55,22 @@ function sendJsonRpc(msg) {
   }
 }
 
+const parentReviewEnabled = process.env.WHATIF_3D_PARENT_REVIEW === '1';
+const parentReviews = new Map();
+let nextParentReview = 0;
+
+function requestParentReview(requestId, prompt, images) {
+  return new Promise((resolve, reject) => {
+    const id = `studio3d-review-${++nextParentReview}`;
+    const timer = setTimeout(() => {
+      parentReviews.delete(id);
+      reject(new Error('Project vision reviewer timed out'));
+    }, 190_000);
+    parentReviews.set(id, { resolve, reject, timer });
+    sendJsonRpc({ jsonrpc: '2.0', id, method: 'studio3d/reviewVision', params: { requestId, prompt, images } });
+  });
+}
+
 function readJsonSafe(filePath, fallback = null) {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -298,7 +314,7 @@ const TOOLS = [
   {
     name: 'studio3d_create_character',
     description:
-      'Generate a custom VRM 1.0 character via the local VRoid Character Studio API (:8787) with native MToon outline (Option 1) and no sunglasses by default, download it to data/characters/<id>.vrm, and register it in catalog.json.',
+      'Generate a custom VRM 1.0 character via the local VRoid Character Studio API (:8787) with schemaVersion 2 support (adult/elder craniofacial sculpt, procedural aging/wrinkles, 2D facial hair, humanProportions) and native MToon outline (Option 1), download it to data/characters/<id>.vrm, and register it in catalog.json.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -308,7 +324,7 @@ const TOOLS = [
         recipe: {
           type: 'object',
           description:
-            'JSON body forwarded to POST http://127.0.0.1:8787/api/characters (gender, proportions, skin, face, hair, outfit, morphs, style, and top-level makeup: { preset: "none"|"natural"|"kawaii"|"glam"|"gothic"|"sunkissed", blush, lipstick, eyeshadow, freckles, beautyMark, eyebrowTint, eyelashTint, eyelineTint }).',
+            'JSON body forwarded to POST http://127.0.0.1:8787/api/characters: schemaVersion (2), gender ("female"|"male"), proportions ({ genderWeight, bustWeight, heightScale, headScale, humanProportions: 0..100 }), skin, face ({ faceSet, iris, eyebrow, eyelash, eyeline, mouth, eyeTint, sculpt: { preset: "none"|"young_adult"|"adult"|"mature_adult"|"elder"|"custom", maturity, jawWidth, faceLength, chinProjection, cheekFullness, noseSize, eyeSize, browHeight }, aging: { preset: "none"|"subtle_adult"|"middle_aged"|"elder"|"custom", foreheadLines, glabellaLines, crowsFeet, underEyeCircles, nasolabialFolds, marionetteLines, cheekHollows, ageSpots, browGraying }, facialHair: { style: "none"|"stubble"|"short_beard"|"full_beard"|"goatee"|"van_dyke"|"mustache"|"sideburns"|"chinstrap", renderingMode: "texture2d", beardDensity, mustacheDensity } }), hair, outfit, morphs, style, and top-level makeup.',
         },
       },
       required: ['id', 'recipe'],
@@ -318,19 +334,55 @@ const TOOLS = [
   {
     name: 'studio3d_create_character_variant',
     description:
-      'Create an outfit, hairstyle, makeup, or morphology/weight/height variant of the SAME existing :8787 character (preserves face/identity while changing clothes, hair, makeup, or proportions/morphs).',
+      'Create an outfit, hairstyle, makeup, aging/facialHair/sculpt, or morphology/height variant of the SAME existing :8787 character (preserves face/identity while changing clothes, hair, makeup, aging, or proportions).',
     inputSchema: {
       type: 'object',
       properties: {
         baseId: { type: 'string', description: 'Existing character id in catalog.json (e.g. "maman_natalie").' },
-        variantId: { type: 'string', description: 'New variant id (e.g. "maman_natalie_soiree" or "lina_pyjama").' },
+        variantId: { type: 'string', description: 'New variant id (e.g. "maman_natalie_soiree" or "pere_mature").' },
         label: { type: 'string', description: 'Human-readable variant label.' },
         patch: {
           type: 'object',
-          description: 'Partial recipe patch (outfit, hair, top-level makeup, face, proportions: {heightScale, bodyWidth/genderWeight}, morphs).',
+          description: 'Partial recipe patch (outfit, hair, top-level makeup, face.sculpt, face.aging, face.facialHair, proportions: { heightScale, genderWeight, humanProportions }, morphs).',
         },
       },
       required: ['baseId', 'variantId', 'patch'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_update_cast',
+    description:
+      'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cast: {
+          type: 'array',
+          description: 'Array of { id, label?, vrmFile } entries.',
+          items: { type: 'object' },
+        },
+      },
+      required: ['slug', 'cast'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_set_sfx',
+    description:
+      'Set narrative SFX events on episode_meta.json (and episode_3d.json if present) using clip names from studio3d_list_sfx.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        sfx: {
+          type: 'array',
+          description: 'Array of { clip, atSec?, atWord?, vol? } events.',
+          items: { type: 'object' },
+        },
+      },
+      required: ['slug', 'sfx'],
       additionalProperties: false,
     },
   },
@@ -647,7 +699,7 @@ const TOOLS = [
   },
 ];
 
-async function handleTool(name, args = {}) {
+async function handleTool(name, args = {}, requestId) {
   if (name === 'studio3d_status') {
     const [vroidOk, nouveauOk, modalOk] = await Promise.all([
       fetchJson(`${VROID_API}/api/health`, {}, 3000).then(() => true).catch(() =>
@@ -845,6 +897,9 @@ async function handleTool(name, args = {}) {
     if (!CLEAN_SLUG_RE.test(id)) throw new Error(`Invalid character id: ${id}`);
     const recipe = { ...(args.recipe || {}) };
     delete recipe.outlineWidth;
+    if (recipe.schemaVersion === undefined && (recipe.face?.sculpt || recipe.face?.aging || recipe.face?.facialHair)) {
+      recipe.schemaVersion = 2;
+    }
     recipe.style = {
       outlineWidth: 1.0,
       shadeStrength: 1.05,
@@ -892,6 +947,8 @@ async function handleTool(name, args = {}) {
     const previewsDir = path.join(CHARS_DIR, 'previews');
     let previewFullPath = null;
     let previewPortraitPath = null;
+    let previewFacePath = null;
+    let previewFace34Path = null;
     try {
       fs.mkdirSync(previewsDir, { recursive: true });
       const rawFull = created.urls?.previewFull || `/api/characters/${charId}/preview_full.png`;
@@ -902,6 +959,16 @@ async function handleTool(name, args = {}) {
       const portBuf = await fetchBuffer(rawPort.startsWith('http') ? rawPort : `${VROID_API}${rawPort}`, 30000);
       previewPortraitPath = path.join(previewsDir, `${id}_portrait.png`);
       fs.writeFileSync(previewPortraitPath, portBuf);
+      try {
+        const faceBuf = await fetchBuffer(`${VROID_API}/api/characters/${charId}/preview_face.png`, 20000);
+        previewFacePath = path.join(previewsDir, `${id}_face.png`);
+        fs.writeFileSync(previewFacePath, faceBuf);
+      } catch {}
+      try {
+        const face34Buf = await fetchBuffer(`${VROID_API}/api/characters/${charId}/preview_face_34.png`, 20000);
+        previewFace34Path = path.join(previewsDir, `${id}_face_34.png`);
+        fs.writeFileSync(previewFace34Path, face34Buf);
+      } catch {}
     } catch {}
 
     const entry = {
@@ -915,6 +982,8 @@ async function handleTool(name, args = {}) {
       resolvedState: created.resolvedState || null,
       previewFullPath,
       previewPortraitPath,
+      previewFacePath,
+      previewFace34Path,
       description: args.description || `Generated via :8787 (${charId}), native MToon outline.`,
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== id), entry];
@@ -928,6 +997,8 @@ async function handleTool(name, args = {}) {
       sourceCharId: charId,
       previewFullPath,
       previewPortraitPath,
+      previewFacePath,
+      previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
       faceCustomizationWarnings: faceWarnings,
       apiResponse: created,
@@ -962,6 +1033,9 @@ async function handleTool(name, args = {}) {
     }
     const mergedRecipe = deepMerge(cleanBaseRecipe, args.patch || {});
     delete mergedRecipe.outlineWidth;
+    if (mergedRecipe.schemaVersion === undefined && (mergedRecipe.face?.sculpt || mergedRecipe.face?.aging || mergedRecipe.face?.facialHair)) {
+      mergedRecipe.schemaVersion = 2;
+    }
     mergedRecipe.style = {
       outlineWidth: 1.0,
       shadeStrength: 1.05,
@@ -984,6 +1058,8 @@ async function handleTool(name, args = {}) {
     const previewsDir = path.join(CHARS_DIR, 'previews');
     let previewFullPath = null;
     let previewPortraitPath = null;
+    let previewFacePath = null;
+    let previewFace34Path = null;
     try {
       fs.mkdirSync(previewsDir, { recursive: true });
       const rawFull = created.urls?.previewFull || `/api/characters/${charId}/preview_full.png`;
@@ -994,6 +1070,16 @@ async function handleTool(name, args = {}) {
       const portBuf = await fetchBuffer(rawPort.startsWith('http') ? rawPort : `${VROID_API}${rawPort}`, 30000);
       previewPortraitPath = path.join(previewsDir, `${variantId}_portrait.png`);
       fs.writeFileSync(previewPortraitPath, portBuf);
+      try {
+        const faceBuf = await fetchBuffer(`${VROID_API}/api/characters/${charId}/preview_face.png`, 20000);
+        previewFacePath = path.join(previewsDir, `${variantId}_face.png`);
+        fs.writeFileSync(previewFacePath, faceBuf);
+      } catch {}
+      try {
+        const face34Buf = await fetchBuffer(`${VROID_API}/api/characters/${charId}/preview_face_34.png`, 20000);
+        previewFace34Path = path.join(previewsDir, `${variantId}_face_34.png`);
+        fs.writeFileSync(previewFace34Path, face34Buf);
+      } catch {}
     } catch {}
 
     const entry = {
@@ -1008,6 +1094,8 @@ async function handleTool(name, args = {}) {
       resolvedState: created.resolvedState || null,
       previewFullPath,
       previewPortraitPath,
+      previewFacePath,
+      previewFace34Path,
       description: `Variant of ${baseId} via :8787 (${charId})`,
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== variantId), entry];
@@ -1022,8 +1110,80 @@ async function handleTool(name, args = {}) {
       sourceCharId: charId,
       previewFullPath,
       previewPortraitPath,
+      previewFacePath,
+      previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
     };
+  }
+
+  if (name === 'studio3d_update_cast') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    if (!fs.existsSync(epDir)) throw new Error(`Episode "${slug}" not found`);
+    const rawCast = Array.isArray(args.cast) ? args.cast : [];
+    if (!rawCast.length) throw new Error('cast array must be non-empty');
+    const seenIds = new Set();
+    const cleanCast = [];
+    for (const c of rawCast) {
+      const id = String(c?.id || '').trim();
+      const vf = normalizeVrmFile(c?.vrmFile || c?.vrm);
+      if (!id || !vf) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
+      if (seenIds.has(id)) throw new Error(`Duplicate cast id: ${id}`);
+      const vp = resolveInside(CHARS_DIR, vf);
+      if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) {
+        throw new Error(`VRM file not found: ${vf}`);
+      }
+      seenIds.add(id);
+      cleanCast.push({ id, label: c.label ? String(c.label) : id, vrmFile: vf });
+    }
+    const epMetaPath = path.join(epDir, 'episode_meta.json');
+    const epMeta = readJsonSafe(epMetaPath, { slug });
+    fs.writeFileSync(epMetaPath, JSON.stringify({ ...epMeta, slug, cast: cleanCast }, null, 2));
+    const epPath = path.join(epDir, 'episode_3d.json');
+    if (fs.existsSync(epPath)) {
+      const ep = readJsonSafe(epPath, null);
+      if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, cast: cleanCast }, null, 2));
+    }
+    return { ok: true, slug, cast: cleanCast };
+  }
+
+  if (name === 'studio3d_set_sfx') {
+    const slug = String(args.slug || '').trim().toLowerCase();
+    if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
+    const epDir = path.join(EPISODES_DIR, slug);
+    if (!fs.existsSync(epDir)) throw new Error(`Episode "${slug}" not found`);
+    const rawSfx = Array.isArray(args.sfx) ? args.sfx : [];
+    const words = readJsonSafe(path.join(epDir, 'words.json'), []);
+    const cleanSfx = rawSfx.map((ev, idx) => {
+      const clip = String(ev?.clip || '').trim();
+      if (!clip) throw new Error(`sfx[${idx}]: clip is required`);
+      let atSec = Number(ev?.atSec);
+      if (!Number.isFinite(atSec) && ev?.atWord !== undefined) {
+        const wi = Math.max(0, Math.min(words.length - 1, Math.trunc(Number(ev.atWord))));
+        atSec = Number(words[wi]?.s ?? 0);
+      }
+      if (!Number.isFinite(atSec) || atSec < 0) {
+        throw new Error(`sfx[${idx}]: valid atSec or atWord is required`);
+      }
+      const volRaw = ev?.vol !== undefined ? Number(ev.vol) : 0.35;
+      const vol = Math.max(0.02, Math.min(1.0, Number.isFinite(volRaw) ? volRaw : 0.35));
+      return {
+        clip,
+        atSec: +atSec.toFixed(3),
+        ...(ev?.atWord !== undefined ? { atWord: Math.trunc(Number(ev.atWord)) } : {}),
+        vol: +vol.toFixed(2),
+      };
+    });
+    const epMetaPath = path.join(epDir, 'episode_meta.json');
+    const epMeta = readJsonSafe(epMetaPath, { slug });
+    fs.writeFileSync(epMetaPath, JSON.stringify({ ...epMeta, slug, sfx: cleanSfx }, null, 2));
+    const epPath = path.join(epDir, 'episode_3d.json');
+    if (fs.existsSync(epPath)) {
+      const ep = readJsonSafe(epPath, null);
+      if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, sfx: cleanSfx }, null, 2));
+    }
+    return { ok: true, slug, count: cleanSfx.length, sfx: cleanSfx };
   }
 
   if (name === 'studio3d_list_gestures') {
@@ -1914,6 +2074,7 @@ async function handleTool(name, args = {}) {
 
     // Optional independent LLM Vision review (Gemini / OpenAI / Anthropic)
     let visionReviewUsed = false;
+    let reviewerUsed;
     let shotFeedback = [];
     function recordVisionReview(parsed) {
       if (typeof parsed?.pass !== 'boolean' || !Array.isArray(parsed.blocking) || !Array.isArray(parsed.warnings)) {
@@ -1987,6 +2148,7 @@ async function handleTool(name, args = {}) {
       })),
       deterministicQa,
       actionEvidence,
+      sfxCount: Array.isArray(ep.sfx) ? ep.sfx.length : 0,
     };
     const geminiKey = process.env.GEMINI_API_KEY || '';
     const openaiKey = process.env.WHATIF_REVIEW_API_KEY || process.env.OPENAI_API_KEY || '';
@@ -2015,7 +2177,17 @@ async function handleTool(name, args = {}) {
 
     const actionImage = hasActionSheet ? await encodeVisionImage(actionEvidencePath, 2048) : null;
 
-    if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
+    if (parentReviewEnabled) {
+      try {
+        const board = await encodeVisionImage(boardPath, 1280);
+        const images = [board, ...(actionImage ? [actionImage] : [])];
+        const review = await requestParentReview(requestId, buildVisionPrompt(), images.map(({ mimeType, data }) => ({ mime: mimeType, data })));
+        recordVisionReview(parseVisionJson(review.text));
+        reviewerUsed = { provider: review.provider, model: review.model };
+      } catch (error) {
+        warnings.push(`VISION_REVIEW_FAILED: ${String(error.message || error).slice(0, 180)}`);
+      }
+    } else if ((prefProvider === 'gemini' || (!prefProvider && geminiKey)) && geminiKey) {
       try {
         const boardImg = await encodeVisionImage(boardPath, 1280);
         const parts = [
@@ -2119,6 +2291,7 @@ async function handleTool(name, args = {}) {
       warnings,
       shotFeedback,
       visionReviewUsed,
+      ...(reviewerUsed ? { reviewer: reviewerUsed } : {}),
       inputHash,
       artifactHash,
       qaPassCount: qa.passCount,
@@ -2224,6 +2397,14 @@ async function handleJsonRpcMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   const { id, method, params } = msg;
   const isNotification = id === undefined || id === null;
+  if (!method && parentReviews.has(id)) {
+    const pending = parentReviews.get(id);
+    parentReviews.delete(id);
+    clearTimeout(pending.timer);
+    if (msg.error) pending.reject(new Error(msg.error.message));
+    else pending.resolve(msg.result);
+    return;
+  }
 
   try {
     if (method === 'initialize') {
@@ -2255,7 +2436,7 @@ async function handleJsonRpcMessage(msg) {
       const toolName = String(params?.name ?? '');
       const toolArgs = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       try {
-        const res = await handleTool(toolName, toolArgs);
+        const res = await handleTool(toolName, toolArgs, id);
         if (!isNotification) {
           sendJsonRpc({
             jsonrpc: '2.0',

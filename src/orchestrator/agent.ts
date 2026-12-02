@@ -11,6 +11,7 @@ import { activeEpisodeSlug, buildMessages, pipelineTodo, shotWordFrames, toolMes
 import { clearReviewBlock, extractReviewShotIds, formatReviewFeedback, giveUpReview, refusedUnchanged, reopenReview, reviewEpisodeBoard, reviewStageCards } from './reviewer.js';
 import { ReviewVerdictStore, withEpisodeLock } from './review-verdicts.js';
 import { pickImages } from './image-pick.js';
+import { runStudio3DCrew } from './studio3d-crew.js';
 
 export type AgentDeps = {
   db: Db;
@@ -59,6 +60,7 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
     verdictStore,
     roleSeparationEnforced: !config.allowSharedMcpReview,
     requireAuthoritativeReview: hasReviewer,
+    reviewProvider: deps.reviewProvider,
   };
 
   let provider: Provider;
@@ -122,6 +124,10 @@ export async function runTurn(deps: AgentDeps, threadId: string, signal: AbortSi
       /* reopening is a convenience: never a reason to fail the turn */
     }
     const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
+    if (is3DMode && process.env.WHATIF_3D_CREW !== '0') {
+      const handled = await runStudio3DCrew({ deps, threadId, ctx, provider, signal, finishTurn });
+      if (handled) return;
+    }
     let ranPipeline = false;
     let nudges = 0;
     let lastTodoKey = '';

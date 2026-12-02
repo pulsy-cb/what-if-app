@@ -144,6 +144,9 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       if (motion.holdPropId && !roomProps.has(motion.holdPropId) && !pieces.has(motion.holdPropId)) {
         throw new Error(`${context}: unknown holdPropId "${motion.holdPropId}" (not in room items or cut.pieces)`);
       }
+      if (motion.action === 'phone' && motion.holdPropId) {
+        throw new Error(`${context}: uses action "phone" (which already provides a calibrated handheld phone); remove holdPropId`);
+      }
       if (motion.seatItem && !roomProps.has(motion.seatItem)) {
         throw new Error(`${context}: unknown room item "${motion.seatItem}"`);
       }

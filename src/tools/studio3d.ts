@@ -1,12 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ImagePart, Provider } from '../orchestrator/providers/types.js';
 import type { Artifact, JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
 
 type PendingReq = {
   resolve: (val: any) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
+  reviewer?: Provider;
+  signal?: AbortSignal;
 };
 
 class Studio3DMcpClient {
@@ -38,6 +41,7 @@ class Studio3DMcpClient {
 
     const childEnv: NodeJS.ProcessEnv = {
       ...process.env,
+      WHATIF_3D_PARENT_REVIEW: '1',
       WHATIF_3D_REPO_ROOT: repoRoot,
       STUDIO3D_EPISODES_DIR: process.env.STUDIO3D_EPISODES_DIR || '/data/episodes-3d',
       STUDIO3D_CHARS_DIR: process.env.STUDIO3D_CHARS_DIR || '/data/characters',
@@ -70,6 +74,11 @@ class Studio3DMcpClient {
         try {
           msg = JSON.parse(line);
         } catch {
+          continue;
+        }
+        if (msg.method === 'studio3d/reviewVision') {
+          const pending = this.pending.get(msg.params?.requestId);
+          void this.reviewVision(child, msg, pending);
           continue;
         }
         if (msg.id !== undefined && this.pending.has(msg.id)) {
@@ -129,7 +138,36 @@ class Studio3DMcpClient {
     return this.initPromise;
   }
 
-  private sendRpc(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<any> {
+  private async reviewVision(child: ChildProcessWithoutNullStreams, msg: any, pending?: PendingReq): Promise<void> {
+    const { prompt, images } = msg.params || {};
+    const respond = (payload: object) => {
+      if (!child.killed && child.stdin.writable) child.stdin.write(JSON.stringify({
+        jsonrpc: '2.0', id: msg.id, ...payload,
+      }) + '\n');
+    };
+    try {
+      if (!pending?.reviewer || typeof prompt !== 'string' || !Array.isArray(images) || !images.length ||
+          !images.every((part: ImagePart) => typeof part?.data === 'string' && /^image\/(png|jpeg)$/.test(part.mime))) {
+        throw new Error('No eligible project vision reviewer or review images');
+      }
+      const result = await pending.reviewer.chat({
+        messages: [{ role: 'user', content: prompt, images }],
+        tools: [],
+        requireImages: true,
+        signal: AbortSignal.any([AbortSignal.timeout(180_000), ...(pending.signal ? [pending.signal] : [])]),
+      });
+      if (!result.text.trim()) throw new Error('The selected reviewer returned an empty verdict');
+      respond({ result: { text: result.text, provider: pending.reviewer.id, model: pending.reviewer.model } });
+    } catch (error) {
+      // Avoid copying upstream response bodies or credentials into the agent context.
+      const message = error instanceof Error && error.message === 'The selected reviewer must accept images'
+        ? error.message
+        : 'Project vision reviewer failed. Verify the selected model, credentials and image support.';
+      respond({ error: { code: -32000, message } });
+    }
+  }
+
+  private sendRpc(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, reviewer?: Provider): Promise<any> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         return reject(new Error(`studio-3d ${method} aborted`));
@@ -162,6 +200,8 @@ class Studio3DMcpClient {
           reject(e);
         },
         timer,
+        reviewer,
+        signal,
       });
       const line = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
       try {
@@ -175,9 +215,9 @@ class Studio3DMcpClient {
     });
   }
 
-  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 900_000, signal?: AbortSignal): Promise<any> {
+  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 900_000, signal?: AbortSignal, reviewer?: Provider): Promise<any> {
     await this.ensureStarted();
-    return this.sendRpc('tools/call', { name, arguments: args }, timeoutMs, signal);
+    return this.sendRpc('tools/call', { name, arguments: args }, timeoutMs, signal, reviewer);
   }
 
   close(): void {
@@ -219,7 +259,11 @@ function makeTool(
     async run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
       let res: any;
       try {
-        res = await mcpClient.callTool(name, args ?? {}, timeoutMs, ctx.signal);
+        const reviewer = name === 'studio3d_request_review' ? ctx.reviewProvider?.() : null;
+        if (name === 'studio3d_request_review' && (!reviewer || reviewer.id === 'mock')) {
+          return { ok: false, summary: 'Select an enabled vision reviewer for this project before requesting 3D review.' };
+        }
+        res = await mcpClient.callTool(name, args ?? {}, timeoutMs, ctx.signal, reviewer ?? undefined);
       } catch (err: any) {
         return { ok: false, summary: String(err?.message || err) };
       }
@@ -263,7 +307,7 @@ function makeTool(
       };
 
       if (parsed && typeof parsed === 'object' && ctx?.projectRoot) {
-        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'actionEvidencePath', 'blocking_map_path', 'blockingMapPath', 'previewFullPath', 'previewPortraitPath', 'inspect_path', 'inspectImagePath', 'imagePath'];
+        const imgKeys = ['board_path', 'boardPath', 'motion_strips_path', 'motionStripsPath', 'actionEvidencePath', 'blocking_map_path', 'blockingMapPath', 'previewFullPath', 'previewPortraitPath', 'previewFacePath', 'previewFace34Path', 'inspect_path', 'inspectImagePath', 'imagePath'];
         for (const k of imgKeys) {
           mirrorImageFile(parsed[k]);
         }
@@ -694,7 +738,35 @@ export const studio3dTools: Tool[] = [
       required: ['slug'],
       additionalProperties: false,
     },
-    { timeoutMs: 120_000, mutating: false },
+    { timeoutMs: 210_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_update_cast',
+    'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        cast: { type: 'array', items: { type: 'object' }, description: 'Array of { id, label?, vrmFile } entries.' },
+      },
+      required: ['slug', 'cast'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
+  ),
+  makeTool(
+    'studio3d_set_sfx',
+    'Set narrative SFX events on episode_meta.json (and episode_3d.json if present) using clip names from studio3d_list_sfx.',
+    {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Episode slug.' },
+        sfx: { type: 'array', items: { type: 'object' }, description: 'Array of { clip, atSec?, atWord?, vol? } events.' },
+      },
+      required: ['slug', 'sfx'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000 },
   ),
   makeTool(
     'studio3d_render_video',

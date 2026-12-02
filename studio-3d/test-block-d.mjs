@@ -382,4 +382,20 @@ test('Hardening: overlap QA, fromWord/fromSec, prop_recipe pieces, missing size 
   validateEpisodeTimeline(epWalk3d, { bedroom: room }, [{ w: 'Go', s: 0.1, e: 0.3 }], new Set(['pere']));
   assert.equal(epWalk3d.cuts[0].actors[0].beats[0].action, 'walk_to');
   assert.ok(epWalk3d.cuts[0].actors[0].beats[0].route.length >= 2);
+
+  // 10. Reject action: "phone" combined with holdPropId
+  assert.throws(
+    () => validateEpisodeTimeline({
+      durationSec: 2,
+      cuts: [{
+        id: 'C01',
+        startSec: 0,
+        endSec: 2,
+        room: 'bedroom',
+        pieces: [{ id: 'phone', asset: 'prop_recipe', preset: 'smartphone_glow', pos: [0, 1, 0] }],
+        actors: [{ id: 'pere', action: 'phone', holdPropId: 'phone' }],
+      }],
+    }, { bedroom: room }, [], new Set(['pere'])),
+    /remove holdPropId/
+  );
 });

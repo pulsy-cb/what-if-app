@@ -175,10 +175,10 @@ export function setRelaxedStandingPose(actor, worldPos, yawRad, tSec = 0) {
   const chest = h.getNormalizedBoneNode('chest');
 
   const breath = Math.sin(tSec * 2.2) * 0.016;
-  if (lUA) lUA.rotation.set(0.06, 0.04, -1.24);
-  if (rUA) rUA.rotation.set(0.06, -0.04, 1.24);
-  if (lLA) lLA.rotation.set(0.0, -0.18, -0.08);
-  if (rLA) rLA.rotation.set(0.0, 0.18, 0.08);
+  if (lUA) lUA.rotation.set(0.05, 0.04, -1.38);
+  if (rUA) rUA.rotation.set(0.07, -0.05, 1.38);
+  if (lLA) lLA.rotation.set(0.06, -0.22, -0.10);
+  if (rLA) rLA.rotation.set(0.08, 0.24, 0.10);
   if (spine) spine.rotation.x = breath;
   if (chest) chest.rotation.x = breath * 0.8;
 }
@@ -521,7 +521,8 @@ export function applyHeadLookAt(actor, targetWorldPos, weight = 0.75) {
   const localDir = toTarget.normalize().applyQuaternion(invRoot);
 
   const yaw = THREE.MathUtils.clamp(Math.atan2(localDir.x, Math.max(0.15, localDir.z)), -0.68, 0.68) * weight;
-  const pitch = THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(localDir.y, -0.7, 0.7)), -0.36, 0.36) * weight;
+  // Clamp downward pitch at -0.26 rad (~-15 deg) so bangs don't bury eyes on lookAt desk/laptop
+  const pitch = THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(localDir.y, -0.7, 0.7)), -0.26, 0.36) * weight;
 
   if (neck) {
     neck.rotation.y += yaw * 0.42;
