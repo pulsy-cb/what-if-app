@@ -81,3 +81,26 @@ test('handovers can use a cut piece and validate its presence', async () => {
   validate(cut);
   assert.throws(() => validate({ ...cut, pieces: [] }), /handover.propId/);
 });
+
+test('posed limb audit detects self-penetration and rotated furniture while allowing intended contact', async () => {
+  const { auditLimbCollisions } = await import('../studio-3d/src/limb-collision.js');
+  const bones = {
+    spine: [0, 0.9, 0],
+    chest: [0, 1.3, 0],
+    rightLowerArm: [0.35, 1.08, 0],
+    rightHand: [-0.3, 1.08, 0],
+    leftLowerArm: [-0.15, 1.08, -0.25],
+    leftHand: [-0.15, 1.08, 0.25],
+  };
+  const stool = {
+    id: 'stool', x: -0.15, y: 0.9, z: 0.1, rotY: Math.PI / 2,
+    localBounds: { minX: -0.3, maxX: 0.3, minY: 0, maxY: 0.35, minZ: -0.12, maxZ: 0.12 },
+  };
+  const audit = (pose, ignorePropIds = []) => auditLimbCollisions(pose, [stool], { actorId: 'nora', ignorePropIds });
+  const issues = audit(bones);
+  assert(issues.some(({ code, obstacle }) => code === 'LIMB_SELF_INTERSECTION' && obstacle === 'torso'));
+  assert(issues.some(({ code, obstacle }) => code === 'LIMB_SELF_INTERSECTION' && obstacle === 'right forearm'));
+  assert(issues.some(({ code, propId }) => code === 'LIMB_PROP_INTERSECTION' && propId === 'stool'));
+  assert(audit(bones, ['stool']).every(({ code }) => code === 'LIMB_SELF_INTERSECTION'));
+  assert.deepEqual(audit({ ...bones, rightLowerArm: [0.4, 1.4, 0], rightHand: [0.6, 1.4, 0], leftLowerArm: null }), []);
+});

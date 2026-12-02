@@ -623,10 +623,9 @@ export function applyBeatRecoil(actor, beatAgeSec, { intensity = 1.0, isSeated =
 }
 
 /**
- * Self-collision guard: prevents wrists/hands from clipping inside the torso/clothes
- * during gestures or custom poses (skipped only when allowCrossed=true).
+ * Self-collision guard: nudge unconstrained wrists and forearms away from the torso.
  */
-export function resolveArmTorsoSelfCollision(actor, { allowCrossed = false } = {}) {
+export function resolveArmTorsoSelfCollision(actor, { allowCrossed = false, skipLeft = false, skipRight = false } = {}) {
   if (allowCrossed) return 0;
   const h = actor.vrm.humanoid;
   actor.vrm.scene.updateMatrixWorld(true);
@@ -646,20 +645,41 @@ export function resolveArmTorsoSelfCollision(actor, { allowCrossed = false } = {
   for (let pass = 0; pass < 2; pass++) {
     let passFixes = 0;
     for (const side of ['left', 'right']) {
+      if (side === 'left' ? skipLeft : skipRight) continue;
       const hand = h.getNormalizedBoneNode(`${side}Hand`);
+      const forearm = h.getNormalizedBoneNode(`${side}LowerArm`);
       const uArm = h.getNormalizedBoneNode(`${side}UpperArm`);
       if (!hand || !uArm) continue;
-      const hw = new THREE.Vector3();
-      hand.getWorldPosition(hw);
-      const dx = hw.x - torsoCenter.x;
-      const dz = hw.z - torsoCenter.z;
-      const dy = Math.abs(hw.y - torsoCenter.y);
-      const distXZ = Math.hypot(dx, dz);
-      if (dy < 0.21 && distXZ < minR) {
-        const sgn = side === 'left' ? 1 : -1;
-        const depthFrac = Math.min(1, (minR - distXZ) / minR);
-        uArm.rotation.z += sgn * (0.09 + 0.12 * depthFrac);
-        uArm.rotation.x -= 0.05 * depthFrac;
+      const clearance = () => {
+        const wrist = hand.getWorldPosition(new THREE.Vector3());
+        const midpoint = forearm?.getWorldPosition(new THREE.Vector3()).lerp(wrist, 0.5);
+        const points = midpoint ? [wrist, midpoint] : [wrist];
+        return Math.min(...points
+          .filter((point) => Math.abs(point.y - torsoCenter.y) < 0.21)
+          .map((point) => Math.hypot(point.x - torsoCenter.x, point.z - torsoCenter.z)));
+      };
+      const distXZ = clearance();
+      if (distXZ >= minR) continue;
+      const direction = side === 'left' ? 1 : -1;
+      const depthFrac = Math.min(1, (minR - distXZ) / minR);
+      const oldX = uArm.rotation.x;
+      const oldZ = uArm.rotation.z;
+      let bestClearance = distXZ;
+      let bestX = oldX;
+      let bestZ = oldZ;
+      for (const sign of [direction, -direction]) {
+        uArm.rotation.x = oldX - 0.05 * depthFrac;
+        uArm.rotation.z = oldZ + sign * (0.09 + 0.12 * depthFrac);
+        const candidate = clearance();
+        if (candidate > bestClearance + 0.001) {
+          bestClearance = candidate;
+          bestX = uArm.rotation.x;
+          bestZ = uArm.rotation.z;
+        }
+      }
+      uArm.rotation.x = bestX;
+      uArm.rotation.z = bestZ;
+      if (bestClearance > distXZ) {
         passFixes++;
         fixes++;
       }

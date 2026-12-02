@@ -113,6 +113,12 @@ export function buildQaFixHint(issue, context = {}) {
     case 'FOOT_SINKING':
       hint = `Enable ik: { groundFeet: true }${actorRef} or align actor pos[1] with the floor elevation.`;
       break;
+    case 'LIMB_SELF_INTERSECTION':
+      hint = `At the reported time, change the arm gesture, elbow IK pole or stance${actorRef} to clear the named body part.`;
+      break;
+    case 'LIMB_PROP_INTERSECTION':
+      hint = `At the reported time, move the limb trajectory or actor${actorRef} clear of prop${propRef} while preserving intended contact.`;
+      break;
     case 'ACTOR_PROP_PENETRATION':
     case 'MECHANICS_FAIL':
     case 'MECHANICS_WARN':

@@ -126,3 +126,30 @@ test('validateEpisodeTimeline validates actor.ik and carryProp', () => {
   badKey.cuts[0].actors[0].ik.wings = {};
   assert.throws(() => validateEpisodeTimeline(badKey, scenes, [], castIds), /unknown ik key/);
 });
+
+test('self-collision guard clears a free forearm and preserves a constrained arm', async () => {
+  const { Group, Vector3 } = await import('three');
+  const { resolveArmTorsoSelfCollision } = await import('./src/vrm-actor.js');
+  const scene = new Group();
+  const add = (parent, x, y, z) => {
+    const node = new Group();
+    node.position.set(x, y, z);
+    parent.add(node);
+    return node;
+  };
+  const bones = {
+    spine: add(scene, 0, 0.9, 0),
+    chest: add(scene, 0, 1.3, 0),
+    leftUpperArm: add(scene, -0.5, 1.1, 0),
+  };
+  bones.leftLowerArm = add(bones.leftUpperArm, 0.25, 0, 0);
+  bones.leftHand = add(bones.leftLowerArm, 0.5, 0, 0);
+  const actor = { vrm: { scene, humanoid: { getNormalizedBoneNode: (name) => bones[name] } } };
+  const midpoint = () => bones.leftLowerArm.getWorldPosition(new Vector3())
+    .lerp(bones.leftHand.getWorldPosition(new Vector3()), 0.5);
+  assert.equal(resolveArmTorsoSelfCollision(actor, { skipLeft: true }), 0);
+  assert.equal(midpoint().z, 0);
+  assert(resolveArmTorsoSelfCollision(actor) > 0);
+  const corrected = midpoint();
+  assert(Math.hypot(corrected.x, corrected.z) > 0.01 || Math.abs(corrected.y - 1.12) > 0.21);
+});

@@ -4,6 +4,7 @@ import { buildRoomInstance, applyRoomLighting, applyCutPracticalLights, setRigPa
 import { createSetPiece } from './episode-set-pieces.js';
 import { handoverTrack } from './handover-track.js';
 import { actionElapsed, actionEvidence } from './action-evidence.js';
+import { auditLimbCollisions, readCollisionBones } from './limb-collision.js';
 import { sampleNavRoute } from './nav-route.js';
 import {
   loadVrmActor,
@@ -1620,9 +1621,6 @@ function evaluateEpisodeAtFrame(frameIdx) {
     }
 
     if (sp.boneOffsets) applyBoneOffsets(actor, sp.boneOffsets);
-    resolveArmTorsoSelfCollision(actor, {
-      allowCrossed: sp.gesture === 'crossed_arms_annoyed' || !!sp.allowCrossed || hasHeldProp,
-    });
 
     // Wave-3 analytical 2-bone IK + prop hand-lock + automatic foot grounding
     if (sp.ik && typeof sp.ik === 'object') {
@@ -1672,6 +1670,11 @@ function evaluateEpisodeAtFrame(frameIdx) {
     if (shouldGroundFeet) {
       groundVrmFeet(THREE, actor, { floorY: sp.pos?.[1] ?? 0 });
     }
+    resolveArmTorsoSelfCollision(actor, {
+      allowCrossed: sp.gesture === 'crossed_arms_annoyed' || Boolean(sp.allowCrossed),
+      skipLeft: Boolean(sp.ik?.leftArm || leftArmBusy || cut.duo),
+      skipRight: Boolean(sp.ik?.rightArm || rightArmBusy || cut.handover || cut.duo),
+    });
     if (sp.report) {
       if (!HELD_REPORTS.has(sp.id)) HELD_REPORTS.set(sp.id, createPaperReport());
       const heldReport = HELD_REPORTS.get(sp.id);
@@ -2066,12 +2069,31 @@ window.renderEpisodeBoard = function () {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, sheet.width, sheet.height);
 
-  // Check every frame so brief mouth movements are included in the QA verdict.
+  // Check the final pose at every frame so brief lip-sync leaks and intersections are included.
   const totalFrames = Math.max(1, Math.round((EPISODE.durationSec || 18) * fps));
   let unauthorizedMouthFrames = 0;
   let authorizedDialogueFrames = 0;
+  const collisionsByCut = new Map(cuts.map(({ id }) => [id, new Map()]));
+  const collisionScratch = new THREE.Vector3();
   for (let f = 0; f < totalFrames; f++) {
-    const { lipStats } = evaluateEpisodeAtFrame(f);
+    const { lipStats, activeActors, cut, inst, tSec } = evaluateEpisodeAtFrame(f);
+    const collisions = collisionsByCut.get(cut.id);
+    for (const { actor, sp } of activeActors) {
+      const ignorePropIds = [
+        sp.seatItem, sp.holdPropId,
+        ...Object.values(sp.ik || {}).flatMap((spec) =>
+          [spec?.carryProp, typeof spec?.target === 'string' ? spec.target : null]),
+      ];
+      const issues = auditLimbCollisions(readCollisionBones(actor, collisionScratch), inst.data?.items || [], {
+        actorId: actor.id, heightM: actor.heightM, ignorePropIds,
+      });
+      for (const issue of issues) {
+        const key = JSON.stringify([issue.actorId, issue.limb, issue.obstacle]);
+        if (!collisions.has(key) || collisions.get(key).issue.depthM < issue.depthM) {
+          collisions.set(key, { issue, tSec });
+        }
+      }
+    }
     for (const st of Object.values(lipStats)) {
       if (!st) continue;
       if (!st.authorized && st.mouthOpen > 0.001) unauthorizedMouthFrames++;
@@ -2109,6 +2131,12 @@ window.renderEpisodeBoard = function () {
     const midFrame = Math.min(totalFrames - 1, Math.round(midSec * fps));
 
     let qa = { ok: true, issues: [], _seen: new Set() };
+    for (const { issue, tSec } of collisionsByCut.get(cut.id).values()) {
+      pushUniqueIssue(qa, {
+        ...issue,
+        evidence: { actorId: issue.actorId, limb: issue.limb, propId: issue.propId, depthM: issue.depthM },
+      }, cut.id, tSec);
+    }
     let sightlineSummary = null;
     if ((cut.actors || []).length === 0 && cut.subject !== 'insert2d' && !cut.overlay && !cut.camera?.focus) {
       pushUniqueIssue(qa, { code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors, camera focus, or insert' }, cut.id, midSec);
