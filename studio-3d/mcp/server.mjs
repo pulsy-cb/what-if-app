@@ -893,7 +893,18 @@ async function handleTool(name, args = {}, requestId) {
         fs.writeFileSync(catPath, JSON.stringify({ ...cat, characters: valid }, null, 2));
       } catch {}
     }
-    return { ok: true, charsDir: CHARS_DIR, prunedMissing, characters: valid };
+    const compact = [...valid].reverse().map((c) => ({
+      id: c.id,
+      label: c.label || c.id,
+      file: c.file,
+      gender: c.recipe?.gender || c.resolvedState?.gender || c.gender || null,
+      description: c.description || null,
+      top: c.resolvedState?.outfit?.activeSlots?.tops || c.recipe?.outfit?.clothingSet || null,
+      hair: c.recipe?.hair?.hairSet || c.resolvedState?.hair?.hairSet || null,
+      facialHair: c.recipe?.face?.facialHair || null,
+      previewPortraitPath: c.previewPortraitPath || null,
+    }));
+    return { ok: true, charsDir: CHARS_DIR, total: compact.length, prunedMissing, characters: compact };
   }
 
   if (name === 'studio3d_create_character') {
