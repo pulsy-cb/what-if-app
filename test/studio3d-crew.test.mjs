@@ -393,3 +393,67 @@ test('Crew 3D: loop breaker stops after 3 identical tool failures and pure quest
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Crew 3D: runSpecialist deduplicates view_image artifacts and breaks read-only streak', async () => {
+  const { root, dataRoot, projRoot } = setupTempEnv();
+  try {
+    const pngStub = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    fs.writeFileSync(path.join(projRoot, 'out', '3d', 'dup.png'), pngStub);
+    const registry = new ToolRegistry([
+      {
+        name: 'view_image',
+        description: 'view',
+        schema: { type: 'object', properties: {} },
+        policy: 'auto',
+        mutating: false,
+        run: async () => ({
+          ok: true,
+          summary: 'ok',
+          artifacts: [{ kind: 'image', path: 'out/3d/dup.png', mime: 'image/png' }],
+        }),
+      },
+      {
+        name: 'studio3d_update_cast',
+        description: 'cast',
+        schema: { type: 'object', properties: {} },
+        policy: 'auto',
+        mutating: true,
+        run: async () => ({ ok: true, summary: 'ok' }),
+      },
+    ]);
+
+    let nudged = false;
+    const provider = {
+      id: 'mock',
+      label: 'Mock',
+      model: 'mock-1',
+      chat: async ({ messages }) => {
+        if (messages.some((m) => m.role === 'user' && String(m.content).includes('3 étapes de lecture seule'))) {
+          nudged = true;
+        }
+        return { text: '', toolCalls: [{ id: 'v1', name: 'view_image', args: { path: 'out/3d/dup.png' } }] };
+      },
+    };
+    const db = makeMockDb();
+    const bus = makeMockBus();
+    const ctx = makeCtx(dataRoot, projRoot);
+
+    const res = await runSpecialist({
+      spec: SPECIALISTS.casting,
+      brief: 'test ro loop',
+      deps: { db, bus, config: { maxSteps: 18, contextChars: 120000, reviewMaxRounds: 3 }, registry, approvals: {}, provider: () => provider },
+      threadId: 't4',
+      ctx,
+      provider,
+      signal: ctx.signal,
+    });
+
+    assert.equal(res.loopBroken, true);
+    assert.equal(res.steps, 6);
+    assert.equal(nudged, true);
+    const artifactMsgs = db.messages.filter((m) => m.role === 'user' && String(m.content).includes('Artefacts produits'));
+    assert.equal(artifactMsgs.length, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

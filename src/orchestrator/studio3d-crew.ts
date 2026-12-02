@@ -222,9 +222,9 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     systemPrompt: `Tu es le DIRECTEUR CASTING & LOOKDEV 3D. Ton unique mission :
 1. Consulter studio3d_vroid_catalog et studio3d_list_characters pour créer ou affiner des personnages distincts via :8787 (CharacterRecipe v2).
 2. Pour tout ADULTE / PARENT : utilise OBLIGATOIREMENT schemaVersion: 2 avec face.sculpt (preset: "adult"|"mature_adult"|"elder"), face.aging (foreheadLines, nasolabialFolds, crowsFeet, browGraying), face.facialHair (pour les hommes : stubble, short_beard, mustache...) et proportions.humanProportions (70-90).
-3. Vérifie VISUELLEMENT chaque personnage créé avec view_image sur previewFullPath + previewFacePath (out/3d/*_full.png et *_face.png). Si une tenue cataloguée comme homme s'avère être un uniforme marin/écolière ou si le visage fait trop jeune, REFAIS-LE immédiatement (create_character_variant) jusqu'à ce que l'image colle au rôle !
+3. Les aperçus (previewFullPath, previewFacePath) sont automatiquement joints après studio3d_create_character / studio3d_create_character_variant — pas besoin d'appeler view_image en boucle sur les mêmes fichiers. Si une tenue ou un visage ne colle pas au rôle (uniforme marin, visage trop jeune), corrige-le via create_character_variant.
 4. Aucun doublon de haut/tenue entre personnages (sauf uniforme imposé).
-5. Lie obligatoirement le cast final à l'épisode avec studio3d_update_cast({ slug, cast: [...] }).`,
+5. Dès que les personnages sont satisfaisants, lie obligatoirement le cast final à l'épisode avec studio3d_update_cast({ slug, cast: [{ id, label, vrmFile }] }) en utilisant les IDs de rôles attendus (ex. mathis, pere, mere).`,
   },
   art_dept: {
     role: 'art_dept',
@@ -364,10 +364,12 @@ export async function runSpecialist(opts: {
 
   let lastText = '';
   const allProducedImages: string[] = [];
+  const seenImages = new Set<string>();
   let slugDetected: string | null = null;
   let emptyTurns = 0;
   let lastFailSig = '';
   let consecutiveFails = 0;
+  let readOnlyStreak = 0;
   let steps = 0;
 
   for (let step = 0; step < spec.maxSteps; step++) {
@@ -417,9 +419,13 @@ export async function runSpecialist(opts: {
     }
 
     const stepImages: string[] = [];
+    let stepHadMutation = false;
     for (const call of res.toolCalls) {
       if (typeof call.args?.slug === 'string' && call.args.slug.trim()) {
         slugDetected = call.args.slug.trim().toLowerCase();
+      }
+      if (allowedSet.has(call.name) && registry.get(call.name)?.mutating) {
+        stepHadMutation = true;
       }
       bus.emit(threadId, 'tool_call', {
         id: call.id,
@@ -489,15 +495,37 @@ export async function runSpecialist(opts: {
     }
 
     if (stepImages.length) {
-      const unique = pickImages(stepImages, [], 4);
-      const imgParts = loadImageParts(ctx.projectRoot, unique);
-      db.addMessage(threadId, 'user', `[${spec.badge}] Artefacts produits : ${unique.join(', ')}`, { images: unique });
-      bus.emit(threadId, 'artifacts', { images: unique });
-      localMessages.push({
-        role: 'user',
-        content: `Artefacts visuels produits (${unique.join(', ')}). Inspecte-les attentivement avant de continuer.`,
-        ...(imgParts.length ? { images: imgParts } : {}),
-      });
+      const freshImages = pickImages(stepImages, [], 4).filter((img) => !seenImages.has(img));
+      for (const img of freshImages) seenImages.add(img);
+      if (freshImages.length) {
+        const imgParts = loadImageParts(ctx.projectRoot, freshImages);
+        db.addMessage(threadId, 'user', `[${spec.badge}] Artefacts produits : ${freshImages.join(', ')}`, { images: freshImages });
+        bus.emit(threadId, 'artifacts', { images: freshImages });
+        localMessages.push({
+          role: 'user',
+          content: `Aperçus visuels joints (${freshImages.join(', ')}). Analyse-les puis passe directement à l'action suivante (ne rappelle pas view_image sur les mêmes fichiers).`,
+          ...(imgParts.length ? { images: imgParts } : {}),
+        });
+      }
+    }
+
+    if (stepHadMutation) {
+      readOnlyStreak = 0;
+    } else {
+      readOnlyStreak++;
+      if (readOnlyStreak === 3) {
+        const mutTools = spec.allowedTools.filter((n) => Boolean(registry.get(n)?.mutating));
+        if (mutTools.length) {
+          localMessages.push({
+            role: 'user',
+            content: `[${spec.badge}] Tu viens d'enchaîner 3 étapes de lecture seule. Arrête de relire/réinspecter et exécute immédiatement l'outil d'écriture requis (${mutTools.join(', ')}).`,
+          });
+        }
+      } else if (readOnlyStreak >= 6) {
+        const warnRo = `[${spec.badge}] Arrêt anticipé : ${readOnlyStreak} étapes consécutives en lecture seule sans progression.`;
+        bus.emit(threadId, 'notice', { text: warnRo });
+        return { text: lastText || warnRo, steps, producedImages: allProducedImages, slugDetected, aborted: false, loopBroken: true };
+      }
     }
 
     if (consecutiveFails >= 3) {
@@ -575,9 +603,17 @@ export async function runStudio3DCrew(opts: {
 
     // 2. Directeur Casting & Lookdev
     if (!afterShow.hasValidCast) {
+      const stagingDoc = readJsonSafe<{ cards?: Array<{ who?: string[] }> } | null>(
+        path.join(afterShow.epDir, 'staging_cards.json'),
+        null,
+      );
+      const roleIds = [...new Set((stagingDoc?.cards ?? []).flatMap((c) => c.who ?? []).filter(Boolean))];
+      const roleHint = roleIds.length
+        ? `\nRôles exacts attendus dans staging_cards.json : ${roleIds.join(', ')} — utilise ces IDs exacts dans studio3d_update_cast.`
+        : '';
       const r2 = await runSpecialist({
         spec: SPECIALISTS.casting,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(consulte DIRECTOR.md via les outils)'}\n\nCrée ou ajuste le cast avec CharacterRecipe v2, inspecte visuellement chaque preview_full + preview_face, puis lie le cast avec studio3d_update_cast({ slug: "${slug}", cast: [...] }).`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(consulte DIRECTOR.md via les outils)'}${roleHint}\n\nCrée ou réutilise les personnages avec CharacterRecipe v2, vérifie les aperçus auto-joints, puis lie OBLIGATOIREMENT le cast avec studio3d_update_cast({ slug: "${slug}", cast: [...] }).`,
         deps,
         threadId,
         ctx,
@@ -590,10 +626,36 @@ export async function runStudio3DCrew(opts: {
         finishTurn(totalSteps, true);
         return true;
       }
+
+      // Recovery pass if casting exhausted steps before calling studio3d_update_cast
+      const checkCast = inspectEpisode3DState(slug, ctx.dataRoot);
+      if (!checkCast.hasValidCast) {
+        const r2Rec = await runSpecialist({
+          spec: { ...SPECIALISTS.casting, maxSteps: 6 },
+          brief: `RÉCUPÉRATION CASTING pour "${slug}" : les VRM sont déjà dans studio3d_list_characters${roleHint}. Appelle IMMÉDIATEMENT studio3d_list_characters puis studio3d_update_cast({ slug: "${slug}", cast: [...] }) sans appeler view_image.`,
+          deps,
+          threadId,
+          ctx,
+          provider,
+          signal,
+        });
+        totalSteps += r2Rec.steps;
+        if (r2Rec.aborted || signal.aborted) {
+          finishTurn(totalSteps, true);
+          return true;
+        }
+      }
     }
 
     // 3. Art Dept (Décors, Props 3D & Inserts 2D)
     const afterCast = inspectEpisode3DState(slug, ctx.dataRoot);
+    if (!afterCast.hasValidCast) {
+      const msg = `[Casting & Lookdev] Impossible de poursuivre : aucun cast valide lié à "${slug}" après récupération.`;
+      const id = db.addMessage(threadId, 'assistant', msg, { specialist: 'casting' });
+      bus.emit(threadId, 'assistant_message', { id, text: msg });
+      finishTurn(totalSteps, false);
+      return true;
+    }
     if (!afterCast.hasCompiledRooms) {
       const r3 = await runSpecialist({
         spec: SPECIALISTS.art_dept,
