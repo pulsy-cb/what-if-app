@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   classifyReviewFeedback,
+  classifyReviewSpecialists,
   classifyUserIntent3D,
   inspectEpisode3DState,
   runSpecialist,
@@ -386,6 +387,12 @@ test('Crew 3D: loop breaker stops after 3 identical tool failures and pure quest
     assert.equal(classifyReviewFeedback({ blocking: ['MISSING_REQUIRED_PROP (C08): terminal'] }), 'art_dept');
     assert.equal(classifyReviewFeedback({ blocking: ['CLONED_OUTFIT: same top'] }), 'casting');
     assert.equal(classifyReviewFeedback({ blocking: ['Missing narrative SFX'] }), 'sound_designer');
+    assert.deepEqual(
+      classifyReviewSpecialists({
+        blocking: ['CLONED_OUTFIT: same top', 'STATIC_LONG_CUT (C01): no beats', 'Add mother to the cast and frame C20'],
+      }),
+      ['casting', 'director_of_photography'],
+    );
 
     const st = inspectEpisode3DState('nonexistent', dataRoot);
     assert.equal(st.hasAudioAndWords, false);

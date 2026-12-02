@@ -742,12 +742,13 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_update_cast',
-    'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly.',
+    'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly (merges by id by default).',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         cast: { type: 'array', items: { type: 'object' }, description: 'Array of { id, label?, vrmFile } entries.' },
+        merge: { type: 'boolean', description: 'Merge into existing cast by id (default true).' },
       },
       required: ['slug', 'cast'],
       additionalProperties: false,

@@ -353,7 +353,7 @@ const TOOLS = [
   {
     name: 'studio3d_update_cast',
     description:
-      'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly.',
+      'Update episode_meta.json (and episode_3d.json if present) cast[] for an episode so newly created/refined VRM characters are bound cleanly. Merges by id by default (set merge: false to replace the full cast).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -362,6 +362,10 @@ const TOOLS = [
           type: 'array',
           description: 'Array of { id, label?, vrmFile } entries.',
           items: { type: 'object' },
+        },
+        merge: {
+          type: 'boolean',
+          description: 'Merge into existing cast by id (default true). Set false only to replace the entire cast.',
         },
       },
       required: ['slug', 'cast'],
@@ -1139,13 +1143,25 @@ async function handleTool(name, args = {}, requestId) {
     }
     const epMetaPath = path.join(epDir, 'episode_meta.json');
     const epMeta = readJsonSafe(epMetaPath, { slug });
-    fs.writeFileSync(epMetaPath, JSON.stringify({ ...epMeta, slug, cast: cleanCast }, null, 2));
+    const shouldMerge = args.merge !== false;
+    let finalCast = cleanCast;
+    if (shouldMerge && Array.isArray(epMeta?.cast) && epMeta.cast.length) {
+      const mergedMap = new Map();
+      for (const prev of epMeta.cast) {
+        if (prev?.id && prev?.vrmFile) mergedMap.set(prev.id, prev);
+      }
+      for (const next of cleanCast) {
+        mergedMap.set(next.id, next);
+      }
+      finalCast = [...mergedMap.values()];
+    }
+    fs.writeFileSync(epMetaPath, JSON.stringify({ ...epMeta, slug, cast: finalCast }, null, 2));
     const epPath = path.join(epDir, 'episode_3d.json');
     if (fs.existsSync(epPath)) {
       const ep = readJsonSafe(epPath, null);
-      if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, cast: cleanCast }, null, 2));
+      if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, cast: finalCast }, null, 2));
     }
-    return { ok: true, slug, cast: cleanCast };
+    return { ok: true, slug, merged: shouldMerge, cast: finalCast };
   }
 
   if (name === 'studio3d_set_sfx') {

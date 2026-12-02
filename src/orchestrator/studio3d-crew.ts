@@ -122,30 +122,47 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   };
 }
 
+export function classifyReviewSpecialists(verdict: {
+  blocking?: string[];
+  warnings?: string[];
+  shotFeedback?: string[];
+}): Array<Exclude<SpecialistRole, 'showrunner' | 'supervisor'>> {
+  const blockingText = (verdict.blocking ?? []).join('\n').toLowerCase();
+  const fullText = [...(verdict.blocking ?? []), ...(verdict.shotFeedback ?? [])].join('\n').toLowerCase();
+  const roles: Array<Exclude<SpecialistRole, 'showrunner' | 'supervisor'>> = [];
+
+  if (
+    /\b(cloned_outfit|cloned_faces|empty_cast|unknown actor|sailor|uniform|marin|outfit|costume|tenue|habit|vêtement|vetement|visage|beard|barbe|age|âge)\b/.test(
+      fullText,
+    ) ||
+    /add .* to the cast/.test(blockingText)
+  ) {
+    roles.push('casting');
+  }
+  if (/\b(missing_required_prop|missing_prop_asset|unknown room)\b/.test(blockingText)) {
+    roles.push('art_dept');
+  }
+  if (
+    /\bc\d{2}\b/.test(fullText) ||
+    /\b(static_long_cut|monotonous_acting|sightline_blocked|subject_occluded|head_occluded|actor_prop_penetration|axis_jump_180|duplicate_framing|subject_at_edge|camera|framing|cadrage|insert|chat|terminal|badge|groceries|courses|frame|shot|absent)\b/.test(
+      fullText,
+    )
+  ) {
+    roles.push('director_of_photography');
+  }
+  if (/\b(sfx|audio|sound|son|bruitage|room_tone)\b/.test(blockingText)) {
+    roles.push('sound_designer');
+  }
+  if (!roles.length) roles.push('director_of_photography');
+  return [...new Set(roles)];
+}
+
 export function classifyReviewFeedback(verdict: {
   blocking?: string[];
   warnings?: string[];
   shotFeedback?: string[];
 }): Exclude<SpecialistRole, 'showrunner' | 'supervisor'> {
-  const text = [...(verdict.blocking ?? []), ...(verdict.shotFeedback ?? [])].join('\n').toLowerCase();
-  if (
-    /\b(cloned_outfit|cloned_faces|uniform|sailor|marin|outfit|costume|tenue|habit|vêtement|vetement|visage|face|hair|cheveu|barbe|beard|age|âge|cast|pere|père)\b/.test(
-      text,
-    )
-  ) {
-    return 'casting';
-  }
-  if (
-    /\b(missing_required_prop|prop_recipe|prop|terminal|badge|decor|décor|room|salle|furniture|mobilier|insert2d)\b/.test(
-      text,
-    )
-  ) {
-    return 'art_dept';
-  }
-  if (/\b(sfx|audio|sound|son|bruitage|room_tone)\b/.test(text)) {
-    return 'sound_designer';
-  }
-  return 'director_of_photography';
+  return classifyReviewSpecialists(verdict)[0]!;
 }
 
 export function classifyUserIntent3D(
@@ -742,6 +759,7 @@ export async function runStudio3DCrew(opts: {
   const revDir = reviews3DRoot(ctx.dataRoot);
   const epDir = path.join(episodes3DRoot(ctx.dataRoot), slug);
 
+  let prevRoundCasting = false;
   for (let round = 1; round <= maxRounds; round++) {
     if (signal.aborted) {
       finishTurn(totalSteps, true);
@@ -834,39 +852,61 @@ export async function runStudio3DCrew(opts: {
       return true;
     }
 
-    const targetRole = classifyReviewFeedback(verdict ?? { blocking: [revRes.summary] });
-    const targetSpec = SPECIALISTS[targetRole];
-    const qaSummary = readJsonSafe<{ fixHints?: string[] } | null>(path.join(epDir, 'out', 'qa_summary.json'), null);
-    const fixBrief = [
-      `Le Superviseur a refusé le round ${round} sur "${slug}". Tu es le spécialiste responsable (${targetSpec.badge}).`,
-      `Bloquants :\n- ${(verdict?.blocking ?? [revRes.summary]).join('\n- ')}`,
-      verdict?.shotFeedback?.length ? `Retours plans :\n- ${verdict.shotFeedback.join('\n- ')}` : '',
-      qaSummary?.fixHints?.length ? `Hints QA :\n- ${qaSummary.fixHints.slice(0, 8).join('\n- ')}` : '',
-      targetRole !== 'sound_designer'
-        ? `Corrige ces points puis laisse le Superviseur relancer la revue.`
-        : `Corrige le mix audio via studio3d_set_sfx.`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    let targetRoles = classifyReviewSpecialists(verdict ?? { blocking: [revRes.summary] });
+    if (prevRoundCasting && targetRoles.includes('casting') && targetRoles.length > 1) {
+      targetRoles = targetRoles.filter((r) => r !== 'casting');
+    }
+    prevRoundCasting = targetRoles.includes('casting');
 
-    const fixRes = await runSpecialist({
-      spec: targetSpec,
-      brief: fixBrief,
-      initialImages: fs.existsSync(path.join(epDir, 'out', 'board.png')) ? [path.join(epDir, 'out', 'board.png')] : [],
-      deps,
-      threadId,
-      ctx,
-      provider,
-      signal,
-    });
-    totalSteps += fixRes.steps;
-    if (fixRes.aborted || signal.aborted) {
-      finishTurn(totalSteps, true);
-      return true;
+    const epMetaNow = readJsonSafe<{ cast?: Array<{ id?: string; vrmFile?: string }> } | null>(
+      path.join(epDir, 'episode_meta.json'),
+      null,
+    );
+    const castSummary = (epMetaNow?.cast ?? []).map((c) => `${c.id} (${c.vrmFile})`).join(', ');
+    const qaSummary = readJsonSafe<{ fixHints?: string[] } | null>(path.join(epDir, 'out', 'qa_summary.json'), null);
+
+    let needsBoardRerender = false;
+    for (const targetRole of targetRoles) {
+      if (signal.aborted) {
+        finishTurn(totalSteps, true);
+        return true;
+      }
+      const targetSpec = SPECIALISTS[targetRole];
+      const fixBrief = [
+        `Le Superviseur a refusé le round ${round} sur "${slug}". Tu es le spécialiste responsable (${targetSpec.badge}).`,
+        castSummary ? `Cast actuel lié dans episode_meta.json : ${castSummary}.` : '',
+        `Bloquants :\n- ${(verdict?.blocking ?? [revRes.summary]).join('\n- ')}`,
+        verdict?.shotFeedback?.length ? `Retours plans :\n- ${verdict.shotFeedback.join('\n- ')}` : '',
+        qaSummary?.fixHints?.length ? `Hints QA :\n- ${qaSummary.fixHints.slice(0, 8).join('\n- ')}` : '',
+        targetRole === 'casting'
+          ? `Corrige ou ajoute uniquement le(s) personnage(s) manquant(s)/défectueux via studio3d_update_cast (les rôles existants sont préservés par défaut).`
+          : targetRole !== 'sound_designer'
+            ? `Corrige ces points dans ton périmètre (plans/props/décors) puis laisse le Superviseur relancer la revue.`
+            : `Corrige le mix audio via studio3d_set_sfx.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const fixRes = await runSpecialist({
+        spec: targetSpec,
+        brief: fixBrief,
+        initialImages: fs.existsSync(path.join(epDir, 'out', 'board.png')) ? [path.join(epDir, 'out', 'board.png')] : [],
+        deps,
+        threadId,
+        ctx,
+        provider,
+        signal,
+      });
+      totalSteps += fixRes.steps;
+      if (fixRes.aborted || signal.aborted) {
+        finishTurn(totalSteps, true);
+        return true;
+      }
+      if (targetRole !== 'sound_designer') needsBoardRerender = true;
     }
 
-    // Re-render board after casting / art_dept / dop fixes before next review round
-    if (targetRole !== 'sound_designer') {
+    // Re-render board once after casting / art_dept / dop fixes before next review round
+    if (needsBoardRerender) {
       await registry.run('studio3d_render_board', { slug }, ctx);
     }
   }
