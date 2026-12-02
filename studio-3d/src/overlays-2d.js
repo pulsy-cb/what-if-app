@@ -587,8 +587,9 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H, extras = {}) {
       const val = Math.round(from + (to - from) * (1 - Math.pow(1 - u, 3)));
       mainText = `${val.toLocaleString('fr-FR')}${spec.count.suffix || ''}`;
     }
+    const tagY = H * (Number.isFinite(Number(spec.yFrac)) ? Number(spec.yFrac) : (H > W ? 0.075 : 0.12));
     ctx.save();
-    ctx.translate(W * 0.5, H * 0.18);
+    ctx.translate(W * 0.5, tagY);
     ctx.scale(0.8 + 0.2 * pop, 0.8 + 0.2 * pop);
     ctx.font = '900 54px sans-serif';
     const tw = ctx.measureText(mainText).width;
