@@ -32,6 +32,8 @@ function formatCutId(idx) {
  */
 export function assembleEpisodeFromShots(epDir, { fallbackMeta = {}, orderedIds = null } = {}) {
   const meta = readJsonSafe(path.join(epDir, 'episode_meta.json'), null) || fallbackMeta;
+  const savedEpisode = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
+  const sfx = meta.sfx ?? savedEpisode?.sfx;
   const plan = readJsonSafe(path.join(epDir, 'plan.json'), null);
   const shotsDir = path.join(epDir, 'shots');
 
@@ -81,6 +83,7 @@ export function assembleEpisodeFromShots(epDir, { fallbackMeta = {}, orderedIds 
     ...(meta.allowSharedUniform !== undefined ? { allowSharedUniform: meta.allowSharedUniform } : {}),
     cast: meta.cast || [],
     dialogueSpans: mergedSpans,
+    ...(sfx !== undefined ? { sfx } : {}),
     cuts,
   };
 }
@@ -138,9 +141,14 @@ export function planEpisodeShots(epDir, args = {}) {
     });
   }
 
-  const shotsDir = path.join(epDir, 'shots');
-  fs.mkdirSync(shotsDir, { recursive: true });
+  const ids = new Set();
+  for (const spec of baseSpecs) {
+    if (ids.has(spec.id)) throw new Error(`Duplicate shot id: ${spec.id}`);
+    ids.add(spec.id);
+  }
 
+  const shotsDir = path.join(epDir, 'shots');
+  const shotWrites = [];
   const rhythmWarnings = [];
   const maxShotSec = aspect === '9:16' ? 3.5 : 6.0;
   const plannedCuts = [];
@@ -152,7 +160,7 @@ export function planEpisodeShots(epDir, args = {}) {
     const endSec = next
       ? +Number(words[next.fromWord].s).toFixed(3)
       : +Number(durationSec).toFixed(3);
-    if (endSec <= startSec) {
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
       throw new Error(`Cut ${s.id} has non-positive duration (${startSec} -> ${endSec})`);
     }
     const dur = +(endSec - startSec).toFixed(3);
@@ -209,8 +217,11 @@ export function planEpisodeShots(epDir, args = {}) {
       },
       actors: Array.isArray(prevShot?.actors) ? prevShot.actors : [],
     };
-    writeJson(shotPath, shotObj);
+    shotWrites.push([shotPath, shotObj]);
   }
+
+  fs.mkdirSync(shotsDir, { recursive: true });
+  for (const [shotPath, shot] of shotWrites) writeJson(shotPath, shot);
 
   const cutsPerMin = (plannedCuts.length / Math.max(1, durationSec)) * 60;
   if (aspect === '9:16' && cutsPerMin < 12) {
