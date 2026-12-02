@@ -1838,7 +1838,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
 
     if (sp.gesture && GESTURES[sp.gesture] && !rightArmBusy) {
       applyVrmaGesture(actor, sp.gesture, GESTURES[sp.gesture], gestureLocalT, {
-        loop: sp.gestureLoop !== false,
+        loop: typeof sp.gestureLoop === 'boolean' ? sp.gestureLoop : undefined,
         weight: sp.gestureWeight ?? 1.0,
         fullBody: !!sp.gestureFullBody,
       });

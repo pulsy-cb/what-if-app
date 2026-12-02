@@ -276,6 +276,10 @@ function getGestureClipEntry(actor, gestureName, entryAsset, { skipRightArm = fa
   const clip = new THREE.AnimationClip(`${key}_clip`, Math.max(0.05, rawClip.duration), filteredTracks);
   const mixer = new THREE.AnimationMixer(actor.vrm.scene);
   const action = mixer.clipAction(clip);
+  // The lifecycle computes looping itself. LoopOnce preserves the exact last
+  // keyframe rather than wrapping at duration as AnimationAction's default does.
+  action.setLoop(THREE.LoopOnce, 1);
+  action.clampWhenFinished = true;
   action.play();
   const entry = {
     mixer,
@@ -354,6 +358,11 @@ export function applyVrmaGesture(
     p: bName === 'hips' ? node.position.clone() : null,
   }));
 
+  // Restart the action for every absolute sample. Besides clearing the
+  // clamped pause, this invalidates PropertyMixer's cached previous output:
+  // the caller may have reset the bones even when sampleTime is unchanged.
+  action.stop();
+  action.play();
   action.setEffectiveWeight(1.0);
   mixer.setTime(pb.sampleTime);
 
