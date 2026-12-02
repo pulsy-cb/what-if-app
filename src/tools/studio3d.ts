@@ -620,7 +620,7 @@ export const studio3dTools: Tool[] = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition (actors, beats, camera, vfx, overlays, handover, duo, etc.).' },
+        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,

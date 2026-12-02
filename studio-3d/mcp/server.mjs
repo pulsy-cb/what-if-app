@@ -548,7 +548,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition (actors, beats, camera, vfx, overlays, handover, duo, etc.).' },
+        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
@@ -1521,7 +1521,7 @@ async function handleTool(name, args = {}) {
     const epCheck = readJsonSafe(epFile, {});
     if (
       (epCheck?.cast || []).length === 0 ||
-      (epCheck?.cuts || []).every((c) => !(c.actors || []).length && c.subject !== 'insert2d')
+      (epCheck?.cuts || []).every((c) => !(c.actors || []).length && !c.camera?.focus && c.subject !== 'insert2d')
     ) {
       throw new Error(
         'Episode has empty cast[] or 0 actors across all cuts — run studio3d_stage_shots and stage actors via studio3d_edit_shot (or studio3d_write_episode) before rendering the board'
@@ -1719,7 +1719,7 @@ async function handleTool(name, args = {}) {
       blocking.push('EMPTY_CAST: episode cast[] is empty — characters must be created and staged');
     }
     const stagedCuts = cuts.filter((c) =>
-      (c.actors || []).length > 0 ||
+      (c.actors || []).length > 0 || Boolean(c.camera?.focus) ||
       (c.subject === 'insert2d' && ((c.pieces || []).length > 0 || Boolean(c.overlay?.type || c.overlay?.phoneScene || (c.overlays || []).length)))
     ).length;
     if (cuts.length > 0 && stagedCuts < Math.ceil(cuts.length * 0.75)) {

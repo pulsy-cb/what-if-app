@@ -35,3 +35,17 @@ test('planning, editing and undo preserve explicit SFX', (t) => {
   undoEpisodeEdit(dir);
   assert.deepEqual(readSfx(), sfx);
 });
+
+test('object cameras accept room props and points and reject unresolved subjects', async () => {
+  const { validateEpisodeTimeline } = await import('../studio-3d/validate-episode.mjs');
+  const scenes = { street: { items: [{ id: 'bill' }] } };
+  const cut = { id: 'S01', startSec: 0, endSec: 1, room: 'street', actors: [] };
+  const validate = (focus) => validateEpisodeTimeline({
+    durationSec: 1,
+    cuts: [{ ...cut, camera: { focus } }],
+  }, scenes, [], new Set());
+  validate({ type: 'prop', id: 'bill' });
+  validate({ type: 'point', point: [0, 0.02, 0] });
+  assert.throws(() => validate({ type: 'prop', id: 'missing' }), /camera.focus/);
+  assert.throws(() => validate({ type: 'handover' }), /camera.focus/);
+});

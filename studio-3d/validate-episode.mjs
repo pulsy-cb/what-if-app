@@ -215,6 +215,20 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       }
     }
     for (const beat of cut.camera?.beats || []) validateBeat(beat, context, words, cut);
+    if (cut.camera?.focus !== undefined) {
+      const focus = cut.camera.focus;
+      const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+      const valid = focus?.type === 'point' && vec3(focus.point) ||
+        focus?.type === 'prop' && (roomProps.has(focus.id) || pieces.has(focus.id)) ||
+        focus?.type === 'handover' && Boolean(cut.handover);
+      if (!valid) throw new Error(`${context}: camera.focus requires a known prop, a point, or a handover in this cut`);
+      if (focus.offset !== undefined && (!vec3(focus.offset) || Math.hypot(...focus.offset) < 0.1)) {
+        throw new Error(`${context}: camera.focus.offset must be a camera offset at least 0.1 m long`);
+      }
+    }
+    if (cut.camera?.beats?.some((beat) => beat.focus !== undefined)) {
+      throw new Error(`${context}: camera.focus must be set on the cut camera`);
+    }
     if (cut.speedEnvelope !== undefined) {
       validateSpeedEnvelope(cut.speedEnvelope, cut.endSec - cut.startSec, context);
     }

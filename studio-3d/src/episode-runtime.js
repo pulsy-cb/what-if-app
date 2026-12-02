@@ -1081,6 +1081,31 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
   return activeCamSpec;
 }
 
+function applyFocusedCamera(cameraSpec, resolveProp, handover) {
+  const focus = cameraSpec.focus;
+  const target = new THREE.Vector3();
+  if (focus.type === 'point') {
+    target.fromArray(focus.point);
+  } else {
+    const object = focus.type === 'handover' ? handover : resolveProp(focus.id);
+    if (!object?.visible) throw new Error(`Camera focus is unavailable: ${focus.id || focus.type}`);
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) object.getWorldPosition(target);
+    else bounds.getCenter(target);
+  }
+
+  const offset = focus.offset || (focus.type === 'handover' ? [0.35, 0.28, 1.1] : [0.18, 0.48, 0.55]);
+  camera.position.copy(target).add(new THREE.Vector3(...offset));
+  camera.fov = resolveCamFov(cameraSpec, 38);
+  camera.aspect = RW / RH;
+  camera.lookAt(target);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+  LAST_EPISODE_CAM.pos = camera.position.toArray();
+  LAST_EPISODE_CAM.target = target.toArray();
+  LAST_EPISODE_CAM.fov = camera.fov;
+}
+
 function evaluateEpisodeAtFrame(frameIdx) {
   const fps = EPISODE.fps || 30;
   const tSec = frameIdx / fps;
@@ -1727,7 +1752,12 @@ function evaluateEpisodeAtFrame(frameIdx) {
   });
 
   // Apply camera after actors are posed so preset framing ("close", "ots", etc.) tracks real head/body pos
-  const activeCamSpec = applyCameraForCut(cut, animU, tSec, inst, baseSpecs, { motionTSec: animTSec });
+  const activeCamSpec = cut.camera?.focus
+    ? cut.camera
+    : applyCameraForCut(cut, animU, tSec, inst, baseSpecs, { motionTSec: animTSec });
+  if (activeCamSpec.focus && activeActors.some(({ sp }) => sp.lookAt === 'camera')) {
+    applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, window.__HAND_ENVELOPE__);
+  }
 
   // 5c. 3D scene VFX particles
   applySceneVfx3D(inst.scene, cut.vfx || [], animTSec);
@@ -1779,6 +1809,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   }
   inst.scene.updateMatrixWorld(true);
 
+  if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, window.__HAND_ENVELOPE__);
   return { inst, cut, tSec, lipStats, activeActors, activeCamSpec };
 }
 
@@ -2080,7 +2111,7 @@ window.renderEpisodeBoard = function () {
       pushUniqueIssue(qa, { code: 'NO_ACTORS_STAGED', severity: 'error', detail: 'Cut has no staged actors and is not an insert2d/overlay' }, cut.id, midSec);
     }
 
-    const subjectId = cut.subject === 'insert2d'
+    const subjectId = cut.camera?.focus || cut.subject === 'insert2d'
       ? null
       : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
 
