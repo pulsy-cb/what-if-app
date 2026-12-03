@@ -63,6 +63,8 @@ services:
       WHATIF_MODAL_APP: ${WHATIF_MODAL_APP:-whatif-app-render}
       # ElevenLabs is only used by the SFX step now
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      # Poly Pizza low-poly GLB prop search/download (used by studio-3d MCP spawned by studio)
+      POLY_PIZZA_API_KEY: ${POLY_PIZZA_API_KEY:-}
       # Persist Google Antigravity (agy) OAuth token on disk (/data/.gemini) instead of desktop keyring
       GEMINI_FORCE_FILE_STORAGE: "true"
     volumes:

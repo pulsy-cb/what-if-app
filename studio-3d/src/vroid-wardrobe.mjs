@@ -22,6 +22,7 @@ export const WARDROBE_RULES = [
   'Pas de motif, logo, imprimé ni accessoire inventé ; la barbe se règle côté visage (face.facialHair), pas dans la tenue.',
   'Décrire chaque tenue comme silhouette + couleur dominante PRISES DANS LE CATALOGUE (ex. "sweat à capuche bleu").',
   'Couleurs de hauts contrastées entre personnages ET contre la couleur des murs du décor (éviter blanc/beige/gris partout).',
+  'Coiffures : utilise la clé EXACTE recipe.hair.hairSet (JAMAIS hairSetId ni set) et attribue une coiffure distincte à chaque personnage du même genre (hommes : varier dans les coupes male + unisex du catalogue, ne pas laisser la coupe par défaut hairset-n00-002).',
 ];
 
 /** Small static snapshot used when the API is unavailable (labels mirror the real catalogue). */
@@ -48,7 +49,30 @@ export const STATIC_FALLBACK_CATALOG = {
     ['Robe longue bleue boutonnée', 'bleu'], ['Robe longue noire col blanc', 'noir'], ['Robe blanche manches longues bouffantes', 'blanc'],
     ['Robe gothique bordeaux à volants', 'bordeaux'], ['Kimono violet à fleurs roses', 'violet'], ['Robe princesse rose épaules dénudées', 'rose'],
   ].map(([label, c], i) => ({ id: `fallback-onepiece-${i}`, label, colors: [c] })),
-  clothingSets: [], hairSets: [], shoes: [], neck: [], hat: [], glasses: [],
+  clothingSets: [],
+  hairSets: [
+    ['hairset-n00-014', 'Coupe courte lisse effilée', 'male'],
+    ['hairset-n00-015', 'Coupe courte avec ahoge', 'male'],
+    ['hairset-n00-017', 'Coupe très courte à micro-frange', 'male'],
+    ['hairset-n00-020', 'Coupe courte ébouriffée en pointes', 'male'],
+    ['hairset-n00-030', 'Coupe courte ébouriffée à ahoge', 'male'],
+    ['hairset-n00-037', 'Coupe courte droite effilée', 'male'],
+    ['hairset-n00-002', 'Coupe courte arrondie avec frange', 'unisex'],
+    ['hairset-n00-018', 'Coupe mulet effilée à mèches', 'unisex'],
+    ['hairset-n00-025', 'Coupe courte à frange droite', 'unisex'],
+    ['hairset-n00-027', 'Coupe courte dégradée à ahoge', 'unisex'],
+    ['hairset-n00-029', 'Coupe wolf mi-longue effilée', 'unisex'],
+    ['hairset-n00-033', 'Coupe courte à frange latérale', 'unisex'],
+    ['hairset-n00-034', 'Coupe courte à frange couvrante', 'unisex'],
+    ['hairset-n00-001', 'Cheveux longs lisses raie latérale', 'female'],
+    ['hairset-n00-004', 'Queue de cheval haute effilée', 'female'],
+    ['hairset-n00-009', 'Chignon haut rond frange droite', 'female'],
+    ['hairset-n00-011', 'Carré arrondi à longues mèches', 'female'],
+    ['hairset-n00-019', 'Carré court droit à frange', 'female'],
+    ['hairset-n00-023', 'Carré arrondi à frange séparée', 'female'],
+    ['hairset-n00-031', 'Carré court lisse à raie', 'female'],
+  ].map(([id, label, gender]) => ({ id, label, colors: [], gender })),
+  shoes: [], neck: [], hat: [], glasses: [],
 };
 
 // ---------------------------------------------------------------- colours
@@ -192,10 +216,26 @@ export function buildWardrobeBrief(catalog, { maxLabels = 14 } = {}) {
     }
     summary[cat] = { count: items.length, colorFamilies: fams, examples: sample };
   }
+  const hairItems = (cats.hairSets || []).filter((it) => !/oreilles?\s+f[eé]lines?|cat\s*ear/i.test(it.label || ''));
+  const maleHairs = hairItems.filter((it) => it.gender === 'male');
+  const unisexHairs = hairItems.filter((it) => it.gender === 'unisex');
+  const femaleHairs = hairItems.filter((it) => it.gender === 'female');
+  const hairLines = [];
+  if (maleHairs.length || unisexHairs.length) {
+    hairLines.push(
+      `- hairSets hommes (${maleHairs.length} male + ${unisexHairs.length} unisex, clé EXACTE recipe.hair.hairSet) : ${[...maleHairs, ...unisexHairs].map((h) => `${h.id} (${h.label})`).join(' | ')}`,
+    );
+  }
+  if (femaleHairs.length) {
+    hairLines.push(
+      `- hairSets femmes (${femaleHairs.length}, ex.) : ${femaleHairs.slice(0, 8).map((h) => `${h.id} (${h.label})`).join(' | ')}`,
+    );
+  }
   const lines = [
     `Garde-robe VRoid (${catalog?.source === 'api' ? 'catalogue :8787' : 'repli statique, API indisponible'}) :`,
     ...Object.entries(summary).filter(([c]) => ['tops', 'bottoms', 'onepiece', 'clothingSets'].includes(c)).map(([c, s]) =>
       `- ${c} (${s.count}) couleurs: ${Object.keys(s.colorFamilies).join('/')} ; ex.: ${s.examples.slice(0, 6).join(' | ')}`),
+    ...hairLines,
     'Règles :',
     ...WARDROBE_RULES.map((r) => `- ${r}`),
   ];
@@ -335,6 +375,103 @@ export function checkDirectorWardrobeWishes(directorText) {
   return warnings;
 }
 
+// ---------------------------------------------------------------- recipe normalization
+
+const HAIR_SET_ALIASES = ['hairSetId', 'setId', 'set', 'presetId', 'preset', 'id'];
+const FACE_SET_ALIASES = ['faceSetId', 'setId', 'set'];
+const OUTFIT_KEY_ALIASES = [
+  ['top', 'tops'],
+  ['bottom', 'bottoms'],
+  ['shoe', 'shoes'],
+  ['clothingSetId', 'clothingSet'],
+  ['set', 'clothingSet'],
+  ['dress', 'onepiece'],
+  ['onePiece', 'onepiece'],
+];
+
+/**
+ * Normalize common LLM alias mistakes in a VRoid :8787 CharacterRecipe / patch so :8787 never
+ * silently ignores them and falls back to default hairstyle (hairset-n00-002 / hairset-n00-001).
+ * @returns {{ recipe: object, normalized: string[] }}
+ */
+export function normalizeVroidRecipe(rawRecipe) {
+  const recipe = rawRecipe && typeof rawRecipe === 'object' ? JSON.parse(JSON.stringify(rawRecipe)) : {};
+  const normalized = [];
+
+  if (typeof recipe.hair === 'string' && recipe.hair.trim()) {
+    recipe.hair = { hairSet: recipe.hair.trim() };
+    normalized.push('hair (string) -> hair.hairSet');
+  }
+  for (const rootKey of ['hairSet', 'hairSetId']) {
+    if (typeof recipe[rootKey] === 'string' && recipe[rootKey].trim()) {
+      recipe.hair = recipe.hair && typeof recipe.hair === 'object' ? recipe.hair : {};
+      if (!recipe.hair.hairSet) recipe.hair.hairSet = recipe[rootKey].trim();
+      delete recipe[rootKey];
+      normalized.push(`${rootKey} -> hair.hairSet`);
+    }
+  }
+  if (recipe.hair && typeof recipe.hair === 'object') {
+    for (const alias of HAIR_SET_ALIASES) {
+      if (recipe.hair[alias] !== undefined) {
+        if (!recipe.hair.hairSet && typeof recipe.hair[alias] === 'string' && recipe.hair[alias].trim()) {
+          recipe.hair.hairSet = recipe.hair[alias].trim();
+          normalized.push(`hair.${alias} -> hair.hairSet`);
+        }
+        delete recipe.hair[alias];
+      }
+    }
+  }
+  if (recipe.face && typeof recipe.face === 'object') {
+    for (const alias of FACE_SET_ALIASES) {
+      if (recipe.face[alias] !== undefined) {
+        if (!recipe.face.faceSet && typeof recipe.face[alias] === 'string' && recipe.face[alias].trim()) {
+          recipe.face.faceSet = recipe.face[alias].trim();
+          normalized.push(`face.${alias} -> face.faceSet`);
+        }
+        delete recipe.face[alias];
+      }
+    }
+  }
+  if (recipe.outfit && typeof recipe.outfit === 'object') {
+    for (const [alias, canonical] of OUTFIT_KEY_ALIASES) {
+      if (recipe.outfit[alias] !== undefined) {
+        if (recipe.outfit[canonical] === undefined) {
+          recipe.outfit[canonical] = recipe.outfit[alias];
+          normalized.push(`outfit.${alias} -> outfit.${canonical}`);
+        }
+        delete recipe.outfit[alias];
+      }
+    }
+  }
+  return { recipe, normalized };
+}
+
+function normalizeGenderKey(g) {
+  const s = String(g || '').trim().toLowerCase();
+  if (s === 'm' || s === 'male' || s === 'homme' || s === 'masc') return 'male';
+  if (s === 'f' || s === 'fem' || s === 'female' || s === 'femme') return 'female';
+  return null;
+}
+
+export function suggestDistinctHairSets(usedHairSets = [], gender = 'male', catalog = null) {
+  const used = new Set((usedHairSets || []).filter(Boolean));
+  const items = (catalog?.categories?.hairSets?.length ? catalog.categories.hairSets : STATIC_FALLBACK_CATALOG.hairSets) || [];
+  const g = normalizeGenderKey(gender);
+  const pool = items.filter((it) => {
+    if (!it?.id || used.has(it.id)) return false;
+    if (/oreilles?\s+f[eé]lines?|cat\s*ear/i.test(it.label || '')) return false;
+    if (g === 'male') return it.gender === 'male' || it.gender === 'unisex';
+    if (g === 'female') return it.gender === 'female' || it.gender === 'unisex';
+    return true;
+  });
+  // Prefer gender-specific cuts before unisex defaults (and avoid suggesting default hairset-n00-002 first).
+  pool.sort((a, b) => {
+    const score = (it) => (it.gender === g ? 2 : 1) - (it.id === 'hairset-n00-002' || it.id === 'hairset-n00-001' ? 2 : 0);
+    return score(b) - score(a);
+  });
+  return pool.slice(0, 5).map((it) => `${it.id} (${it.label})`);
+}
+
 // ---------------------------------------------------------------- distinction check
 
 function readJson(p, fb) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fb; } }
@@ -342,10 +479,10 @@ function readJson(p, fb) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); 
 const CONTRAST_FAMILIES = ['blue', 'red', 'green', 'dark', 'yellow', 'purple', 'pink', 'brown', 'orange', 'light_neutral'];
 
 /**
- * Pure check. cast: [{id, topFamily, topLabel, rooms?: string[]}], walls: {room: hex}.
+ * Pure check. cast: [{id, topFamily, topLabel, hairSet?, gender?, rooms?: string[]}], walls: {room: hex}.
  * @returns {string[]} actionable warnings (French, for the casting agent)
  */
-export function checkDistinction(cast, walls = {}, { allowSharedUniform = false } = {}) {
+export function checkDistinction(cast, walls = {}, { allowSharedUniform = false, catalog = null } = {}) {
   const warnings = [];
   const byFam = new Map();
   const usedFams = new Set();
@@ -375,6 +512,24 @@ export function checkDistinction(cast, walls = {}, { allowSharedUniform = false 
     const rooms = (c.rooms?.length ? c.rooms : Object.keys(walls)).filter((r) => wallFams.get(r) === c.topFamily);
     if (rooms.length) {
       warnings.push(`${c.id} : haut ${c.topLabel || c.topFamily} de la même famille que les murs (${rooms.join(', ')}, ${walls[rooms[0]]}) : il se fondra dans le décor. Casting : choisis un haut d'une famille contrastée${suggestText}, ou demande à l'Art Dept de changer wallColor.`);
+    }
+  }
+
+  // Duplicate hairstyle check (especially catches male cast members falling back to hairset-n00-002 or reusing hairset-n00-014)
+  const byHair = new Map();
+  const usedHairs = cast.map((c) => c.hairSet).filter(Boolean);
+  for (const c of cast) {
+    if (!c.hairSet) continue;
+    const g = normalizeGenderKey(c.gender) || 'any';
+    const key = `${g}::${c.hairSet}`;
+    if (!byHair.has(key)) byHair.set(key, { gender: g, hairSet: c.hairSet, list: [] });
+    byHair.get(key).list.push(c);
+  }
+  for (const { gender, hairSet, list } of byHair.values()) {
+    if (list.length > 1) {
+      const hairSuggestions = suggestDistinctHairSets(usedHairs, gender, catalog);
+      const sug = hairSuggestions.length ? ` (ex. ${hairSuggestions.slice(0, 4).join(', ')})` : '';
+      warnings.push(`Coiffure identique (${hairSet}) partagée par ${list.map((c) => c.id).join(', ')}. Casting : change la coiffure de ${list.slice(1).map((c) => c.id).join(', ')} via studio3d_create_character_variant avec patch: { hair: { hairSet: "<id>" } } (clé EXACTE hairSet)${sug}.`);
     }
   }
   return warnings;
@@ -425,16 +580,20 @@ export function checkEpisodeWardrobe(epDir, { charsDir, catalog } = {}) {
       const rooms = new Set();
       for (const cut of ep?.cuts || []) if (cut.room && (cut.actors || []).some((a) => a.id === c.id)) rooms.add(cut.room);
       const substitutions = extractCastSubstitutions(c, entry);
+      const hairSet = entry?.resolvedState?.hair?.hairSet || entry?.recipe?.hair?.hairSet || null;
+      const gender = entry?.recipe?.gender || entry?.resolvedState?.gender || entry?.gender || null;
       return {
         id: c.id,
         topFamily: top.family,
         topLabel: top.label,
+        ...(hairSet ? { hairSet } : {}),
+        ...(gender ? { gender } : {}),
         rooms: [...rooms],
         ...(substitutions.length ? { substitutions } : {}),
       };
     });
     const allowSharedUniform = ep?.allowSharedUniform === true || epMeta?.allowSharedUniform === true;
-    return { cast, walls, warnings: checkDistinction(cast, walls, { allowSharedUniform }) };
+    return { cast, walls, warnings: checkDistinction(cast, walls, { allowSharedUniform, catalog: resolvedCatalog }) };
   } catch (e) {
     return { cast: [], walls: {}, warnings: [], error: String(e?.message || e) };
   }

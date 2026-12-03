@@ -18,6 +18,8 @@ import {
   resolveTop,
   extractCastSubstitutions,
   checkDirectorWardrobeWishes,
+  normalizeVroidRecipe,
+  suggestDistinctHairSets,
 } from '../studio-3d/src/vroid-wardrobe.mjs';
 import { buildEpisodePin, writeDirectorDoc, auditEpisodePreRender } from '../studio-3d/src/workflow-2d-parity.mjs';
 import { buildQaFixHint } from '../studio-3d/src/qa-hints.js';
@@ -431,4 +433,65 @@ test('MCP stdio integration: studio3d_wardrobe_brief + studio3d_update_cast subs
   assert.deepEqual(pinData.cast[0].substitutions, ['cardigan terracotta -> Chemise blanche (cardigan indisponible)']);
   assert.equal(pinData.roomsSummary.salon.wallColor, '#F5EFE6');
   assert.ok(pinData.wardrobeWarnings?.length >= 2);
+});
+
+test('normalizeVroidRecipe rewrites hair/face/outfit aliases so :8787 never silently falls back to default hair', () => {
+  const { recipe: r1, normalized: n1 } = normalizeVroidRecipe({
+    gender: 'male',
+    hair: { hairSetId: 'hairset-n00-014', color: '#332211' },
+    face: { faceSetId: 'faceset-n00-003' },
+    outfit: { top: 'top-red', bottom: 'bot-jeans', shoe: 'shoe-01', set: 'set-01' },
+  });
+  assert.equal(r1.hair.hairSet, 'hairset-n00-014');
+  assert.equal(r1.hair.hairSetId, undefined);
+  assert.equal(r1.hair.color, '#332211');
+  assert.equal(r1.face.faceSet, 'faceset-n00-003');
+  assert.equal(r1.face.faceSetId, undefined);
+  assert.equal(r1.outfit.tops, 'top-red');
+  assert.equal(r1.outfit.bottoms, 'bot-jeans');
+  assert.equal(r1.outfit.shoes, 'shoe-01');
+  assert.equal(r1.outfit.clothingSet, 'set-01');
+  assert.ok(n1.includes('hair.hairSetId -> hair.hairSet'));
+
+  const { recipe: r2 } = normalizeVroidRecipe({ gender: 'male', hair: { set: 'hairset-n00-030' } });
+  assert.equal(r2.hair.hairSet, 'hairset-n00-030');
+  assert.equal(r2.hair.set, undefined);
+
+  const { recipe: r3 } = normalizeVroidRecipe({ gender: 'male', hair: 'hairset-n00-017' });
+  assert.deepEqual(r3.hair, { hairSet: 'hairset-n00-017' });
+
+  // Preserves explicit hairSet when both canonical and stale alias are present
+  const { recipe: r4 } = normalizeVroidRecipe({ gender: 'male', hair: { hairSet: 'hairset-n00-020', hairSetId: 'hairset-n00-014' } });
+  assert.equal(r4.hair.hairSet, 'hairset-n00-020');
+  assert.equal(r4.hair.hairSetId, undefined);
+});
+
+test('male hairstyle variety: wardrobe brief lists male+unisex hairSets and checkDistinction flags duplicate male hair', () => {
+  const brief = buildWardrobeBrief({ source: 'fallback', categories: STATIC_FALLBACK_CATALOG });
+  assert.match(brief.text, /hairSets hommes/);
+  assert.match(brief.text, /hairset-n00-014/);
+  assert.match(brief.text, /hairset-n00-020/);
+  assert.match(brief.text, /recipe\.hair\.hairSet/);
+
+  const warnings = checkDistinction([
+    { id: 'pere', gender: 'male', hairSet: 'hairset-n00-002', topFamily: 'blue', topLabel: 'Sweat bleu' },
+    { id: 'mathis', gender: 'male', hairSet: 'hairset-n00-002', topFamily: 'red', topLabel: 'T-shirt rouge' },
+  ], { salon: '#E8E0D0' });
+  assert.ok(warnings.some((w) => w.includes('Coiffure identique (hairset-n00-002)') && w.includes('hairSet')));
+
+  const distinct = checkDistinction([
+    { id: 'pere', gender: 'male', hairSet: 'hairset-n00-017', topFamily: 'blue', topLabel: 'Sweat bleu' },
+    { id: 'mathis', gender: 'male', hairSet: 'hairset-n00-030', topFamily: 'red', topLabel: 'T-shirt rouge' },
+  ], { salon: '#E8E0D0' });
+  assert.deepEqual(distinct, []);
+
+  const suggestions = suggestDistinctHairSets(['hairset-n00-002', 'hairset-n00-014'], 'male');
+  assert.ok(suggestions.length >= 4);
+  assert.ok(suggestions.every((s) => !s.startsWith('hairset-n00-002') && !s.startsWith('hairset-n00-014') && !s.startsWith('hairset-n00-032')));
+});
+
+test('docker-compose forwards POLY_PIZZA_API_KEY to the studio service', () => {
+  const compose = fs.readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
+  const studioBlock = compose.split(/^\s*studio-3d:/m)[0];
+  assert.match(studioBlock, /POLY_PIZZA_API_KEY:\s*\$\{POLY_PIZZA_API_KEY:-\}/);
 });

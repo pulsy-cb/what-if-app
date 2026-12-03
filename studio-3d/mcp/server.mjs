@@ -39,6 +39,7 @@ import {
   checkEpisodeWardrobe,
   extractCastSubstitutions,
   resolveTop,
+  normalizeVroidRecipe,
 } from '../src/vroid-wardrobe.mjs';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
 import { normalizeDialogueSpans } from '../src/facial-driver.js';
@@ -1072,7 +1073,7 @@ async function handleTool(name, args = {}, requestId) {
   if (name === 'studio3d_create_character') {
     const id = String(args.id || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(id)) throw new Error(`Invalid character id: ${id}`);
-    const recipe = { ...(args.recipe || {}) };
+    const { recipe, normalized: recipeNormalized } = normalizeVroidRecipe(args.recipe || {});
     delete recipe.outlineWidth;
     if (recipe.schemaVersion === undefined && (recipe.face?.sculpt || recipe.face?.aging || recipe.face?.facialHair)) {
       recipe.schemaVersion = 2;
@@ -1085,6 +1086,9 @@ async function handleTool(name, args = {}, requestId) {
     };
 
     const faceWarnings = [];
+    if (!recipe.hair?.hairSet && !recipe.hair?.slots) {
+      faceWarnings.push('Missing recipe.hair.hairSet — pick an explicit hairstyle ID from studio3d_wardrobe_brief / studio3d_vroid_catalog (category: "hairSets") using the exact key hair.hairSet so characters do not all default to hairset-n00-002 / hairset-n00-001.');
+    }
     if (!recipe.face || (!recipe.face.faceSet && !recipe.face.iris && !recipe.face.eyebrow && !recipe.face.eyeTint)) {
       faceWarnings.push('Missing recipe.face customization (faceSet, iris, eyeTint, eyebrow, mouth) — use studio3d_vroid_catalog so faces do not look identical.');
     }
@@ -1097,6 +1101,10 @@ async function handleTool(name, args = {}, requestId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: id, formats: ['vrm'], previews: true, recipe }),
     }, 120000);
+    const resolvedHair = created.resolvedState?.hair?.hairSet || null;
+    if (recipe.hair?.hairSet && resolvedHair && resolvedHair !== recipe.hair.hairSet) {
+      faceWarnings.push(`HAIR_NOT_APPLIED: requested hair.hairSet "${recipe.hair.hairSet}" but :8787 resolved "${resolvedHair}" — check valid IDs in studio3d_vroid_catalog({ category: "hairSets" }).`);
+    }
     const charId = created.id || created.character_id;
     const rawVrmUrl = created.urls?.vrm || created.vrm_url || `/api/characters/${charId}/download.vrm`;
     const vrmUrl = rawVrmUrl.startsWith('http') ? rawVrmUrl : `${VROID_API}${rawVrmUrl}`;
@@ -1179,6 +1187,8 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
+      resolvedHair,
+      ...(recipeNormalized.length ? { recipeNormalized } : {}),
       ...(substitutions.length ? { substitutions } : {}),
       faceCustomizationWarnings: faceWarnings,
       apiResponse: created,
@@ -1205,13 +1215,14 @@ async function handleTool(name, args = {}, requestId) {
       throw new Error(`Base character "${baseId}" has no stored :8787 recipe (use a character created via :8787)`);
     }
 
-    const cleanBaseRecipe = JSON.parse(JSON.stringify(baseRecipe));
-    if (args.patch?.outfit?.clothingSet && cleanBaseRecipe.outfit) {
+    const { recipe: cleanBaseRecipe } = normalizeVroidRecipe(baseRecipe);
+    const { recipe: cleanPatch, normalized: patchNormalized } = normalizeVroidRecipe(args.patch || {});
+    if (cleanPatch?.outfit?.clothingSet && cleanBaseRecipe.outfit) {
       for (const slot of ['tops', 'bottoms', 'onepiece']) {
-        if (args.patch.outfit[slot] === undefined) delete cleanBaseRecipe.outfit[slot];
+        if (cleanPatch.outfit[slot] === undefined) delete cleanBaseRecipe.outfit[slot];
       }
     }
-    const mergedRecipe = deepMerge(cleanBaseRecipe, args.patch || {});
+    const { recipe: mergedRecipe } = normalizeVroidRecipe(deepMerge(cleanBaseRecipe, cleanPatch));
     delete mergedRecipe.outlineWidth;
     if (mergedRecipe.schemaVersion === undefined && (mergedRecipe.face?.sculpt || mergedRecipe.face?.aging || mergedRecipe.face?.facialHair)) {
       mergedRecipe.schemaVersion = 2;
@@ -1227,6 +1238,11 @@ async function handleTool(name, args = {}, requestId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: variantId, formats: ['vrm'], previews: true, recipe: mergedRecipe }),
     }, 120000);
+    const resolvedHair = created.resolvedState?.hair?.hairSet || null;
+    const hairWarnings = [];
+    if (mergedRecipe.hair?.hairSet && resolvedHair && resolvedHair !== mergedRecipe.hair.hairSet) {
+      hairWarnings.push(`HAIR_NOT_APPLIED: requested hair.hairSet "${mergedRecipe.hair.hairSet}" but :8787 resolved "${resolvedHair}" — check valid IDs in studio3d_vroid_catalog({ category: "hairSets" }).`);
+    }
     const charId = created.id || created.character_id;
     const rawVrmUrl = created.urls?.vrm || created.vrm_url || `/api/characters/${charId}/download.vrm`;
     const vrmUrl = rawVrmUrl.startsWith('http') ? rawVrmUrl : `${VROID_API}${rawVrmUrl}`;
@@ -1295,6 +1311,9 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
+      resolvedHair,
+      ...(patchNormalized.length ? { recipeNormalized: patchNormalized } : {}),
+      ...(hairWarnings.length ? { hairWarnings } : {}),
       ...(substitutions.length ? { substitutions } : {}),
     };
   }
