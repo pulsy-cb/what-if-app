@@ -5,6 +5,7 @@ import type { ChatMessage, ImagePart, Provider, ToolCall } from './providers/typ
 import type { ToolContext, ToolResult } from '../tools/types.js';
 import { activeEpisodeSlug3D, toolMessageContent } from './context.js';
 import { pickImages } from './image-pick.js';
+import { resolveReviewLimits } from './config.js';
 
 export type SpecialistRole =
   | 'showrunner'
@@ -1183,7 +1184,12 @@ export async function runStudio3DCrew(opts: {
   }
 
   // 6. Superviseur & Boucle de routage ciblé
-  const maxRounds = Math.min(Math.max(1, config.reviewMaxRounds || 3), 3);
+  // Round cap from WHATIF_REVIEW_MAX_ROUNDS (was clamped to 3 whatever .env said); the Vision
+  // persistence limit used by the 3D server is derived from the same env and stays below it.
+  const { maxRounds, persistLimit } = resolveReviewLimits({
+    maxRounds: config.reviewMaxRounds,
+    persistLimit: process.env.WHATIF_3D_VISION_PERSIST_LIMIT,
+  });
   const revDir = reviews3DRoot(ctx.dataRoot);
   const epDir = path.join(episodes3DRoot(ctx.dataRoot), slug);
 
@@ -1341,7 +1347,7 @@ export async function runStudio3DCrew(opts: {
         Object.keys(verdict?.persistentCuts ?? {}).length
           ? `PLANS REFUSÉS À RÉPÉTITION : ${Object.entries(verdict!.persistentCuts!)
               .map(([cut, n]) => `${cut} (${n} fois)`)
-              .join(', ')}. Ta correction précédente n'a pas suffi : NE REFAIS PAS la même retouche. Change d'approche sur ces plans (insert serré main + objet avec ik.carryGrip, objet à l'échelle réelle, caméra close focalisée sur la cible, ou overlay 2D typé pour l'information). Au 3e refus, le plan sera accepté avec réserve et signalé à l'utilisateur.`
+              .join(', ')}. Ta correction précédente n'a pas suffi : NE REFAIS PAS la même retouche. Change d'approche sur ces plans (insert serré main + objet avec ik.carryGrip, objet à l'échelle réelle, caméra close focalisée sur la cible, ou overlay 2D typé pour l'information). ${persistLimit > 0 ? `Au ${persistLimit}e refus (si la QA déterministe le valide), le plan sera accepté avec réserve et signalé à l'utilisateur.` : ''}`
           : '',
         targetRole === 'casting'
           ? `Corrige ou ajoute uniquement le(s) personnage(s) manquant(s)/défectueux via studio3d_update_cast (les rôles existants sont préservés par défaut).`
