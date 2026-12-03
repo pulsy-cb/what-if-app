@@ -20,6 +20,7 @@ import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender, isCardPropSatisfied } from '../src/workflow-2d-parity.mjs';
 import { validatePropRecipe } from '../src/prop-recipe.js';
+import { ROOM_RECIPE_SCHEMA, PROP_RECIPE_SCHEMA } from '../src/recipe-schemas.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
@@ -267,7 +268,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        recipe: { type: 'object', description: 'Declarative Polyfork room recipe ({ name, description, size, shell, items }).' },
+        recipe: ROOM_RECIPE_SCHEMA,
       },
       required: ['recipe'],
       additionalProperties: false,
@@ -572,7 +573,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Prop preset slug (2-48 chars: a-z, 0-9, -, _).' },
-        recipe: { type: 'object', description: 'Declarative JSON recipe ({ parts: [...] }).' },
+        recipe: PROP_RECIPE_SCHEMA,
         description: { type: 'string', description: 'Optional short description.' },
         category: { type: 'string', description: 'Optional category label (default "custom").' },
       },
@@ -589,7 +590,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         name: { type: 'string', description: 'Prop name (e.g. "golden_trophy").' },
-        recipe: { type: 'object', description: 'Declarative JSON recipe ({ name?, parts: [{ shape, size|profile|points, pos?, rot?, color?, repeat?, mirror? }] }).' },
+        recipe: PROP_RECIPE_SCHEMA,
       },
       required: ['slug', 'name', 'recipe'],
       additionalProperties: false,

@@ -305,6 +305,14 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
 1. Appelle d'abord studio3d_episode_pin({ slug }) pour lire DIRECTOR.md et staging_cards.json (tous les lieux, props physiques et inserts attendus).
 2. Choisis/adapte les salles (studio3d_list_rooms, studio3d_list_kits / get_kit). Si un lieu du récit a besoin d'un habillage spécifique absent du preset (ex: caisse de magasin discount avec terminal/tapis, bureau de streamer avec micro/écran), modifie ou crée la salle avec studio3d_save_room, puis compile impérativement les décors avec studio3d_compile_rooms.
 3. Pour chaque prop physique cité dans DIRECTOR.md / staging_cards (terminal de paiement, sac/articles de courses, etc.), vérifie studio3d_list_props ou crée un prop propre (studio3d_preview_prop + view_image sur l'aperçu, puis studio3d_save_prop) avec ses dimensions et nom exact.
+   GRAMMAIRE DES SALLES (studio3d_save_room) — chaque item = { id unique, asset, role?, + UN SEUL mode de placement } :
+     * againstWall: "north"|"south"|"east"|"west" (+ align, offset, margin, mountY pour les fixations murales)
+     * nextTo: "<id précédent>" (+ side: "left"|"right", gap) · inFrontOf: "<id précédent>" (+ gap, facing) · onSurfaceOf: "<id table/comptoir>" (+ dx, dz)
+     * ou placement libre x / z en mètres (la pièce va de -largeur/2 à +largeur/2 ; le mur nord est en -Z).
+     * Il n'existe PAS de clé pos / center / position / at pour les items de salle. rotY est en RADIANS (1.5708 = 90°).
+     * Les références (nextTo/inFrontOf/onSurfaceOf) doivent pointer vers un item placé AVANT dans items[].
+     * Pars d'une recette existante (studio3d_get_kit ou studio3d_list_rooms) plutôt que d'une salle vide.
+   GRAMMAIRE DES PROPS (preview_prop / save_prop) — parts: [{ shape, size: [x, y, z] en mètres, pos, rot en DEGRÉS, color "#rrggbb" }]. Pas de radius / height / scale : une sphère de rayon r = size [2r, 2r, 2r].
 4. RÈGLE D'OR : ne bricole JAMAIS un écran, un chat, une notif ou un texte en 3 cubes prop_recipe ! Pour tout écran/chat/badge/texte lisible, recommande explicitement un overlay 2D typé (overlay: { type: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", ... }).
 5. Termine en résumant : salles compilées + IDs d'ancres/sièges/items + props validés + specs d'overlays 2D pour le Chef Opérateur.`,
   },

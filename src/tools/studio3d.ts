@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ImagePart, Provider } from '../orchestrator/providers/types.js';
 import type { Artifact, JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
+import { PROP_RECIPE_SCHEMA, ROOM_RECIPE_SCHEMA } from './studio3d-schemas.js';
 
 type PendingReq = {
   resolve: (val: any) => void;
@@ -390,11 +391,11 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_save_room',
-    'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions), and save a custom room recipe into data/rooms-3d/<name>.json.',
+    'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions), and save a custom room recipe into data/rooms-3d/<name>.json. Every item needs a unique id and an asset, and exactly one placement mode (againstWall | nextTo | inFrontOf | onSurfaceOf | free x/z); rotY is in radians. Start from studio3d_list_rooms / studio3d_get_kit recipes rather than from scratch.',
     {
       type: 'object',
       properties: {
-        recipe: { type: 'object', description: 'Declarative Polyfork room recipe ({ name, description, size, shell, items }).' },
+        recipe: ROOM_RECIPE_SCHEMA,
       },
       required: ['recipe'],
       additionalProperties: false,
@@ -632,7 +633,7 @@ export const studio3dTools: Tool[] = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Prop preset slug (2-48 chars: a-z, 0-9, -, _).' },
-        recipe: { type: 'object', description: 'Declarative JSON recipe ({ parts: [...] }).' },
+        recipe: PROP_RECIPE_SCHEMA,
         description: { type: 'string', description: 'Optional short description.' },
         category: { type: 'string', description: 'Optional category label (default "custom").' },
       },
@@ -649,7 +650,7 @@ export const studio3dTools: Tool[] = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         name: { type: 'string', description: 'Prop name.' },
-        recipe: { type: 'object', description: 'Declarative JSON prop recipe ({ name?, parts: [...] }).' },
+        recipe: PROP_RECIPE_SCHEMA,
       },
       required: ['slug', 'name', 'recipe'],
       additionalProperties: false,
