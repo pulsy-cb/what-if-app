@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { stylizePolyfork25D, buildRoomShell, addContactShadow } from './stylize-25d.js';
 import { FACTORIES as EPISODE_FACTORIES } from './factories-episode.js';
 import { resolveLightingRecipe, evalLightFlicker } from './cinema-lighting.js';
+import { resolveRoomShell, applyPaletteTintToObject } from './room-palettes.js';
 
 export function captureRigRestTransforms(root) {
   root.traverse((o) => {
@@ -50,7 +51,8 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
   fill.position.set(-2.4, 2.6, 2.8);
   scene.add(hemi, key, rim, fill);
 
-  const shell = buildRoomShell(roomData.size[0], roomData.size[1], roomData.height || 2.85, roomData.shell);
+  const resolvedShell = resolveRoomShell(roomData);
+  const shell = buildRoomShell(roomData.size[0], roomData.size[1], roomData.height || 2.85, resolvedShell);
   shell.userData.propId = 'room_shell';
   shell.userData.propAsset = 'shell';
   shell.traverse((o) => { if (!o.userData.propId) o.userData.propId = 'room_shell'; });
@@ -70,6 +72,7 @@ export function buildRoomInstance(roomData, factoriesMap = EPISODE_FACTORIES) {
     });
     captureRigRestTransforms(obj);
     stylizePolyfork25D(obj, 'medium');
+    applyPaletteTintToObject(obj, it, resolvedShell);
     obj.position.set(it.x, it.y, it.z);
     obj.rotation.set(0, it.rotY, 0);
     if (it.asset === 'area-rug-5c56e2') obj.scale.y = 0.12;

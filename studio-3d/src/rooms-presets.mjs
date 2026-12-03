@@ -3,6 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CLASSROOM_RECIPE, BEDROOM_RECIPE } from './rooms.js';
+import { ROOM_PALETTES, ROOM_PALETTE_NAMES, listRoomPalettes, resolveRoomPalette, resolveRoomShell } from './room-palettes.js';
+
+export { ROOM_PALETTES, ROOM_PALETTE_NAMES, listRoomPalettes, resolveRoomPalette, resolveRoomShell };
 
 export const LIVING_ROOM_RECIPE = {
   name: 'living_room',
@@ -229,7 +232,24 @@ export function seedRoomsLibrary(roomsLibDir) {
 }
 
 export function loadRoomRecipe(nameOrObj, roomsLibDir) {
-  if (nameOrObj && typeof nameOrObj === 'object') return nameOrObj;
+  if (nameOrObj && typeof nameOrObj === 'object') {
+    // Allow shorthand preset + palette override: { preset: 'living_room', palette: 'petrol_ochre', name?: 'living_room' }
+    if (typeof nameOrObj.preset === 'string' && !Array.isArray(nameOrObj.items)) {
+      const base = loadRoomRecipe(nameOrObj.preset, roomsLibDir);
+      const nextShell = resolveRoomShell(
+        { ...base, shell: { ...(base.shell || {}), ...(nameOrObj.shell || {}) } },
+        { palette: nameOrObj.palette ?? nameOrObj.shell?.palette, paletteOverridesShell: true }
+      );
+      return {
+        ...base,
+        ...(nameOrObj.name ? { name: nameOrObj.name } : {}),
+        ...(nameOrObj.description ? { description: nameOrObj.description } : {}),
+        ...(nameOrObj.palette !== undefined ? { palette: nameOrObj.palette } : {}),
+        shell: nextShell,
+      };
+    }
+    return nameOrObj;
+  }
   const name = String(nameOrObj || '').trim();
   // Built-in presets always come from code, never from a (possibly corrupted) file.
   if (ROOM_PRESETS[name]) return ROOM_PRESETS[name];

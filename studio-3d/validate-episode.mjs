@@ -4,6 +4,7 @@ import { handoverTrack } from './src/handover-track.js';
 import { findNavRoute } from './src/nav-route.js';
 import { validateSpeedEnvelope } from './src/speed-envelope.js';
 import { LIGHTING_PRESETS } from './src/cinema-lighting.js';
+import { LOOK_GRADE_NAMES, isValidLookGrade } from './src/color-grade.js';
 import { validatePropRecipe } from './src/prop-recipe.js';
 
 /** Mirrors Object.keys(CARRY_GRIPS) in src/vrm-ik.js (kept literal to avoid loading the runtime here; tested). */
@@ -94,6 +95,11 @@ function validateBeat(beat, context, words, cut) {
 export function validateEpisodeTimeline(ep, scenes, words, castIds) {
   if (!Number.isFinite(ep.durationSec) || ep.durationSec <= 0) throw new Error('durationSec must be positive');
   if (ep.fps !== undefined && (!Number.isInteger(ep.fps) || ep.fps <= 0)) throw new Error('fps must be a positive integer');
+  for (const field of ['look', 'grade']) {
+    if (ep[field] !== undefined && ep[field] !== null && ep[field] !== '' && !isValidLookGrade(String(ep[field]))) {
+      throw new Error(`Episode ${field} "${ep[field]}" is invalid (valid: ${LOOK_GRADE_NAMES.join(', ')})`);
+    }
+  }
   if (!Array.isArray(ep.cuts) || !ep.cuts.length) throw new Error('cuts must be a non-empty array');
   for (const sp of (ep.dialogueSpans || [])) {
     if (sp && typeof sp === 'object') {
@@ -115,6 +121,12 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
     if (!Object.hasOwn(scenes, cut.room)) throw new Error(`${context}: unknown room "${cut.room}"`);
     if (cut.lighting !== undefined && !VALID_LIGHTING.has(String(cut.lighting))) {
       throw new Error(`${context}: unknown lighting "${cut.lighting}" (valid: ${[...VALID_LIGHTING].join(', ')})`);
+    }
+    for (const field of ['look', 'grade']) {
+      const val = cut[field];
+      if (val !== undefined && val !== null && val !== '' && val !== 'default' && val !== 'none' && !isValidLookGrade(String(val))) {
+        throw new Error(`${context}: unknown ${field} "${val}" (valid: ${LOOK_GRADE_NAMES.join(', ')})`);
+      }
     }
     if (Array.isArray(cut.beats) && cut.beats.length > 0) {
       throw new Error(`${context}: top-level cut.beats is ignored by runtime — move actor beats into cut.actors[i].beats and camera beats into cut.camera.beats`);

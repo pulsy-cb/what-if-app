@@ -300,6 +300,7 @@ function syncGraspOffsetProp(sync) {
 const QA_ACTOR_POS_CODES = new Set(['IK_REACH_GAP', 'FOOT_FLOATING', 'ACTOR_PROP_PENETRATION', 'INTERACTION_INFEASIBLE', 'HELD_OBJECT_DRIFT']);
 const QA_CAMERA_CODES = new Set(['SUBJECT_TOO_SMALL', 'SUBJECT_AT_EDGE', 'SUBJECT_NOT_IN_FRAME', 'HEAD_CROPPED', 'SUBJECT_OCCLUDED', 'HEAD_OCCLUDED', 'SEEN_FROM_BEHIND']);
 const QA_LIGHT_CODES = new Set(['TOO_DARK', 'SUBJECT_DARK', 'CLIPPED_HIGHLIGHTS', 'LOW_SUBJECT_CONTRAST']);
+const QA_COLOR_CODES = new Set(['MONOCHROME_FRAME', 'LOW_COLOR_SATURATION', 'SUBJECT_BG_BLEND']);
 const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
 const QA_INTERACTION_ACTIONS = new Set(['phone_stand', 'film_camera', 'call_ear', 'text_view', 'drink_handle', 'carry_body', 'pick_thin_pinch', 'type_discrete_keys', 'play_two_hands', 'press_button']);
 /** Seconds after an interaction starts at which the hand should hold the object (contact + settle). */
@@ -353,6 +354,8 @@ function enrichQaIssue(iss, ctx) {
     if (ctx.camMeasure && !['SUBJECT_OCCLUDED', 'HEAD_OCCLUDED'].includes(out.code)) out.measure = { ...ctx.camMeasure, ...(out.measure || {}) };
   } else if (QA_LIGHT_CODES.has(out.code)) {
     if (!out.cause) out.cause = { cutId: cut.id, actorId: out.actorId || ctx.subjectId || null, field: 'lights', current: { lighting: cut.lighting || 'day' } };
+  } else if (QA_COLOR_CODES.has(out.code)) {
+    if (!out.cause) out.cause = { cutId: cut.id, actorId: out.actorId || ctx.subjectId || null, field: 'look', current: { room: cut.room || null, look: resolveCutLook(cut, EPISODE), lighting: cut.lighting || 'day' } };
   }
   if (out.measure) {
     const fix = suggestFix(out);
@@ -427,6 +430,7 @@ import {
   measureFrameLighting,
   evaluateLightingDiagnostics,
 } from './lighting-qa.js';
+import { resolveCutLook } from './color-grade.js';
 import {
   sampleCutBeatTimes,
   computeContactSheetGrid,
@@ -2744,7 +2748,7 @@ function renderPipSceneCanvas(pipSpec, parentCut, u, tSec) {
   composer.render(renderer, inst.scene, camera, 1.85, 0.12, {
     dofStrength: pipSpec.dof ?? 0.0,
     focusDepth: 0.92,
-    look: pipSpec.look || 'vibrant',
+    look: resolveCutLook(pipSpec, { look: 'vibrant' }),
   });
 
   if (!pipCanvas) {
@@ -2792,7 +2796,8 @@ function renderFrameToOutCanvas(frameIdx, { allowOrbit = false } = {}) {
       ? 0.72
       : (camType === 'close' || camType === 'ots' || camType === 'deep' || camType === 'detail' ? 0.55 : 0.0)
   );
-  const lookMode = cut.look || EPISODE.look || 'vibrant';
+  const lookMode = resolveCutLook(cut, EPISODE);
+  window.__LAST_LOOK__ = lookMode;
 
   composer.render(renderer, inst.scene, camera, 1.85, 0.12, { dofStrength, focusDepth: 0.92, look: lookMode });
 
@@ -2888,6 +2893,7 @@ function probeOutCanvasLighting(cut, cam) {
   const stats = measureFrameLighting(imgData.data, pw, ph, boxes);
   const diag = evaluateLightingDiagnostics(stats, {
     lighting: cut?.lighting || 'day',
+    look: resolveCutLook(cut, EPISODE),
     isInsert2d: cut?.subject === 'insert2d',
     hasOverlay: Boolean(cut?.overlay || cut?.overlays?.length),
     detectEmptyFrame: true,

@@ -15,7 +15,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/polyfork-registry.mjs';
-import { seedRoomsLibrary, loadRoomRecipe, isPresetRoom, MIN_ROOM_ITEMS } from '../src/rooms-presets.mjs';
+import { seedRoomsLibrary, loadRoomRecipe, isPresetRoom, MIN_ROOM_ITEMS, listRoomPalettes } from '../src/rooms-presets.mjs';
+import { auditEpisodeGradeVariety, LOOK_GRADE_NAMES } from '../src/color-grade.js';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender, isCardPropSatisfied } from '../src/workflow-2d-parity.mjs';
@@ -300,7 +301,7 @@ const TOOLS = [
   {
     name: 'studio3d_list_rooms',
     description:
-      'List all ready-to-use audited 3D rooms in the shared library data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + any agent-saved custom rooms).',
+      'List all ready-to-use audited 3D rooms in the shared library data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + any agent-saved custom rooms) AND all curated location colour palettes (room.palette).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -689,7 +690,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. Supports cam: establishing|wide|medium|close|deep|ots|pov|detail|top|phone, view: front|reverse|profile|back|three_quarter, zone (room sub-zone/furniture id), foreground/fg (doorframe|plant|shoulder|lamp|curtain|chair|auto|none), transition (whip|flash|fade|glitch|blackout), phoneShot (full-frame smartphone chat/notif), and camera.focus ({type: "prop", id} | {type: "point", point: [x,y,z]} | {type: "handover"}) for object inserts only (never put a point focus on the framed actor). Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames.' },
+        cut: { type: 'object', description: `Cut definition. Supports per-cut colour grading via look/grade (${LOOK_GRADE_NAMES.join(' | ')}), cam: establishing|wide|medium|close|deep|ots|pov|detail|top|phone, view: front|reverse|profile|back|three_quarter, zone (room sub-zone/furniture id), foreground/fg (doorframe|plant|shoulder|lamp|curtain|chair|auto|none), transition (whip|flash|fade|glitch|blackout), phoneShot (full-frame smartphone chat/notif), and camera.focus ({type: "prop", id} | {type: "point", point: [x,y,z]} | {type: "handover"}) for object inserts only (never put a point focus on the framed actor). Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames.` },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
@@ -882,6 +883,7 @@ async function handleTool(name, args = {}, requestId) {
         usable: issues.length === 0,
         ...(issues.length ? { issues: issues.slice(0, 4) } : {}),
         type: r.shell?.type || 'interior',
+        ...(r.palette ? { palette: r.palette } : r.shell?.palette ? { palette: r.shell.palette } : {}),
         size: r.size || null,
         itemCount,
         description: r.description || '',
@@ -892,8 +894,9 @@ async function handleTool(name, args = {}, requestId) {
       ok: true,
       roomsLibDir: ROOMS_LIB_DIR,
       count: rooms.length,
-      note: 'Only reuse rooms with usable: true. Built-in presets are read-only: adapt one by saving it under a NEW name.',
+      note: 'Only reuse rooms with usable: true. Built-in presets are read-only: adapt one by saving it under a NEW name with a deliberate room.palette.',
       ...(repairedPresets.length ? { repairedPresets } : {}),
+      palettes: listRoomPalettes(),
       rooms,
     };
   }
@@ -2144,6 +2147,12 @@ async function handleTool(name, args = {}, requestId) {
         ) {
           warnings.push(`LIGHTING_WARN (${cq.id}): ${iss}`);
         } else if (
+          iss.startsWith('MONOCHROME_FRAME') ||
+          iss.startsWith('LOW_COLOR_SATURATION') ||
+          iss.startsWith('SUBJECT_BG_BLEND')
+        ) {
+          warnings.push(`COLOR_WARN (${cq.id}): ${iss}`);
+        } else if (
           iss.startsWith('IK_REACH_GAP:error') ||
           iss.startsWith('FOOT_FLOATING:error') ||
           iss.startsWith('FOOT_SLIDING:error') ||
@@ -2307,6 +2316,10 @@ async function handleTool(name, args = {}, requestId) {
       (issue.severity === 'error' ? blocking : warnings).push(
         `${issue.code}${issue.cutId ? ` (${issue.cutId})` : ''}: ${issue.detail} — ${issue.hint}`,
       );
+    }
+    // Informational episode-level grade variety check
+    for (const issue of auditEpisodeGradeVariety(ep, { cards: staging?.cards || [] })) {
+      warnings.push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
 
     // Episode-wide framing variety check (catches e.g. 9/13 establishing overuse)

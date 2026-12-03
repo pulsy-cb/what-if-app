@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { compileRoom, formatLayoutCollisions } from './layout-solver.js';
 import { loadNodeFactories } from './polyfork-registry.mjs';
-import { seedRoomsLibrary, loadRoomRecipe } from './rooms-presets.mjs';
+import { seedRoomsLibrary, loadRoomRecipe, resolveRoomShell } from './rooms-presets.mjs';
 import { createPropFromRecipe } from './prop-recipe.js';
 import { loadPropRecipe } from './prop-library.mjs';
 import { roomsDir as ROOMS_LIB_DIR, propsDir as PROPS_LIB_DIR } from '../paths.mjs';
@@ -209,11 +209,14 @@ function simulateRoom(recipe, catalog, factories, totalVideoFrames = 270) {
     navPath = layout.nav.findPath([-W * 0.36, 0.2], [W * 0.36, 0.2]);
   }
 
+  const resolvedShell = resolveRoomShell(recipe);
+
   return {
     name: layout.name,
     description: recipe.description || '',
     size: layout.size,
-    shell: recipe.shell,
+    ...(recipe.palette !== undefined ? { palette: recipe.palette } : {}),
+    shell: resolvedShell,
     items: layout.items,
     collisions: layout.collisions,
     audit: layout.audit,
@@ -290,6 +293,10 @@ for (const recipe of resolvedRecipes) {
   compiled[sim.name] = sim;
   summary[sim.name] = {
     type: sim.shell?.type || 'interior',
+    ...(sim.shell?.paletteName ? { palette: sim.shell.paletteName } : {}),
+    ...(sim.shell?.wallColor ? { wallColor: sim.shell.wallColor } : {}),
+    ...(sim.shell?.floorColor ? { floorColor: sim.shell.floorColor } : {}),
+    ...(sim.shell?.fabricColor ? { fabricColor: sim.shell.fabricColor } : {}),
     size: sim.size,
     collisions: sim.collisions.length,
     auditOk: sim.audit.ok,

@@ -47,6 +47,8 @@ export const ROOM_ITEM_SCHEMA = {
     isWallFixture: { type: 'boolean', description: 'Frame/clock/shelf on a wall: excluded from floor collisions.' },
     interactive: { type: 'boolean', description: 'Protect from auto-relocation because actors interact with it.' },
     graspable: { type: 'boolean', description: 'Can be picked up; kept within hand reach of its surface edge.' },
+    tintColor: hex('Optional palette override tint for this item'),
+    keepOriginalColor: { type: 'boolean', description: 'Opt out of room palette fabric/accent tinting on this item.' },
   },
   required: ['id', 'asset'],
   additionalProperties: false,
@@ -55,17 +57,33 @@ export const ROOM_ITEM_SCHEMA = {
 export const ROOM_RECIPE_SCHEMA = {
   type: 'object',
   description:
-    'Declarative room. Example: { name: "salon_modeste", size: [5.4, 4.6], shell: { type: "interior" }, items: [ { id: "sofa", asset: "sofa-9c0e7e", role: "seat", againstWall: "north", align: "center" }, { id: "coffee_table", asset: "<table-asset>", role: "surface", inFrontOf: "sofa", gap: 0.35 }, { id: "mug", asset: "prop_recipe", params: { preset: "coffee_cup" }, onSurfaceOf: "coffee_table", dx: 0.1 } ] }',
+    'Declarative room. Example: { name: "salon_modeste", size: [5.4, 4.6], palette: "petrol_ochre", shell: { type: "interior" }, items: [ { id: "sofa", asset: "sofa-9c0e7e", role: "seat", againstWall: "north", align: "center" }, { id: "coffee_table", asset: "<table-asset>", role: "surface", inFrontOf: "sofa", gap: 0.35 }, { id: "mug", asset: "prop_recipe", params: { preset: "coffee_cup" }, onSurfaceOf: "coffee_table", dx: 0.1 } ] }',
   properties: {
     name: { type: 'string', description: 'Lowercase slug (a-z, 0-9, _ , -).' },
     description: { type: 'string', description: 'What the place looks like.' },
     size: { type: 'array', items: { type: 'number' }, description: '[width, depth] in metres (interior rooms are typically 4-7 m).' },
     height: { type: 'number', description: 'Ceiling height in metres (default 2.85 interior).' },
+    palette: {
+      description:
+        'Location colour palette: named preset (mediterranean_terracotta | nordic_slate | sage_walnut | petrol_ochre | burgundy_charcoal | lavender_cream | urban_concrete_mustard | coastal_indigo | bistro_forest | sunrise_apricot) OR explicit object { wallColor?, floorColor?, accentColor?, fabricColor?, trimColor?, ceilingColor?, accentWall? }. Explicit shell.<color> fields override palette defaults.',
+    },
     shell: {
       type: 'object',
-      description: '{ type: "interior"|"exterior", wallColor?, accentColor?, wallPattern?, floorColor?, floorPattern?, trimColor?, ceilingLight?, windowWall? }',
+      description: '{ type: "interior"|"exterior", palette?, wallColor?, accentColor?, accentWall?, wallPattern?, floorColor?, floorPattern?, trimColor?, ceilingColor?, fabricColor?, ceilingLight?, windowWall? }',
       properties: {
         type: { type: 'string', enum: ['interior', 'exterior'] },
+        palette: { description: 'Optional location colour palette preset name or { wallColor, floorColor, accentColor, fabricColor, trimColor }.' },
+        wallColor: hex('Main wall colour'),
+        accentColor: hex('Accent wall / secondary pattern colour'),
+        accentWall: { type: 'string', enum: ['north', 'south', 'east', 'west'] },
+        wallPattern: { type: 'string', enum: ['plain', 'wainscot', 'stripes', 'panels', 'tile', 'checker_tile'] },
+        floorColor: hex('Floor colour'),
+        floorPattern: { type: 'string', enum: ['plain', 'wood_planks', 'tile', 'checker_tile', 'carpet'] },
+        trimColor: hex('Baseboard & window trim colour'),
+        ceilingColor: hex('Ceiling colour'),
+        fabricColor: hex('Soft-furniture & textile tint colour (sofas, rugs, beds, cushions)'),
+        ceilingLight: { type: 'string', enum: ['pendant', 'fluorescent', 'none'] },
+        windowWall: { type: 'string', enum: ['north', 'south', 'east', 'west', 'none'] },
       },
       required: ['type'],
     },

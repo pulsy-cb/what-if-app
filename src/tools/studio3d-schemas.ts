@@ -151,6 +151,14 @@ export const ROOM_ITEM_SCHEMA: JsonSchema = {
     "graspable": {
       "type": "boolean",
       "description": "Can be picked up; kept within hand reach of its surface edge."
+    },
+    "tintColor": {
+      "type": "string",
+      "description": "Optional palette override tint for this item (#rrggbb)."
+    },
+    "keepOriginalColor": {
+      "type": "boolean",
+      "description": "Opt out of room palette fabric/accent tinting on this item."
     }
   },
   "required": [
@@ -162,7 +170,7 @@ export const ROOM_ITEM_SCHEMA: JsonSchema = {
 
 export const ROOM_RECIPE_SCHEMA: JsonSchema = {
   "type": "object",
-  "description": "Declarative room. Example: { name: \"salon_modeste\", size: [5.4, 4.6], shell: { type: \"interior\" }, items: [ { id: \"sofa\", asset: \"sofa-9c0e7e\", role: \"seat\", againstWall: \"north\", align: \"center\" }, { id: \"coffee_table\", asset: \"<table-asset>\", role: \"surface\", inFrontOf: \"sofa\", gap: 0.35 }, { id: \"mug\", asset: \"prop_recipe\", params: { preset: \"coffee_cup\" }, onSurfaceOf: \"coffee_table\", dx: 0.1 } ] }",
+  "description": "Declarative room. Example: { name: \"salon_modeste\", size: [5.4, 4.6], palette: \"petrol_ochre\", shell: { type: \"interior\" }, items: [ { id: \"sofa\", asset: \"sofa-9c0e7e\", role: \"seat\", againstWall: \"north\", align: \"center\" }, { id: \"coffee_table\", asset: \"<table-asset>\", role: \"surface\", inFrontOf: \"sofa\", gap: 0.35 }, { id: \"mug\", asset: \"prop_recipe\", params: { preset: \"coffee_cup\" }, onSurfaceOf: \"coffee_table\", dx: 0.1 } ] }",
   "properties": {
     "name": {
       "type": "string",
@@ -183,15 +191,93 @@ export const ROOM_RECIPE_SCHEMA: JsonSchema = {
       "type": "number",
       "description": "Ceiling height in metres (default 2.85 interior)."
     },
+    "palette": {
+      "description": "Location colour palette: named preset (mediterranean_terracotta | nordic_slate | sage_walnut | petrol_ochre | burgundy_charcoal | lavender_cream | urban_concrete_mustard | coastal_indigo | bistro_forest | sunrise_apricot) OR explicit object { wallColor?, floorColor?, accentColor?, fabricColor?, trimColor?, ceilingColor?, accentWall? }. Explicit shell.<color> fields override palette defaults."
+    },
     "shell": {
       "type": "object",
-      "description": "{ type: \"interior\"|\"exterior\", wallColor?, accentColor?, wallPattern?, floorColor?, floorPattern?, trimColor?, ceilingLight?, windowWall? }",
+      "description": "{ type: \"interior\"|\"exterior\", palette?, wallColor?, accentColor?, accentWall?, wallPattern?, floorColor?, floorPattern?, trimColor?, ceilingColor?, fabricColor?, ceilingLight?, windowWall? }",
       "properties": {
         "type": {
           "type": "string",
           "enum": [
             "interior",
             "exterior"
+          ]
+        },
+        "palette": {
+          "description": "Optional location colour palette preset name or { wallColor, floorColor, accentColor, fabricColor, trimColor }."
+        },
+        "wallColor": {
+          "type": "string",
+          "description": "Main wall colour (#rrggbb)."
+        },
+        "accentColor": {
+          "type": "string",
+          "description": "Accent wall / secondary pattern colour (#rrggbb)."
+        },
+        "accentWall": {
+          "type": "string",
+          "enum": [
+            "north",
+            "south",
+            "east",
+            "west"
+          ]
+        },
+        "wallPattern": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "wainscot",
+            "stripes",
+            "panels",
+            "tile",
+            "checker_tile"
+          ]
+        },
+        "floorColor": {
+          "type": "string",
+          "description": "Floor colour (#rrggbb)."
+        },
+        "floorPattern": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "wood_planks",
+            "tile",
+            "checker_tile",
+            "carpet"
+          ]
+        },
+        "trimColor": {
+          "type": "string",
+          "description": "Baseboard & window trim colour (#rrggbb)."
+        },
+        "ceilingColor": {
+          "type": "string",
+          "description": "Ceiling colour (#rrggbb)."
+        },
+        "fabricColor": {
+          "type": "string",
+          "description": "Soft-furniture & textile tint colour (sofas, rugs, beds, cushions) (#rrggbb)."
+        },
+        "ceilingLight": {
+          "type": "string",
+          "enum": [
+            "pendant",
+            "fluorescent",
+            "none"
+          ]
+        },
+        "windowWall": {
+          "type": "string",
+          "enum": [
+            "north",
+            "south",
+            "east",
+            "west",
+            "none"
           ]
         }
       },
@@ -351,6 +437,14 @@ export const ROOM_RECIPE_SCHEMA: JsonSchema = {
           "graspable": {
             "type": "boolean",
             "description": "Can be picked up; kept within hand reach of its surface edge."
+          },
+          "tintColor": {
+            "type": "string",
+            "description": "Optional palette override tint for this item (#rrggbb)."
+          },
+          "keepOriginalColor": {
+            "type": "boolean",
+            "description": "Opt out of room palette fabric/accent tinting on this item."
           }
         },
         "required": [

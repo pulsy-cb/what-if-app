@@ -4,6 +4,8 @@
 // modes at once, degrees passed as radians, free placements outside the room.
 // Each issue names the item and says how to fix it.
 
+import { validateRoomPalette } from './room-palettes.js';
+
 const PLACEMENT_KEYS = ['againstWall', 'nextTo', 'inFrontOf', 'onSurfaceOf'];
 const GUESSED_POSITION_KEYS = ['pos', 'center', 'position', 'at', 'location', 'coords'];
 
@@ -15,6 +17,12 @@ export function checkRoomRecipe(recipe) {
   const size = recipe.size;
   if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => Number.isFinite(v) && v >= 1.5 && v <= 60)) {
     issues.push('size must be [width, depth] in metres, each between 1.5 and 60');
+  }
+  if (recipe.palette !== undefined) {
+    issues.push(...validateRoomPalette(recipe.palette, 'palette'));
+  }
+  if (recipe.shell?.palette !== undefined) {
+    issues.push(...validateRoomPalette(recipe.shell.palette, 'shell.palette'));
   }
   const items = Array.isArray(recipe.items) ? recipe.items : null;
   if (!items) {

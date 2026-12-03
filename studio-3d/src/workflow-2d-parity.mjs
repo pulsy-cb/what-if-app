@@ -4,6 +4,7 @@ import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { normalizeDialogueSpans } from './facial-driver.js';
 import { planCoverage, auditCoverage, summarizeCoverage } from './shot-coverage.js';
 import { checkDirectorWardrobeWishes, checkEpisodeWardrobe, extractCastSubstitutions, STATIC_FALLBACK_CATALOG } from './vroid-wardrobe.mjs';
+import { LOOK_GRADE_NAMES, isValidLookGrade, resolveCutLook } from './color-grade.js';
 
 const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov', 'detail', 'top', 'phone']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
@@ -200,6 +201,11 @@ export function planEpisodeShots(epDir, args = {}) {
     const move = s.move || (cam === 'close' || cam === 'detail' ? 'snap' : 'push');
     const VALID_TIMES = new Set(['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm']);
     const lighting = s.lighting || (VALID_TIMES.has(time) ? time : 'day');
+    const rawLook = s.look ?? s.grade;
+    if (rawLook !== undefined && rawLook !== null && rawLook !== '' && rawLook !== 'default' && rawLook !== 'none' && !isValidLookGrade(String(rawLook))) {
+      throw new Error(`Shot ${s.id}: invalid look/grade "${rawLook}" (valid: ${LOOK_GRADE_NAMES.join(', ')})`);
+    }
+    const look = rawLook && isValidLookGrade(String(rawLook)) ? String(rawLook).trim().toLowerCase() : undefined;
 
     plannedCuts.push({
       id: s.id,
@@ -212,6 +218,7 @@ export function planEpisodeShots(epDir, args = {}) {
       cam,
       angle,
       move,
+      ...(look ? { look } : {}),
       text,
     });
 
@@ -225,7 +232,7 @@ export function planEpisodeShots(epDir, args = {}) {
       startSec,
       endSec,
       lighting,
-      ...(s.look ? { look: s.look } : {}),
+      ...(look ? { look } : {}),
       ...(s.foreground ? { foreground: s.foreground } : s.fg ? { foreground: s.fg } : {}),
       ...(s.transition ? { transition: s.transition } : {}),
       ...(Array.isArray(s.vfx) ? { vfx: s.vfx } : {}),
@@ -404,6 +411,7 @@ export function buildEpisodePin(epDir, { charsDir = null, catalog = null } = {})
       room: c.room,
       cam: c.camera?.cam || c.cam || 'medium',
       angle: c.camera?.angle || c.angle || 'level',
+      look: resolveCutLook(c, ep || epMeta),
       words: cutWords.join(' '),
       ...(card
         ? {
@@ -546,6 +554,17 @@ export function editEpisodeShot(epDir, { id, cut, scenes = null, words = [], cas
     startSec: cut.startSec ?? baseShot.startSec,
     endSec: cut.endSec ?? baseShot.endSec,
   };
+  // Normalize look/grade override & allow clearing back to episode default with null/'default'/'none'
+  if ('look' in cut || 'grade' in cut) {
+    const rawGrade = cut.look !== undefined ? cut.look : cut.grade;
+    if (rawGrade === null || rawGrade === '' || rawGrade === 'default' || rawGrade === 'none') {
+      delete mergedShot.look;
+      delete mergedShot.grade;
+    } else {
+      mergedShot.look = String(rawGrade).trim().toLowerCase();
+      delete mergedShot.grade;
+    }
+  }
 
   writeJson(shotPath, mergedShot);
 
