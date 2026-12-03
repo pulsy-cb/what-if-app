@@ -121,4 +121,6 @@ test('wiring: runtime, render files, tools in MCP + orchestrator, agents, compos
   assert.match(read('../docker-compose.yml'), /POLY_PIZZA_API_KEY: \$\{POLY_PIZZA_API_KEY:-\}/);
   assert.match(read('../.env.example'), /^POLY_PIZZA_API_KEY=$/m);
   assert.match(read('../studio-3d/.gitignore'), /^polypizza\/$/m, 'downloaded models are not committed');
+  assert.match(read('../studio-3d/modal_t4_render.py'), /props3d\//, 'Modal bundle packs props3d/*.glb');
+  assert.match(read('../studio-3d/server.mjs'), /\/props3d\//, 'Preview server serves /props3d/*.glb');
 });

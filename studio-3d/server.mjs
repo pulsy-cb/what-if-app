@@ -91,6 +91,8 @@ const server = http.createServer((req, res) => {
     filePath = resolveInside(CHARS_DIR, urlPath.slice('/characters/'.length));
   } else if (urlPath.startsWith('/gestures/')) {
     filePath = resolveInside(GESTURES_DIR, urlPath.slice('/gestures/'.length));
+  } else if (urlPath.startsWith('/props3d/')) {
+    filePath = resolveInside(path.join(STUDIO_DIR, 'polypizza', 'models'), urlPath.slice('/props3d/'.length));
   } else if (urlPath.startsWith('/episodes-3d/')) {
     filePath = resolveInside(EPISODES_DIR, urlPath.slice('/episodes-3d/'.length));
   } else if (preview && fs.existsSync(path.join(EPISODES_DIR, preview[1], 'episode_3d.json'))) {

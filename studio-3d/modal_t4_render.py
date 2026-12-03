@@ -429,6 +429,26 @@ def _zip_episode_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, episo
         for asset in sorted(gest_dir.rglob("*")):
             if asset.is_file():
                 zf.write(asset, f"gestures/{asset.relative_to(gest_dir).as_posix()}")
+        props_dir = episode_dir / "props3d"
+        if props_dir.is_dir():
+            for asset in sorted(props_dir.rglob("*")):
+                if asset.is_file():
+                    zf.write(asset, f"props3d/{asset.relative_to(props_dir).as_posix()}")
+        else:
+            models_dir = (studio_dir / "polypizza" / "models").resolve()
+            needed_glbs = {
+                str(p["model"])
+                for c in ep_json.get("cuts", [])
+                for p in (c.get("pieces") or [])
+                if isinstance(p, dict) and p.get("kind") == "glb" and p.get("model")
+            }
+            for model_id in sorted(needed_glbs):
+                gp = (models_dir / f"{model_id}.glb").resolve()
+                if not gp.is_relative_to(models_dir):
+                    raise ValueError(f"Invalid GLB model path: {model_id}")
+                if not gp.is_file():
+                    raise FileNotFoundError(f"Missing Poly Pizza GLB model: {gp}")
+                zf.write(gp, f"props3d/{model_id}.glb")
     return buf.getvalue()
 
 
