@@ -10,8 +10,11 @@ import { validatePropRecipe } from './src/prop-recipe.js';
 export const CARRY_GRIP_NAMES = ['pinch', 'palm'];
 
 const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
-const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov', 'detail', 'top', 'phone']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
+const VALID_VIEWS = new Set(['front', 'reverse', 'profile', 'back', 'three_quarter']);
+const VALID_FOREGROUNDS = new Set(['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none']);
+const VALID_TRANSITIONS = new Set(['cut', 'none', 'whip', 'whip-left', 'whip-right', 'flash', 'fade', 'glitch', 'blackout']);
 const VALID_OVERLAY_TYPES = new Set(['notif', 'chat', 'story', 'phone_photo', 'title_card', 'stamp', 'tag']);
 const VALID_PIECE_KINDS = new Set([
   'report', 'card', 'sign', 'counter', 'kettle', 'hospitalBed',
@@ -226,6 +229,23 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       const insetRoom = overlay?.phoneScene?.room;
       if (insetRoom && !Object.hasOwn(scenes, insetRoom)) throw new Error(`${context}: unknown PiP room "${insetRoom}"`);
     }
+    if (cut.phoneShot !== undefined) {
+      if (!cut.phoneShot || typeof cut.phoneShot !== 'object' || Array.isArray(cut.phoneShot)) {
+        throw new Error(`${context}: cut.phoneShot must be an object ({ groupTitle|name, messages?, notify?, typing?, time?, battery?, phoneScene? })`);
+      }
+      const psRoom = cut.phoneShot?.phoneScene?.room;
+      if (psRoom && !Object.hasOwn(scenes, psRoom)) throw new Error(`${context}: unknown phoneShot PiP room "${psRoom}"`);
+    }
+    const fgVal = cut.foreground ?? cut.fg ?? cut.camera?.foreground ?? cut.camera?.fg;
+    if (fgVal !== undefined && !VALID_FOREGROUNDS.has(String(fgVal))) {
+      throw new Error(`${context}: invalid foreground "${fgVal}" (valid: ${[...VALID_FOREGROUNDS].join('|')})`);
+    }
+    if (cut.transition !== undefined) {
+      const trType = typeof cut.transition === 'string' ? cut.transition : cut.transition?.type;
+      if (!trType || !VALID_TRANSITIONS.has(String(trType).toLowerCase())) {
+        throw new Error(`${context}: invalid transition "${trType}" (valid: ${[...VALID_TRANSITIONS].join('|')})`);
+      }
+    }
     for (const sp of [...(cut.dialogueSpans || []), ...(cut.dialogue || [])]) {
       if (!sp || typeof sp !== 'object') continue;
       if (sp.actor && !sp.speaker) {
@@ -312,10 +332,16 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
         throw new Error(`${context}: use camera.on (actorId) or camera.focus (prop/point) instead of camera.target`);
       }
       if (cut.camera.cam !== undefined && !VALID_CAMS.has(cut.camera.cam)) {
-        throw new Error(`${context}: invalid camera.cam "${cut.camera.cam}" (valid: ${[...VALID_CAMS].join('|')}; for close inserts use camera.focus or overlay)`);
+        throw new Error(`${context}: invalid camera.cam "${cut.camera.cam}" (valid: ${[...VALID_CAMS].join('|')}; for B-roll use detail|top|phone or camera.focus)`);
       }
       if (cut.camera.angle !== undefined && !VALID_ANGLES.has(cut.camera.angle)) {
         throw new Error(`${context}: invalid camera.angle "${cut.camera.angle}" (valid: ${[...VALID_ANGLES].join('|')})`);
+      }
+      if (cut.camera.view !== undefined && !VALID_VIEWS.has(cut.camera.view)) {
+        throw new Error(`${context}: invalid camera.view "${cut.camera.view}" (valid: ${[...VALID_VIEWS].join('|')})`);
+      }
+      if (cut.camera.zone !== undefined && (typeof cut.camera.zone !== 'string' || !cut.camera.zone.trim())) {
+        throw new Error(`${context}: camera.zone must be a non-empty room sub-zone or item id (e.g. "window", "door", "sofa", "table", "bed", "desk", "kitchen")`);
       }
       if (cut.camera.on !== undefined && !active.has(cut.camera.on)) {
         throw new Error(`${context}: camera.on "${cut.camera.on}" is not in cut.actors`);

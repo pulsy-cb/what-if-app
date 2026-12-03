@@ -213,7 +213,29 @@ export function buildQaFixHint(issue, context = {}) {
       break;
     case 'FRAMING_MONOTONY':
     case 'ESTABLISHING_OVERUSE':
-      hint = 'Diversify camera.cam across establishing, wide, medium, close, and ots with varied lensMm (28/35/50/85mm) instead of repeating establishing shots.';
+      hint = 'Diversify camera.cam across establishing, wide, medium, close, ots, detail, top, and phone with varied lensMm (28/35/50/85mm) instead of repeating establishing shots.';
+      break;
+    case 'WEAK_HOOK':
+      hint = 'Opening cut C01 must be <= 2.0 s AND include a hook punch: tight framing (cam "close"|"detail"|"top"|"pov"|"phone"), kinetic move ("snap"|"whip"), cut.vfx ("impact_flash"|"burst"|"speed_lines"|"camera_shake"), B-roll focus, or a hook title/stamp overlay.';
+      break;
+    case 'LOW_ENERGY_CUT':
+      hint = 'Every cut > 1.5 s needs at least 1 event: set a non-static camera.move ("push"|"pull"|"pan"|"snap"|"whip"), add camera.beats / cut.vfx / cut.sfx / cut.overlay / cut.transition, or shorten the cut to <= 1.5 s.';
+      break;
+    case 'STATIC_OVERUSE':
+    case 'CAMERA_MOVE_MONOTONY':
+      hint = 'No single camera.move (including "still") may exceed 55% of cuts: actively mix "push", "pull", "pan", "snap", "whip", and "still" across the episode.';
+      break;
+    case 'CAMERA_MOVE_STREAK':
+      hint = 'Never repeat the same camera.move 3 cuts in a row: switch the middle cut to a contrasting move ("push", "pull", "pan", "snap", "whip") or add camera.beats.';
+      break;
+    case 'FACELESS_STAGING_GAP':
+      hint = 'Stage at least one actor in cut.actors, or turn this cut into an intentional B-roll shot (cam "detail"|"top" with zone/focus, or cam "phone" with overlay/phoneShot).';
+      break;
+    case 'NO_VFX_USED':
+      hint = 'Add 2-4 expressive 3D/2D VFX across emotional beats: cut.vfx ("burst", "speed_lines", "impact_flash", "dramatic_vignette", "camera_shake", "dust_motes", "rain", "sparkles") or actors[].charFx ("shock_excl", "sweat_drop", "anger_vein", "focus").';
+      break;
+    case 'NO_TRANSITIONS_USED':
+      hint = 'Mark scene or beat shifts with cut.transition ("whip"|"flash"|"fade"|"glitch"), camera.move ("whip"|"snap"), or cut.vfx [{ type: "whip_blur"|"impact_flash" }].';
       break;
     case 'DIALOGUE_SPEAKER_MISSING':
       hint = 'Stage the dialogueSpan speaker inside the cut covering their spoken line, or adjust dialogueSpans timestamps to match on-screen speech.';

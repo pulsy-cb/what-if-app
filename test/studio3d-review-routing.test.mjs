@@ -46,7 +46,7 @@ test('3D review uses the selected project provider and signs its provenance', as
   fs.writeFileSync(path.join(chars, 'hero.vrm'), 'fixture');
   json('episode_3d.json', {
     slug, durationSec: 1, title: 'Review fixture', cast: [{ id: 'hero', vrmFile: 'hero.vrm' }],
-    cuts: [{ id: 'C01', room: 'room', startSec: 0, endSec: 1, actors: [{ id: 'hero' }] }],
+    cuts: [{ id: 'C01', room: 'room', startSec: 0, endSec: 1, camera: { cam: 'close', on: 'hero', move: 'snap' }, actors: [{ id: 'hero' }] }],
   });
   json('scenes_compiled.json', { room: { items: [] } });
   json('staging_cards.json', { cards: [{ id: 'C01', see: 'The subject appears' }], issues: [] });

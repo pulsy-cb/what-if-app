@@ -191,6 +191,9 @@ function dot3(a, b) {
 /** Presets that frame the whole group by default: a wide shot that cuts people off reads as a mistake. */
 export const GROUP_FRAMING_PRESETS = Object.freeze(['wide', 'establishing', 'deep']);
 
+/** Supported explicit camera viewpoints relative to actor facing / scene axis. */
+export const VALID_CAMERA_VIEWS = Object.freeze(['front', 'reverse', 'profile', 'back', 'three_quarter']);
+
 /**
  * An automatic group framing is only used when it holds the group at this share of the throw it
  * needs. Below that, squeezing three people into 9:16 gives tiny or cut-off bodies: keep the
@@ -212,7 +215,17 @@ export function isExplicitGroup(camSpec = {}) {
  */
 export function pickGroupSubjectIds(camSpec = {}, preset = 'medium', activeIds = []) {
   if (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) return camSpec.subjects;
-  if (camSpec.group === false || camSpec.focus || preset === 'pov' || preset === 'ots' || camSpec.from || camSpec.rail) return null;
+  if (
+    camSpec.group === false ||
+    camSpec.focus ||
+    preset === 'pov' ||
+    preset === 'ots' ||
+    preset === 'detail' ||
+    preset === 'top' ||
+    preset === 'phone' ||
+    camSpec.from ||
+    camSpec.rail
+  ) return null;
   if (Array.isArray(camSpec.group)) {
     const ids = camSpec.group.filter((id) => activeIds.includes(id));
     return ids.length >= 2 ? ids : null;
@@ -646,6 +659,7 @@ export function avoidForegroundActorOcclusion(
     preferredWorldSide = null,
     pairPositions = null,
     targetForward = null,
+    allowBehindTarget = false,
   } = {}
 ) {
   const others = (otherActors || []).filter((a) => a && Array.isArray(a.pos));
@@ -656,6 +670,7 @@ export function avoidForegroundActorOcclusion(
     return Boolean(s && s !== 'on-axis' && s !== preferredWorldSide);
   };
   const isBehindTarget = (p, minDot = 0.12) => {
+    if (allowBehindTarget) return false;
     if (!Array.isArray(targetForward) || targetForward.length < 3) return false;
     const vx = p[0] - targetPos[0];
     const vz = p[2] - targetPos[2];
@@ -837,4 +852,442 @@ export function solveHoldBodyAdjustment({
   }
 
   return { pos: curPos, target: curTarget, adjusted };
+}
+
+const ZONE_SYNONYMS = Object.freeze({
+  window: ['window', 'fenetre', 'vitre', 'balcon', 'balcony'],
+  door: ['door', 'porte', 'entry', 'entree', 'exit', 'sortie'],
+  sofa: ['sofa', 'couch', 'canape', 'divan', 'settee'],
+  table: ['table', 'coffee_table', 'dining_table', 'side_table', 'desk', 'bureau'],
+  bed: ['bed', 'lit', 'mattress', 'hospital_bed', 'hospitalbed'],
+  desk: ['desk', 'bureau', 'workstation', 'table'],
+  kitchen: ['kitchen', 'cuisine', 'counter', 'comptoir', 'stove', 'sink', 'fridge', 'island'],
+  counter: ['counter', 'comptoir', 'bar', 'checkout', 'caisse', 'reception'],
+  clock: ['clock', 'horloge', 'wall_clock', 'pendule'],
+  lamp: ['lamp', 'lampe', 'floor_lamp', 'table_lamp'],
+  chair: ['chair', 'chaise', 'armchair', 'fauteuil', 'stool', 'seat'],
+  tv: ['tv', 'television', 'screen', 'ecran', 'monitor'],
+  shelf: ['shelf', 'bookshelf', 'bookcase', 'etagere', 'rayonnage', 'wardrobe', 'placard'],
+  mirror: ['mirror', 'miroir', 'vanity'],
+  plant: ['plant', 'plante', 'potted'],
+});
+
+function normZoneToken(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function inwardNormalForPoint(x, z, roomData) {
+  const [W = 6, D = 5] = roomData?.size || [6, 5];
+  const hw = W * 0.5;
+  const hd = D * 0.5;
+  const distN = Math.abs(z - (-hd));
+  const distS = Math.abs(z - hd);
+  const distW = Math.abs(x - (-hw));
+  const distE = Math.abs(x - hw);
+  const minD = Math.min(distN, distS, distW, distE);
+  if (minD > 0.75) {
+    // Interior object: default normal pointing toward room center (or +Z if near origin)
+    const len = Math.hypot(-x, -z);
+    return len > 0.25 ? [-x / len, 0, -z / len] : [0, 0, 1];
+  }
+  if (minD === distN) return [0, 0, 1];
+  if (minD === distS) return [0, 0, -1];
+  if (minD === distW) return [1, 0, 0];
+  return [-1, 0, 0];
+}
+
+function wallTarget(wall, roomData, heightY = 1.35) {
+  const [W = 6, D = 5] = roomData?.size || [6, 5];
+  const hw = W * 0.5;
+  const hd = D * 0.5;
+  switch (wall) {
+    case 'north': return { pos: [0, heightY, -hd + 0.14], normal: [0, 0, 1] };
+    case 'south': return { pos: [0, heightY, hd - 0.14], normal: [0, 0, -1] };
+    case 'west': return { pos: [-hw + 0.14, heightY, 0], normal: [1, 0, 0] };
+    case 'east': return { pos: [hw - 0.14, heightY, 0], normal: [-1, 0, 0] };
+    default: return { pos: [0, heightY, 0], normal: [0, 0, 1] };
+  }
+}
+
+/**
+ * Resolve a named room sub-zone or furniture/piece id (e.g. "window", "door", "sofa", "table",
+ * "bed", "desk", "kitchen", "clock", "north", "corner_nw", or any exact room item / cut piece id)
+ * to a world target position, inward viewing normal, and approximate radius.
+ */
+export function resolveRoomZoneTarget(zone, roomData = null, pieces = []) {
+  const raw = String(zone || '').trim();
+  if (!raw) return null;
+  const key = normZoneToken(raw);
+  const items = Array.isArray(roomData?.items) ? roomData.items : [];
+  const pieceList = Array.isArray(pieces) ? pieces : [];
+
+  const fromPiece = (p) => {
+    const pos = Array.isArray(p.pos) && p.pos.length >= 3 ? [Number(p.pos[0]), Number(p.pos[1]), Number(p.pos[2])] : [0, 0.9, 0];
+    const size = Array.isArray(p.size) && p.size.length >= 2 ? p.size : [0.35, 0.35, 0.35];
+    const radius = Math.max(0.14, Math.hypot(size[0] || 0.3, size[1] || 0.3, size[2] || size[0] || 0.3) * 0.5);
+    const yaw = Number(p.yaw);
+    const normal = Number.isFinite(yaw)
+      ? [Math.sin(yaw), 0, Math.cos(yaw)]
+      : inwardNormalForPoint(pos[0], pos[2], roomData);
+    return { id: p.id, kind: 'piece', pos, radius: round(radius, 3), extent: round(Math.max(size[0] || 0.4, size[2] || size[0] || 0.4), 3), normal };
+  };
+
+  const fromItem = (it) => {
+    const cx = Number(it.centerX ?? it.x ?? 0);
+    const cz = Number(it.centerZ ?? it.z ?? 0);
+    const minY = Number.isFinite(it.worldMinY) ? Number(it.worldMinY) : 0;
+    const maxY = Number.isFinite(it.worldMaxY) ? Number(it.worldMaxY) : 1.0;
+    const isSurface = it.role === 'surface' || it.role === 'bed' || /table|desk|counter|bed|bureau|comptoir/.test(normZoneToken(it.id));
+    const cy = isSurface ? maxY : minY + (maxY - minY) * 0.6;
+    const w = it.fp ? Math.max(0.2, it.fp.maxX - it.fp.minX) : 0.7;
+    const d = it.fp ? Math.max(0.2, it.fp.maxZ - it.fp.minZ) : 0.7;
+    const h = Math.max(0.15, maxY - minY);
+    const radius = Math.max(0.2, Math.hypot(w, h, d) * 0.35);
+    const normal = Number.isFinite(it.rotY) && (it.againstWall || it.isWallFixture || it.role === 'door')
+      ? [Math.sin(it.rotY), 0, Math.cos(it.rotY)]
+      : inwardNormalForPoint(cx, cz, roomData);
+    return {
+      id: it.id,
+      kind: 'item',
+      pos: [round(cx, 3), round(cy, 3), round(cz, 3)],
+      topY: round(maxY, 3),
+      radius: round(radius, 3),
+      extent: round(Math.max(w, d), 3),
+      normal,
+    };
+  };
+
+  // 1. Exact id match in cut pieces, then room items
+  const exactPiece = pieceList.find((p) => p?.id && normZoneToken(p.id) === key);
+  if (exactPiece) return fromPiece(exactPiece);
+  const exactItem = items.find((it) => it?.id && normZoneToken(it.id) === key);
+  if (exactItem) return fromItem(exactItem);
+
+  // 2. Semantic / synonym match against cut pieces and room items
+  const synonyms = new Set([key, ...(ZONE_SYNONYMS[key] || [])]);
+  for (const [canon, list] of Object.entries(ZONE_SYNONYMS)) {
+    if (list.includes(key)) {
+      synonyms.add(canon);
+      for (const s of list) synonyms.add(s);
+    }
+  }
+  const matchesAny = (haystack) => {
+    const tok = normZoneToken(haystack);
+    if (!tok) return false;
+    for (const syn of synonyms) {
+      if (tok === syn || tok.includes(syn)) return true;
+    }
+    return false;
+  };
+
+  const fuzzyPiece = pieceList.find((p) => matchesAny(`${p?.id || ''} ${p?.kind || ''} ${p?.preset || ''}`));
+  if (fuzzyPiece) return fromPiece(fuzzyPiece);
+  const fuzzyItem = items.find((it) => matchesAny(`${it?.id || ''} ${it?.role || ''} ${it?.asset || ''}`));
+  if (fuzzyItem) return fromItem(fuzzyItem);
+
+  // 3. Room architectural features (windowWall, walls, corners, center, left/right)
+  const [W = 6, D = 5] = roomData?.size || [6, 5];
+  const hw = W * 0.5;
+  const hd = D * 0.5;
+  if (synonyms.has('window')) {
+    const ww = roomData?.shell?.windowWall || 'north';
+    const wt = wallTarget(ww, roomData, 1.45);
+    return { id: 'window', kind: 'wall', pos: wt.pos, radius: 0.75, extent: 1.4, normal: wt.normal };
+  }
+  if (synonyms.has('door')) {
+    const dt = wallTarget('east', roomData, 1.15);
+    return { id: 'door', kind: 'wall', pos: dt.pos, radius: 0.7, extent: 1.1, normal: dt.normal };
+  }
+  if (['north', 'south', 'east', 'west'].includes(key)) {
+    const wt = wallTarget(key, roomData, 1.35);
+    return { id: key, kind: 'wall', pos: wt.pos, radius: 0.85, extent: 1.6, normal: wt.normal };
+  }
+  if (key === 'center') {
+    return { id: 'center', kind: 'zone', pos: [0, 1.15, 0], radius: 0.9, extent: 1.4, normal: [0, 0, 1] };
+  }
+  if (key === 'left') {
+    return { id: 'left', kind: 'zone', pos: [round(-hw * 0.45, 3), 1.2, 0], radius: 0.8, extent: 1.2, normal: [0.55, 0, 0.83] };
+  }
+  if (key === 'right') {
+    return { id: 'right', kind: 'zone', pos: [round(hw * 0.45, 3), 1.2, 0], radius: 0.8, extent: 1.2, normal: [-0.55, 0, 0.83] };
+  }
+  const corners = {
+    corner_nw: { pos: [-hw * 0.62, 1.25, -hd * 0.62], normal: [0.707, 0, 0.707] },
+    corner_ne: { pos: [hw * 0.62, 1.25, -hd * 0.62], normal: [-0.707, 0, 0.707] },
+    corner_sw: { pos: [-hw * 0.62, 1.25, hd * 0.62], normal: [0.707, 0, -0.707] },
+    corner_se: { pos: [hw * 0.62, 1.25, hd * 0.62], normal: [-0.707, 0, -0.707] },
+  };
+  if (corners[key]) {
+    return { id: key, kind: 'corner', pos: corners[key].pos.map((v) => round(v, 3)), radius: 0.85, extent: 1.4, normal: corners[key].normal };
+  }
+  return null;
+}
+
+/**
+ * Compute horizontal unit direction from subject toward camera for an explicit viewpoint:
+ * - "front": straight frontal face framing
+ * - "three_quarter": classic 3/4 framing (default)
+ * - "profile": 90° side profile (left or right via `side`)
+ * - "reverse": counter-shot from partner's side looking back at subject, or 180°/opposite-side over-shoulder when solo
+ * - "back": behind actor looking over their back into the scene
+ */
+export function computeViewCameraDirection({
+  forward = [0, 0, 1],
+  side = 'right',
+  view = 'three_quarter',
+  lateralFrac = 0.26,
+  partnerPos = null,
+  subjectPos = null,
+} = {}) {
+  const fwd = norm3([forward[0] || 0, 0, forward[2] || 0]);
+  const right = norm3([-fwd[2], 0, fwd[0]]);
+  const sideSign = side === 'left' ? -1 : 1;
+  const v = VALID_CAMERA_VIEWS.includes(view) ? view : 'three_quarter';
+
+  if (v === 'front') {
+    return {
+      dir: norm3([fwd[0] + right[0] * 0.06 * sideSign, 0, fwd[2] + right[2] * 0.06 * sideSign]),
+      view: 'front',
+      allowBehind: false,
+    };
+  }
+  if (v === 'profile') {
+    return {
+      dir: norm3([right[0] * sideSign + fwd[0] * 0.06, 0, right[2] * sideSign + fwd[2] * 0.06]),
+      view: 'profile',
+      allowBehind: true,
+    };
+  }
+  if (v === 'back') {
+    return {
+      dir: norm3([-fwd[0] + right[0] * 0.18 * sideSign, 0, -fwd[2] + right[2] * 0.18 * sideSign]),
+      view: 'back',
+      allowBehind: true,
+    };
+  }
+  if (v === 'reverse') {
+    if (Array.isArray(partnerPos) && Array.isArray(subjectPos)) {
+      const dx = partnerPos[0] - subjectPos[0];
+      const dz = partnerPos[2] - subjectPos[2];
+      if (Math.hypot(dx, dz) > 0.15) {
+        const toPartner = norm3([dx, 0, dz]);
+        const partnerRight = norm3([-toPartner[2], 0, toPartner[0]]);
+        // Look back at subject from partner's side (counter-shot onto subject's face)
+        return {
+          dir: norm3([toPartner[0] + partnerRight[0] * 0.42 * sideSign, 0, toPartner[2] + partnerRight[2] * 0.42 * sideSign]),
+          view: 'reverse',
+          allowBehind: true,
+        };
+      }
+    }
+    // Solo reverse: opposite-side over-shoulder perspective looking past actor into the scene
+    return {
+      dir: norm3([-fwd[0] * 0.65 + right[0] * 0.76 * sideSign, 0, -fwd[2] * 0.65 + right[2] * 0.76 * sideSign]),
+      view: 'reverse',
+      allowBehind: true,
+    };
+  }
+  return {
+    dir: norm3([fwd[0] + right[0] * lateralFrac * sideSign, 0, fwd[2] + right[2] * lateralFrac * sideSign]),
+    view: 'three_quarter',
+    allowBehind: false,
+  };
+}
+
+/**
+ * Compute B-roll macro/detail camera endpoints (`cam: "detail"`) aimed at a prop, room feature,
+ * or 3D point with short subtle camera motion. Works with zero actors.
+ */
+export function computeDetailCamera({
+  target = [0, 1.0, 0],
+  boundsRadius = 0.25,
+  normal = null,
+  side = 'right',
+  angle = 'level',
+  move = 'push',
+  fovDeg = 32,
+  aspect = 9 / 16,
+  roomData = null,
+  offset = null,
+} = {}) {
+  const tgt = [Number(target[0]) || 0, Number(target[1]) || 0, Number(target[2]) || 0];
+  const sideSign = side === 'left' ? -1 : 1;
+  const baseNormal = Array.isArray(normal) && Math.hypot(normal[0], normal[2]) > 1e-4
+    ? norm3([normal[0], 0, normal[2]])
+    : inwardNormalForPoint(tgt[0], tgt[2], roomData);
+  const right = norm3([-baseNormal[2], 0, baseNormal[0]]);
+
+  let fromPos;
+  if (Array.isArray(offset) && offset.length >= 3) {
+    fromPos = [tgt[0] + offset[0], tgt[1] + offset[1], tgt[2] + offset[2]];
+  } else {
+    const vHalf = (clamp(fovDeg, 16, 75) * DEG) / 2;
+    const hHalf = Math.atan(Math.tan(vHalf) * Math.max(0.35, aspect));
+    const fit = boundsRadius > 0.05 ? (boundsRadius / Math.tan(Math.min(vHalf, hHalf))) * 1.45 : 0.72;
+    const dist = clamp(Math.max(0.58, fit), 0.55, 2.35);
+    const yOff = angle === 'high' ? dist * 0.42 : angle === 'low' ? -dist * 0.20 : dist * 0.14;
+    const dir = norm3([baseNormal[0] + right[0] * 0.24 * sideSign, 0, baseNormal[2] + right[2] * 0.24 * sideSign]);
+    fromPos = [
+      tgt[0] + dir[0] * dist,
+      Math.max(0.24, tgt[1] + yOff),
+      tgt[2] + dir[2] * dist,
+    ];
+  }
+  fromPos = roomData ? clampCameraToRoom(fromPos, roomData) : fromPos;
+
+  const toTgt = [tgt[0] - fromPos[0], tgt[1] - fromPos[1], tgt[2] - fromPos[2]];
+  let toPos = [...fromPos];
+  let toFov = fovDeg;
+  let moveCurve = 'smooth';
+
+  if (move === 'push' || move === 'slow_push' || move === 'dolly_in') {
+    toPos = [fromPos[0] + toTgt[0] * 0.14, fromPos[1] + toTgt[1] * 0.10, fromPos[2] + toTgt[2] * 0.14];
+    toFov = Math.max(16, fovDeg - 2.5);
+  } else if (move === 'pull' || move === 'dolly_out') {
+    toPos = [fromPos[0] - toTgt[0] * 0.18, fromPos[1] - toTgt[1] * 0.10, fromPos[2] - toTgt[2] * 0.18];
+    toFov = Math.min(72, fovDeg + 2.5);
+  } else if (move === 'pan') {
+    toPos = [fromPos[0] + right[0] * 0.24 * sideSign, fromPos[1], fromPos[2] + right[2] * 0.24 * sideSign];
+  } else if (move === 'snap') {
+    toPos = [fromPos[0] + toTgt[0] * 0.18, fromPos[1] + toTgt[1] * 0.12, fromPos[2] + toTgt[2] * 0.18];
+    toFov = Math.max(16, fovDeg - 3.5);
+    moveCurve = 'snap';
+  } else if (move === 'whip') {
+    fromPos = [fromPos[0] + right[0] * 0.55 * sideSign, fromPos[1], fromPos[2] + right[2] * 0.55 * sideSign];
+    moveCurve = 'whip';
+  }
+
+  fromPos = roomData ? clampCameraToRoom(fromPos, roomData) : fromPos;
+  toPos = roomData ? clampCameraToRoom(toPos, roomData) : toPos;
+
+  return {
+    from: { pos: fromPos.map((v) => round(v, 3)), target: tgt.map((v) => round(v, 3)), fov: round(fovDeg, 2) },
+    to: { pos: toPos.map((v) => round(v, 3)), target: tgt.map((v) => round(v, 3)), fov: round(toFov, 2) },
+    moveCurve,
+  };
+}
+
+/**
+ * Compute vertical overhead / top-down camera endpoints (`cam: "top"`), 3D equivalent of tabletopShot.
+ * Uses a tiny horizontal epsilon so `lookAt` stays gimbal-free.
+ */
+export function computeTopDownCamera({
+  target = [0, 0.78, 0],
+  surfaceExtent = 0.85,
+  height = null,
+  side = 'right',
+  move = 'push',
+  fovDeg = 42,
+  aspect = 9 / 16,
+  roomData = null,
+} = {}) {
+  const tgt = [Number(target[0]) || 0, Number(target[1]) || 0, Number(target[2]) || 0];
+  const sideSign = side === 'left' ? -1 : 1;
+  const maxCeilY = roomData && roomData.shell?.type !== 'exterior'
+    ? Math.max(tgt[1] + 0.65, (roomData.height || 2.85) - 0.18)
+    : tgt[1] + 3.2;
+
+  const vHalf = (clamp(fovDeg, 18, 78) * DEG) / 2;
+  const hHalf = Math.atan(Math.tan(vHalf) * Math.max(0.35, aspect));
+  const fitH = (Math.max(0.45, surfaceExtent) * 0.65) / Math.tan(Math.min(vHalf, hHalf));
+  const desiredH = height != null && Number.isFinite(Number(height))
+    ? Number(height)
+    : clamp(Math.max(1.0, fitH), 0.85, 2.1);
+
+  const camY = clamp(tgt[1] + desiredH, tgt[1] + 0.65, maxCeilY);
+  const epsZ = 0.035; // tiny Z offset prevents lookAt up-vector gimbal flip
+  let fromPos = [tgt[0], camY, tgt[2] + epsZ];
+  let toPos = [...fromPos];
+  let toTarget = [...tgt];
+  let toFov = fovDeg;
+  let moveCurve = 'smooth';
+
+  if (move === 'push' || move === 'slow_push' || move === 'dolly_in') {
+    toPos[1] = Math.max(tgt[1] + 0.58, camY - (camY - tgt[1]) * 0.15);
+    toFov = Math.max(20, fovDeg - 3);
+  } else if (move === 'pull' || move === 'dolly_out') {
+    toPos[1] = Math.min(maxCeilY, camY + (camY - tgt[1]) * 0.16);
+    toFov = Math.min(72, fovDeg + 3);
+  } else if (move === 'pan') {
+    const drift = 0.24 * sideSign;
+    toPos[0] = fromPos[0] + drift;
+    toTarget[0] = tgt[0] + drift;
+  } else if (move === 'snap') {
+    toPos[1] = Math.max(tgt[1] + 0.58, camY - (camY - tgt[1]) * 0.18);
+    toFov = Math.max(20, fovDeg - 4);
+    moveCurve = 'snap';
+  } else if (move === 'whip') {
+    fromPos[0] = tgt[0] + 0.45 * sideSign;
+    moveCurve = 'whip';
+  }
+
+  fromPos = roomData ? clampCameraToRoom(fromPos, roomData) : fromPos;
+  toPos = roomData ? clampCameraToRoom(toPos, roomData) : toPos;
+
+  return {
+    from: { pos: fromPos.map((v) => round(v, 3)), target: tgt.map((v) => round(v, 3)), fov: round(fovDeg, 2) },
+    to: { pos: toPos.map((v) => round(v, 3)), target: toTarget.map((v) => round(v, 3)), fov: round(toFov, 2) },
+    moveCurve,
+  };
+}
+
+/**
+ * Compute shallow-DOF 3D backdrop camera for a full-frame smartphone shot (`cam: "phone"`).
+ * Frames the actor/room softly behind the 2D full-frame phone screen (or tight onto a 3D phone prop).
+ */
+export function computePhoneCamera({
+  target = null,
+  actor = null,
+  roomData = null,
+  side = 'right',
+  move = 'push',
+  fovDeg = 38,
+} = {}) {
+  const sideSign = side === 'left' ? -1 : 1;
+  let tgt = target ? [...target] : [0, 1.25, 0];
+  let dir = [0.22 * sideSign, 0, 1];
+  let dist = 1.65;
+
+  if (actor?.pos) {
+    const fwd = norm3(actor.forward || [0, 0, 1]);
+    const right = norm3([-fwd[2], 0, fwd[0]]);
+    // Over-hand / intimate room bokeh behind the full-frame phone
+    tgt = [actor.pos[0] + fwd[0] * 0.35, (actor.pos[1] ?? 0) + 1.18, actor.pos[2] + fwd[2] * 0.35];
+    dir = norm3([fwd[0] * 0.72 + right[0] * 0.45 * sideSign, 0, fwd[2] * 0.72 + right[2] * 0.45 * sideSign]);
+    dist = 1.15;
+  } else if (target) {
+    const n = inwardNormalForPoint(tgt[0], tgt[2], roomData);
+    const r = norm3([-n[2], 0, n[0]]);
+    dir = norm3([n[0] + r[0] * 0.18 * sideSign, 0, n[2] + r[2] * 0.18 * sideSign]);
+    dist = 1.35;
+  }
+
+  let fromPos = [tgt[0] + dir[0] * dist, Math.max(0.4, tgt[1] + 0.08), tgt[2] + dir[2] * dist];
+  fromPos = roomData ? clampCameraToRoom(fromPos, roomData) : fromPos;
+  let toPos = [...fromPos];
+  let toFov = fovDeg;
+  let moveCurve = 'smooth';
+  if (move === 'push' || move === 'snap') {
+    toPos = [fromPos[0] - dir[0] * 0.16, fromPos[1], fromPos[2] - dir[2] * 0.16];
+    toFov = fovDeg - 2;
+    if (move === 'snap') moveCurve = 'snap';
+  } else if (move === 'pull') {
+    toPos = [fromPos[0] + dir[0] * 0.18, fromPos[1], fromPos[2] + dir[2] * 0.18];
+    toFov = fovDeg + 2;
+  } else if (move === 'pan') {
+    const right = norm3([-dir[2], 0, dir[0]]);
+    toPos = [fromPos[0] + right[0] * 0.22 * sideSign, fromPos[1], fromPos[2] + right[2] * 0.22 * sideSign];
+  }
+  toPos = roomData ? clampCameraToRoom(toPos, roomData) : toPos;
+
+  return {
+    from: { pos: fromPos.map((v) => round(v, 3)), target: tgt.map((v) => round(v, 3)), fov: round(fovDeg, 2) },
+    to: { pos: toPos.map((v) => round(v, 3)), target: tgt.map((v) => round(v, 3)), fov: round(toFov, 2) },
+    moveCurve,
+  };
 }
