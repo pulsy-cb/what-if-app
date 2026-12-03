@@ -275,7 +275,7 @@ test('Crew 3D: rejection routing wakes casting on CLONED_OUTFIT and stops at max
     const epDir = path.join(dataRoot, 'episodes-3d', slug);
     fs.mkdirSync(path.join(epDir, 'out'), { recursive: true });
     fs.writeFileSync(path.join(epDir, 'audio.wav'), 'wav');
-    fs.writeFileSync(path.join(epDir, 'words.json'), '[]');
+    fs.writeFileSync(path.join(epDir, 'words.json'), JSON.stringify([{ w: 'Test', s: 0, e: 0.5 }]));
     fs.writeFileSync(path.join(epDir, 'DIRECTOR.md'), '# Dir\n' + 'a'.repeat(220));
     fs.writeFileSync(path.join(epDir, 'plan.json'), '{}');
     fs.writeFileSync(path.join(epDir, 'staging_cards.json'), JSON.stringify({ cards: [{ id: 'C01' }] }));

@@ -58,13 +58,58 @@ function readJsonSafe<T>(filePath: string, fallback: T): T {
   }
 }
 
+const PREREQ_TOOLS = ['studio3d_create_episode', 'studio3d_plan_shots', 'studio3d_write_director', 'studio3d_stage_shots'];
+
+function describeMissingPrereqs(state: Episode3DState): string[] {
+  const missing: string[] = [];
+  if (!state.hasAudioAndWords) missing.push('la voix (audio.wav + words.json horodaté)');
+  if (!state.hasDirectorAndPlan) missing.push('le plan (DIRECTOR.md, plan.json, staging_cards.json)');
+  return missing;
+}
+
+/**
+ * Root cause among a chain of prerequisite tools: for each tool keep only its LATEST call,
+ * then return the most upstream tool (order of `tools`) whose latest call failed, as
+ * "<tool>: <error>". A failed create_episode is reported instead of the plan_shots
+ * "words.json missing" symptom it causes; a tool that later succeeded is ignored.
+ */
+export function lastToolFailure(messages: Array<{ role: string; content: string; payload: string | null }>, tools: string[]): string {
+  const latest = new Map<string, { ok: boolean; content: string }>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== 'tool' || !m.payload) continue;
+    let payload: { name?: string; ok?: boolean } | null = null;
+    try {
+      payload = JSON.parse(m.payload);
+    } catch {
+      continue;
+    }
+    if (!payload?.name || !tools.includes(payload.name) || latest.has(payload.name)) continue;
+    latest.set(payload.name, { ok: payload.ok !== false, content: m.content });
+  }
+  for (const tool of tools) {
+    const entry = latest.get(tool);
+    if (!entry || entry.ok) continue;
+    let detail = entry.content.replace(/^ERROR\s*/, '').trim();
+    try {
+      const parsed = JSON.parse(detail);
+      if (parsed && typeof parsed.error === 'string') detail = parsed.error;
+    } catch {
+      /* plain text */
+    }
+    return `${tool}: ${detail.split('\n').filter(Boolean).slice(0, 3).join(' ').slice(0, 400)}`;
+  }
+  return '';
+}
+
 export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3DState {
   const epDir = path.join(episodes3DRoot(dataRoot), slug);
   const charsDir = path.join(dataRoot, 'characters');
   const revDir = reviews3DRoot(dataRoot);
 
+  const wordsDoc = readJsonSafe<unknown>(path.join(epDir, 'words.json'), null);
   const hasAudioAndWords =
-    fs.existsSync(path.join(epDir, 'audio.wav')) && fs.existsSync(path.join(epDir, 'words.json'));
+    fs.existsSync(path.join(epDir, 'audio.wav')) && Array.isArray(wordsDoc) && wordsDoc.length > 0;
   const dirText = fs.existsSync(path.join(epDir, 'DIRECTOR.md'))
     ? fs.readFileSync(path.join(epDir, 'DIRECTOR.md'), 'utf8')
     : '';
@@ -772,6 +817,54 @@ export async function runStudio3DCrew(opts: {
       bus.emit(threadId, 'assistant_message', { id, text: msg });
       finishTurn(totalSteps, false);
       return true;
+    }
+
+    // 1a. Hard gate: nothing downstream can work without narration timings and a shot plan.
+    // Before this gate a failed studio3d_create_episode (source/voice) let Casting, Art Dept and
+    // DoP run for 12+ minutes before dying on "words.json missing" (run zeqhrkq02lg).
+    let preState = inspectEpisode3DState(slug, ctx.dataRoot);
+    if (!preState.hasAudioAndWords || !preState.hasDirectorAndPlan) {
+      const missing = describeMissingPrereqs(preState);
+      const cause = lastToolFailure(db.listMessages(threadId), PREREQ_TOOLS);
+      bus.emit(threadId, 'notice', {
+        text: `[Superviseur] Prérequis manquants après le Showrunner (${missing.join(', ')}) — une tentative de récupération ciblée...`,
+      });
+      const rRec = await runSpecialist({
+        spec: { ...SPECIALISTS.showrunner, maxSteps: 8 },
+        brief: [
+          `RÉCUPÉRATION SHOWRUNNER pour "${slug}" : il manque ${missing.join(', ')}.`,
+          cause ? `Dernier échec : ${cause}` : '',
+          `Relance uniquement les étapes manquantes (studio3d_create_episode pour l'audio et words.json, puis studio3d_plan_shots, studio3d_write_director, studio3d_stage_shots). Si studio3d_create_episode échoue encore pour une raison externe (service :8005, Modal, clé), arrête-toi et explique la cause exacte : n'invente pas de contournement.`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        deps,
+        threadId,
+        ctx,
+        provider,
+        signal,
+      });
+      totalSteps += rRec.steps;
+      if (rRec.aborted || signal.aborted) {
+        finishTurn(totalSteps, true);
+        return true;
+      }
+      preState = inspectEpisode3DState(slug, ctx.dataRoot);
+      if (!preState.hasAudioAndWords || !preState.hasDirectorAndPlan) {
+        const stillMissing = describeMissingPrereqs(preState);
+        const lastCause = lastToolFailure(db.listMessages(threadId), PREREQ_TOOLS);
+        const msg = [
+          `[Superviseur] Arrêt avant le casting : "${slug}" n'a toujours pas ${stillMissing.join(', ')}.`,
+          lastCause ? `Cause : ${lastCause}` : '',
+          `Casting, décors et caméra n'ont pas été lancés pour ne pas travailler dans le vide. Corrige la cause (service de voix :8005, source, clés), puis relance.`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const id = db.addMessage(threadId, 'assistant', msg, { specialist: 'supervisor' });
+        bus.emit(threadId, 'assistant_message', { id, text: msg });
+        finishTurn(totalSteps, false);
+        return true;
+      }
     }
 
     const afterShowInitial = inspectEpisode3DState(slug, ctx.dataRoot);
