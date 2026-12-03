@@ -1839,7 +1839,7 @@ async function handleTool(name, args = {}, requestId) {
       // Coverage audit (spec-only): jump cuts, ignored staging-card framings, runs of fixed cameras.
       const coverageEp = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
       const coverageCards = readJsonSafe(path.join(epDir, 'staging_cards.json'), null)?.cards || [];
-      qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards });
+      qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards, words: readJsonSafe(path.join(epDir, 'words.json'), []) });
       const coverageHint = (i) => `[${i.cutId}] ${i.code}: ${i.detail}. ${i.hint}`;
       qa.fixHints = [
         ...qa.coverage.filter((i) => i.severity === 'error').map(coverageHint),
@@ -2109,7 +2109,7 @@ async function handleTool(name, args = {}, requestId) {
     }
 
     // Shot coverage: a jump cut blocks, the rest of the repetition is reported with the fix.
-    for (const issue of auditCoverage(cuts, { cards: staging?.cards || [] })) {
+    for (const issue of auditCoverage(cuts, { cards: staging?.cards || [], words: readJsonSafe(path.join(epDir, 'words.json'), []) })) {
       (issue.severity === 'error' ? blocking : warnings).push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
 

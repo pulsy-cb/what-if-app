@@ -451,7 +451,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     shots,
     // Proposed coverage (staging card intent first, then editing grammar) and what already repeats.
     coverage: planCoverage(shots),
-    coverageIssues: ep?.cuts?.length ? auditCoverage(ep.cuts, { cards: staging?.cards || [] }) : [],
+    coverageIssues: ep?.cuts?.length ? auditCoverage(ep.cuts, { cards: staging?.cards || [], words }) : [],
   };
 }
 
