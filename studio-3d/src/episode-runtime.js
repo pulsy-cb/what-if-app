@@ -40,7 +40,8 @@ import {
   attachHeldPropToHand,
   evaluatePropRelease,
 } from './interactions-helper.js';
-import { createFacialTrack } from './facial-driver.js';
+import { createFacialTrack, normalizeDialogueSpans } from './facial-driver.js';
+import { reactionDelaySec, easeRamp } from './motion-onset.js';
 import { drawOverlays2D, drawSyncedSubtitles } from './overlays-2d.js';
 import { applyCharacterFx, drawCharacterFx2D } from './char-fx.js';
 import {
@@ -267,6 +268,8 @@ function createPaperReport() {
   );
 }
 let GESTURES = {};
+/** Normalized dialogue spans { speaker, start, end }: who leads a movement started on a word. */
+let SPEAKER_SPANS = [];
 let HAND_PHONE = null;
 let HAND_MUG = null;
 let LAST_CUT_ID = null;
@@ -1352,6 +1355,12 @@ function evaluateEpisodeAtFrame(frameIdx) {
     activeActors.push({ actor, baseSp, ...resolved });
   }
 
+  // People starting a gesture on the same word: the speaker leads, the others react a few frames later.
+  const gestureStarts = activeActors
+    .filter(({ sp }) => sp.gesture)
+    .map(({ actor, gestureLocalT }) => ({ id: actor.id, startSec: tSec - gestureLocalT }));
+  const speakerAt = (sec) => SPEAKER_SPANS.find((span) => sec >= span.start - 0.05 && sec <= span.end)?.speaker ?? null;
+
   // 5. Pose each active actor + morphology + calibrated interaction + beats + micro-motions
   const lipStats = {};
   const pendingHeldPropSyncs = [];
@@ -1387,7 +1396,11 @@ function evaluateEpisodeAtFrame(frameIdx) {
       beatIndex,
     } = activeActors[ai];
     const warpedActionLocalT = warpedElapsedSince(tSec - actionLocalT);
-    const warpedGestureLocalT = warpedElapsedSince(tSec - gestureLocalT);
+    const gestureStartSec = tSec - gestureLocalT;
+    const reactionLag = sp.gesture && sp.gestureSync !== true
+      ? reactionDelaySec(actor.id, gestureStartSec, gestureStarts, { speakerId: speakerAt(gestureStartSec) })
+      : 0;
+    const warpedGestureLocalT = Math.max(0, warpedElapsedSince(gestureStartSec) - reactionLag);
     const action = sp.action || (sp.walkTo ? 'walk_to' : 'stand');
     const holdHand = sp.hand === 'left' ? 'left' : 'right';
     const hasHeldProp = Boolean(sp.holdPropId && !INTERACTION_ACTIONS.has(action));
@@ -1810,7 +1823,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     // Wave-3 analytical 2-bone IK + prop hand-lock + automatic foot grounding
     if (sp.ik && typeof sp.ik === 'object') {
       const ramp = sp.ik.reachInSec
-        ? Math.max(0, Math.min(1, localT / Math.max(0.05, Number(sp.ik.reachInSec))))
+        ? easeRamp(localT / Math.max(0.05, Number(sp.ik.reachInSec)))
         : 1.0;
       for (const limb of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) {
         const limbSpec = sp.ik[limb];
@@ -3034,6 +3047,7 @@ async function init() {
       ...(Array.isArray(c.dialogue) ? c.dialogue : []),
     ]),
   ];
+  SPEAKER_SPANS = normalizeDialogueSpans(dialogueSpans, WORDS);
   const duration = EPISODE.durationSec || 18.0;
   loadedActors.forEach((actor, idx) => {
     ACTORS[actor.id] = actor;

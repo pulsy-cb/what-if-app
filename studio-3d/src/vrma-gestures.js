@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { MIXAMO_TO_VRM } from '../vendor/kimodo-interaction.js';
 import { computeBeatEnvelope } from './motion-curves.js';
+import { boneLagSec } from './motion-onset.js';
 
 export { computeBeatEnvelope };
 
@@ -328,6 +329,7 @@ export function applyVrmaGesture(
     blendOutSec = undefined,
     returnToIdle = undefined,
     overshoot = 0.12,
+    stagger = true,
   } = {}
 ) {
   if (!vrmAsset || weight <= 0.001) {
@@ -335,8 +337,7 @@ export function applyVrmaGesture(
   }
   const entry = getGestureClipEntry(actor, gestureName, vrmAsset, { skipRightArm, fullBody });
   const { mixer, action, duration, nodes } = entry;
-
-  const pb = evaluateGesturePlayback(gestureName, localTimeSec, duration, {
+  const playbackAt = (t) => evaluateGesturePlayback(gestureName, t, duration, {
     vrmAsset,
     loop,
     blendInSec,
@@ -345,8 +346,22 @@ export function applyVrmaGesture(
     returnToIdle,
     overshoot,
   });
-  const effW = Math.max(0, weight * pb.weightScale);
-  if (effW <= 0.001) {
+
+  // Proximal-to-distal onset: each bone chain reads the clip a few frames behind the trunk, so
+  // the movement starts in the body and the hand arrives (and settles) last.
+  const byLag = new Map();
+  nodes.forEach((n, i) => {
+    const lag = stagger ? boneLagSec(n.bName) : 0;
+    if (!byLag.has(lag)) byLag.set(lag, []);
+    byLag.get(lag).push(i);
+  });
+  const pb = playbackAt(localTimeSec);
+  const levels = [...byLag.keys()].map((lag) => {
+    const lpb = lag ? playbackAt(localTimeSec - lag) : pb;
+    return { lag, pb: lpb, w: Math.max(0, weight * (localTimeSec - lag < 0 ? 0 : lpb.weightScale)) };
+  });
+  const maxW = Math.max(0, ...levels.map((l) => l.w));
+  if (maxW <= 0.001) {
     return { activeWeight: 0, phase: pb.phase, duration, loop: pb.loop };
   }
 
@@ -358,23 +373,33 @@ export function applyVrmaGesture(
     p: bName === 'hips' ? node.position.clone() : null,
   }));
 
-  // Restart the action for every absolute sample. Besides clearing the
-  // clamped pause, this invalidates PropertyMixer's cached previous output:
-  // the caller may have reset the bones even when sampleTime is unchanged.
-  action.stop();
-  action.play();
-  action.setEffectiveWeight(1.0);
-  mixer.setTime(pb.sampleTime);
-
-  if (Math.abs(effW - 1.0) > 0.001) {
-    for (const s of baseSnap) {
-      s.node.quaternion.copy(slerpWithOvershoot(s.q, s.node.quaternion, effW));
-      if (s.p && fullBody) {
-        s.node.position.lerpVectors(s.p, s.node.position, effW);
-      }
+  const target = new Array(nodes.length);
+  for (const level of levels) {
+    if (level.w <= 0.001) continue;
+    // Restart the action for every absolute sample. Besides clearing the
+    // clamped pause, this invalidates PropertyMixer's cached previous output:
+    // the caller may have reset the bones even when sampleTime is unchanged.
+    action.stop();
+    action.play();
+    action.setEffectiveWeight(1.0);
+    mixer.setTime(level.pb.sampleTime);
+    for (const i of byLag.get(level.lag)) {
+      const { node } = nodes[i];
+      target[i] = { q: node.quaternion.clone(), p: baseSnap[i].p ? node.position.clone() : null, w: level.w };
     }
   }
-  return { activeWeight: Math.min(1, effW), phase: pb.phase, duration, loop: pb.loop };
+  for (let i = 0; i < baseSnap.length; i++) {
+    const s = baseSnap[i];
+    const t = target[i];
+    if (!t) {
+      s.node.quaternion.copy(s.q);
+      if (s.p) s.node.position.copy(s.p);
+      continue;
+    }
+    s.node.quaternion.copy(Math.abs(t.w - 1.0) > 0.001 ? slerpWithOvershoot(s.q, t.q, t.w) : t.q);
+    if (s.p) s.node.position.lerpVectors(s.p, t.p, fullBody ? Math.min(1, t.w) : 1);
+  }
+  return { activeWeight: Math.min(1, pb.weightScale * weight), phase: pb.phase, duration, loop: pb.loop };
 }
 
 export function applyUpperBodyVrmaGesture(actor, gestureName, vrmAsset, localTimeSec, opts = {}) {

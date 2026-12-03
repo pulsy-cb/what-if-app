@@ -717,6 +717,10 @@ export const studio3dTools: Tool[] = [
                   releaseAt: { type: 'object', description: 'When an interaction action lets go: { atWord } | { atSec } | { atLocalSec }. Omit to keep holding.' },
                   holdPose: { type: 'string', enum: ['carry', 'present', 'offer', 'eat_bite', 'inspect', 'none'] },
                   gesture: { type: 'string' },
+                  gestureSync: {
+                    type: 'boolean',
+                    description: 'Gestures started on the same word by several actors are staggered automatically (the speaker leads, the others react 0.1-0.3 s later). Set true only for a deliberate unison (dance, salute, toast).',
+                  },
                   emotion: { type: 'string' },
                   lookAt: { type: 'string' },
                   listening: { type: 'boolean' },
