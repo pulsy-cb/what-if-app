@@ -246,7 +246,7 @@ test('checkEpisodeWardrobe, resolveTop, buildEpisodePin & auditEpisodePreRender 
       { id: 'mere', label: 'Mère', vrmFile: 'mere.vrm', substitutions: ['gilet crème -> Pull beige (gilet indisponible)'] },
     ],
     cuts: [
-      { id: 'C01', startSec: 0, endSec: 2, room: 'salon', actors: [{ id: 'pere', pos: [0, 0, 0] }, { id: 'mere', pos: [1, 0, 0] }], camera: { cam: 'wide', on: 'pere' } },
+      { id: 'C01', startSec: 0, endSec: 2, room: 'salon', actors: [{ id: 'pere', pos: [0, 0, 0] }, { id: 'mere', pos: [1, 0, 0] }], camera: { cam: 'close', on: 'pere', move: 'push' } },
     ],
   };
   fs.writeFileSync(path.join(epDir, 'episode_meta.json'), JSON.stringify({ slug: 'ep_test', cast: ep.cast }));
