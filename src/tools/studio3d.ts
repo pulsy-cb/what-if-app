@@ -443,6 +443,29 @@ export const studio3dTools: Tool[] = [
     { timeoutMs: 300_000, mutating: false },
   ),
   makeTool(
+    'studio3d_wardrobe_brief',
+    'Return a compact summary of the real VRoid wardrobe catalogue (:8787, cached with static fallback) and its hard rules (one layer per slot, fixed non-recolourable garment colours, no custom patterns/logos, beard via face.facialHair). Pass an optional `wish` string to map a wished outfit onto real catalogue picks and list required substitutions.',
+    {
+      type: 'object',
+      properties: {
+        wish: {
+          type: 'string',
+          description: 'Optional wished outfit description (e.g. "cardigan terracotta sur t-shirt blanc, jean") to map onto real catalogue items and list substitutions.',
+        },
+        maxLabels: {
+          type: 'integer',
+          description: 'Optional max sample labels per category (default 14).',
+        },
+        refresh: {
+          type: 'boolean',
+          description: 'Force refresh from the VRoid API (:8787) instead of using the cache (default false).',
+        },
+      },
+      additionalProperties: false,
+    },
+    { timeoutMs: 20_000, mutating: false },
+  ),
+  makeTool(
     'studio3d_vroid_catalog',
     'Query the local VRoid Character Studio catalog (:8787/api/catalog) to browse faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs, hairSets, clothingSets, tops, bottoms, shoes, and skin/hair swatches.',
     {
@@ -472,6 +495,15 @@ export const studio3dTools: Tool[] = [
         id: { type: 'string', description: 'Clean snake_case/kebab-case character id.' },
         label: { type: 'string', description: 'Human-readable label.' },
         description: { type: 'string', description: 'Short appearance summary.' },
+        substitutions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional VRoid catalogue substitutions made relative to DIRECTOR.md (e.g. ["cardigan terracotta -> Sweat à capuche rouge (cardigan indisponible)"]).',
+        },
+        wardrobeNotes: {
+          type: 'string',
+          description: 'Optional short note summarizing wardrobe adaptation to VRoid catalogue.',
+        },
         recipe: { type: 'object', description: 'JSON recipe for POST :8787/api/characters (gender, proportions, skin, face, hair, outfit, morphs, style, top-level makeup).' },
       },
       required: ['id', 'recipe'],
@@ -488,6 +520,15 @@ export const studio3dTools: Tool[] = [
         baseId: { type: 'string', description: 'Existing character id in catalog.json.' },
         variantId: { type: 'string', description: 'New variant id.' },
         label: { type: 'string', description: 'Variant label.' },
+        substitutions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional VRoid catalogue substitutions made relative to DIRECTOR.md.',
+        },
+        wardrobeNotes: {
+          type: 'string',
+          description: 'Optional short note summarizing wardrobe adaptation to VRoid catalogue.',
+        },
         patch: { type: 'object', description: 'Partial recipe patch (outfit, hair, top-level makeup, face, proportions, morphs).' },
       },
       required: ['baseId', 'variantId', 'patch'],
@@ -571,7 +612,7 @@ export const studio3dTools: Tool[] = [
         time: { type: 'string', description: 'Time of day: day | dusk | night.' },
         defaultRoom: { type: 'string', description: 'Default room name for cuts.' },
         title: { type: 'string', description: 'Optional episode title.' },
-        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
+        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile, substitutions?: string[] }].', items: { type: 'object' } },
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans [{ speaker, startWord, endWord }].', items: { type: 'object' } },
         shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle?: "low"|"level"|"high", side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
         roomInteractions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
@@ -882,7 +923,11 @@ export const studio3dTools: Tool[] = [
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        cast: { type: 'array', items: { type: 'object' }, description: 'Array of { id, label?, vrmFile } entries.' },
+        cast: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Array of { id, label?, vrmFile, substitutions?: string[], wardrobeNotes?: string } entries. Record any VRoid catalogue outfit substitutions so the Supervisor accepts documented adaptations.',
+        },
         merge: { type: 'boolean', description: 'Merge into existing cast by id (default true).' },
       },
       required: ['slug', 'cast'],

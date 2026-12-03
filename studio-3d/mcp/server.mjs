@@ -29,6 +29,15 @@ import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCu
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { searchPolyPizza, getPolyPizzaModel } from '../src/polypizza-registry.mjs';
 import { auditCoverage } from '../src/shot-coverage.js';
+import {
+  WARDROBE_RULES,
+  fetchWardrobeCatalog,
+  buildWardrobeBrief,
+  mapWishedOutfit,
+  checkEpisodeWardrobe,
+  extractCastSubstitutions,
+  resolveTop,
+} from '../src/vroid-wardrobe.mjs';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
 import { normalizeDialogueSpans } from '../src/facial-driver.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
@@ -321,6 +330,29 @@ const TOOLS = [
     },
   },
   {
+    name: 'studio3d_wardrobe_brief',
+    description:
+      'Return a compact summary of the real VRoid wardrobe catalogue (:8787, cached with static fallback) and its hard rules (one layer per slot, fixed non-recolourable garment colours, no custom patterns/logos, beard via face.facialHair). Pass an optional `wish` string to map a wished outfit onto real catalogue IDs and list required substitutions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        wish: {
+          type: 'string',
+          description: 'Optional wished outfit description (e.g. "cardigan terracotta sur t-shirt blanc, jean") to map onto real catalogue items and list substitutions.',
+        },
+        maxLabels: {
+          type: 'integer',
+          description: 'Optional max sample labels per category (default 14).',
+        },
+        refresh: {
+          type: 'boolean',
+          description: 'Force refresh from the VRoid API (:8787) instead of using the cache (default false).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'studio3d_vroid_catalog',
     description:
       'Query the local VRoid Character Studio catalog (:8787/api/catalog) to browse faceSets, iris, eyebrow, eyelash, eyeline, mouth, face_skin, morphs (189 facial shape morphs!), hairSets, clothingSets, tops, bottoms, shoes, glasses, and skin/hair swatches so every character has a distinct face and style.',
@@ -355,6 +387,15 @@ const TOOLS = [
         id: { type: 'string', description: 'Clean snake_case/kebab-case character id (e.g. "prof_maths").' },
         label: { type: 'string', description: 'Human-readable label.' },
         description: { type: 'string', description: 'Short character appearance summary.' },
+        substitutions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional VRoid catalogue substitutions made relative to DIRECTOR.md (e.g. ["cardigan terracotta -> Sweat à capuche rouge (cardigan indisponible)"]).',
+        },
+        wardrobeNotes: {
+          type: 'string',
+          description: 'Optional short note summarizing wardrobe adaptation to VRoid catalogue.',
+        },
         recipe: {
           type: 'object',
           description:
@@ -375,6 +416,15 @@ const TOOLS = [
         baseId: { type: 'string', description: 'Existing character id in catalog.json (e.g. "maman_natalie").' },
         variantId: { type: 'string', description: 'New variant id (e.g. "maman_natalie_soiree" or "pere_mature").' },
         label: { type: 'string', description: 'Human-readable variant label.' },
+        substitutions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional VRoid catalogue substitutions made relative to DIRECTOR.md.',
+        },
+        wardrobeNotes: {
+          type: 'string',
+          description: 'Optional short note summarizing wardrobe adaptation to VRoid catalogue.',
+        },
         patch: {
           type: 'object',
           description: 'Partial recipe patch (outfit, hair, top-level makeup, face.sculpt, face.aging, face.facialHair, proportions: { heightScale, genderWeight, humanProportions }, morphs).',
@@ -394,7 +444,7 @@ const TOOLS = [
         slug: { type: 'string', description: 'Episode slug.' },
         cast: {
           type: 'array',
-          description: 'Array of { id, label?, vrmFile } entries.',
+          description: 'Array of { id, label?, vrmFile, substitutions?: string[], wardrobeNotes?: string } entries. Record any VRoid catalogue outfit substitutions so the Supervisor accepts documented adaptations.',
           items: { type: 'object' },
         },
         merge: {
@@ -540,7 +590,7 @@ const TOOLS = [
         time: { type: 'string', description: 'Time of day: day | dusk | night.' },
         defaultRoom: { type: 'string', description: 'Default room name for cuts.' },
         title: { type: 'string', description: 'Optional episode title.' },
-        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
+        cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile, substitutions?: string[] }].', items: { type: 'object' } },
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
         shots: {
           type: 'array',
@@ -925,11 +975,26 @@ async function handleTool(name, args = {}, requestId) {
     };
   }
 
+  if (name === 'studio3d_wardrobe_brief') {
+    const catalog = await fetchWardrobeCatalog({ apiUrl: VROID_API, force: args.refresh === true });
+    const maxLabels = Math.max(3, Math.min(40, Number(args.maxLabels || 14)));
+    const brief = buildWardrobeBrief(catalog, { maxLabels });
+    const wish = typeof args.wish === 'string' ? args.wish.trim() : '';
+    const mapped = wish ? { wish, ...mapWishedOutfit(wish, catalog) } : null;
+    return {
+      ok: true,
+      ...brief,
+      ...(catalog.error ? { apiFallbackReason: catalog.error } : {}),
+      ...(mapped ? { mapped } : {}),
+    };
+  }
+
   if (name === 'studio3d_vroid_catalog') {
     const category = args.category ? String(args.category).trim() : '';
     const q = (args.query ?? args.q) ? String(args.query ?? args.q).trim() : '';
     const gender = args.gender ? String(args.gender).trim() : '';
     const limit = Math.max(1, Math.min(200, Number(args.limit || 40)));
+    const wardrobeCats = new Set(['tops', 'bottoms', 'onepiece', 'clothingSets']);
 
     if (category) {
       const qs = new URLSearchParams({ category, limit: String(limit) });
@@ -941,6 +1006,7 @@ async function handleTool(name, args = {}, requestId) {
         category,
         total: data?.total ?? (data?.items?.length || 0),
         items: data?.items || [],
+        ...(wardrobeCats.has(category) ? { wardrobeRules: WARDROBE_RULES } : {}),
       };
     }
 
@@ -950,6 +1016,7 @@ async function handleTool(name, args = {}, requestId) {
       categories: cat?.categories || {},
       skinToneSwatches: cat?.skinToneSwatches || [],
       hairColorSwatches: cat?.hairColorSwatches || [],
+      wardrobeRules: WARDROBE_RULES,
     };
   }
 
@@ -1077,6 +1144,7 @@ async function handleTool(name, args = {}, requestId) {
       } catch {}
     } catch {}
 
+    const substitutions = extractCastSubstitutions(args);
     const entry = {
       id,
       file: fileName,
@@ -1091,6 +1159,7 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       description: args.description || `Generated via :8787 (${charId}), native MToon outline.`,
+      ...(substitutions.length ? { substitutions } : {}),
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== id), entry];
     fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
@@ -1106,6 +1175,7 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
+      ...(substitutions.length ? { substitutions } : {}),
       faceCustomizationWarnings: faceWarnings,
       apiResponse: created,
     };
@@ -1188,6 +1258,7 @@ async function handleTool(name, args = {}, requestId) {
       } catch {}
     } catch {}
 
+    const substitutions = extractCastSubstitutions(args, baseEntry);
     const entry = {
       id: variantId,
       baseId,
@@ -1203,6 +1274,7 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       description: `Variant of ${baseId} via :8787 (${charId})`,
+      ...(substitutions.length ? { substitutions } : {}),
     };
     cat.characters = [...(cat.characters || []).filter((c) => c.id !== variantId), entry];
     fs.writeFileSync(catPath, JSON.stringify(cat, null, 2));
@@ -1219,6 +1291,7 @@ async function handleTool(name, args = {}, requestId) {
       previewFacePath,
       previewFace34Path,
       resolvedOutfit: created.resolvedState?.outfit?.activeSlots || null,
+      ...(substitutions.length ? { substitutions } : {}),
     };
   }
 
@@ -1229,6 +1302,8 @@ async function handleTool(name, args = {}, requestId) {
     if (!fs.existsSync(epDir)) throw new Error(`Episode "${slug}" not found`);
     const rawCast = Array.isArray(args.cast) ? args.cast : [];
     if (!rawCast.length) throw new Error('cast array must be non-empty');
+    const charsCatalog = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
+    const charByFile = new Map((charsCatalog.characters || []).map((x) => [x.file, x]));
     const seenIds = new Set();
     const cleanCast = [];
     for (const c of rawCast) {
@@ -1241,7 +1316,17 @@ async function handleTool(name, args = {}, requestId) {
         throw new Error(`VRM file not found: ${vf}`);
       }
       seenIds.add(id);
-      cleanCast.push({ id, label: c.label ? String(c.label) : id, vrmFile: vf });
+      const hasExplicitSubs = c.substitutions !== undefined || c.outfitSubstitutions !== undefined || c.wardrobeNotes !== undefined;
+      const charEntry = charByFile.get(vf);
+      const subs = hasExplicitSubs
+        ? extractCastSubstitutions(c)
+        : extractCastSubstitutions(charEntry);
+      cleanCast.push({
+        id,
+        label: c.label ? String(c.label) : id,
+        vrmFile: vf,
+        ...(subs.length ? { substitutions: subs } : {}),
+      });
     }
     const epMetaPath = path.join(epDir, 'episode_meta.json');
     const epMeta = readJsonSafe(epMetaPath, { slug });
@@ -1253,7 +1338,9 @@ async function handleTool(name, args = {}, requestId) {
         if (prev?.id && prev?.vrmFile) mergedMap.set(prev.id, prev);
       }
       for (const next of cleanCast) {
-        mergedMap.set(next.id, next);
+        const prev = mergedMap.get(next.id);
+        const keepPrevSubs = prev && prev.vrmFile === next.vrmFile && !next.substitutions?.length && prev.substitutions?.length;
+        mergedMap.set(next.id, keepPrevSubs ? { ...next, substitutions: prev.substitutions } : next);
       }
       finalCast = [...mergedMap.values()];
     }
@@ -1263,7 +1350,15 @@ async function handleTool(name, args = {}, requestId) {
       const ep = readJsonSafe(epPath, null);
       if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, cast: finalCast }, null, 2));
     }
-    return { ok: true, slug, merged: shouldMerge, cast: finalCast };
+    const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+    const wardrobe = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
+    return {
+      ok: true,
+      slug,
+      merged: shouldMerge,
+      cast: finalCast,
+      ...(wardrobe.warnings.length ? { wardrobeWarnings: wardrobe.warnings } : {}),
+    };
   }
 
   if (name === 'studio3d_set_sfx') {
@@ -1623,7 +1718,14 @@ async function handleTool(name, args = {}, requestId) {
     if (args.frames) cliArgs.push('--frames', String(args.frames));
     const { stdout } = await execFileAsync('node', cliArgs, { cwd: STUDIO_DIR, timeout: 120000 });
     const bundlePath = await buildEpisode(epDir);
-    return { ...JSON.parse(stdout.trim()), bundlePath, previewPath: `/preview/${slug}/` };
+    const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+    const wardrobe = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
+    return {
+      ...JSON.parse(stdout.trim()),
+      bundlePath,
+      previewPath: `/preview/${slug}/`,
+      ...(wardrobe.warnings.length ? { wardrobeWarnings: wardrobe.warnings } : {}),
+    };
   }
 
   if (name === 'studio3d_plan_shots') {
@@ -1637,7 +1739,8 @@ async function handleTool(name, args = {}, requestId) {
     const slug = String(args.slug || '').trim().toLowerCase();
     if (!CLEAN_SLUG_RE.test(slug)) throw new Error(`Invalid episode slug: ${slug}`);
     const epDir = path.join(EPISODES_DIR, slug);
-    return buildEpisodePin(epDir, { charsDir: CHARS_DIR });
+    const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+    return buildEpisodePin(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
   }
 
   if (name === 'studio3d_write_director') {
@@ -1767,14 +1870,21 @@ async function handleTool(name, args = {}, requestId) {
     }
     const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8'));
     const castIds = new Set();
+    const normalizedCast = [];
     for (const c of (ep.cast || [])) {
       const vf = normalizeVrmFile(c.vrmFile);
       if (!c.id || !vf) throw new Error(`Invalid cast entry: ${JSON.stringify(c)}`);
-      c.vrmFile = vf;
       const vp = resolveInside(CHARS_DIR, vf);
       if (!vp || !fs.existsSync(vp) || !fs.statSync(vp).isFile()) throw new Error(`VRM file not found: ${vf}`);
       if (castIds.has(c.id)) throw new Error(`Duplicate cast id: ${c.id}`);
       castIds.add(c.id);
+      const subs = extractCastSubstitutions(c);
+      const { outfitSubstitutions: _os, wardrobeNotes: _wn, ...restCast } = c;
+      normalizedCast.push({
+        ...restCast,
+        vrmFile: vf,
+        ...(subs.length ? { substitutions: subs } : {}),
+      });
     }
     for (const sp of (ep.dialogueSpans || [])) {
       if (!castIds.has(sp.speaker)) throw new Error(`dialogueSpan speaker "${sp.speaker}" not in cast`);
@@ -1783,6 +1893,7 @@ async function handleTool(name, args = {}, requestId) {
     const finalEp = {
       ...ep,
       slug,
+      cast: normalizedCast,
       outlineMode: ep.outlineMode || 'native',
       cuts: (ep.cuts || []).map((c) => inlineCustomPropsInCut(c, PROPS_DIR)),
     };
@@ -1799,12 +1910,15 @@ async function handleTool(name, args = {}, requestId) {
     const { cuts: _cuts, ...metaOnly } = finalEp;
     fs.writeFileSync(path.join(epDir, 'episode_meta.json'), JSON.stringify(metaOnly, null, 2));
 
+    const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+    const wardrobe = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
     return {
       ok: true,
       episodePath: epPath,
       cuts: (finalEp.cuts || []).length,
       cast: [...castIds],
       dialogueSpans: (finalEp.dialogueSpans || []).length,
+      ...(wardrobe.warnings.length ? { wardrobeWarnings: wardrobe.warnings } : {}),
     };
   }
 
@@ -1883,11 +1997,15 @@ async function handleTool(name, args = {}, requestId) {
       const coverageEp = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
       const coverageCards = readJsonSafe(path.join(epDir, 'staging_cards.json'), null)?.cards || [];
       qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards, words: readJsonSafe(path.join(epDir, 'words.json'), []) });
+      const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+      const wardrobe = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
+      qa.wardrobe = { cast: wardrobe.cast, walls: wardrobe.walls, warnings: wardrobe.warnings };
       const coverageHint = (i) => `[${i.cutId}] ${i.code}: ${i.detail}. ${i.hint}`;
       qa.fixHints = [
         ...qa.coverage.filter((i) => i.severity === 'error').map(coverageHint),
         ...(qa.fixHints || []),
         ...qa.coverage.filter((i) => i.severity !== 'error').map(coverageHint),
+        ...wardrobe.warnings.map((w) => `WARDROBE_CONTRAST: ${w}`),
       ];
       fs.writeFileSync(path.join(out, 'qa_summary.json'), JSON.stringify(qa, null, 2));
       return {
@@ -2214,7 +2332,12 @@ async function handleTool(name, args = {}, requestId) {
       }
     }
 
-    // Check cloned faces & outfits in cast catalog
+    // Check cloned faces & outfits in cast catalog + wardrobe distinction vs other cast & walls
+    const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
+    const wardrobeCheck = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
+    for (const w of wardrobeCheck.warnings) {
+      warnings.push(`WARDROBE_CONTRAST: ${w}`);
+    }
     const castCat = readJsonSafe(path.join(CHARS_DIR, 'catalog.json'), { characters: [] });
     const catByFile = new Map((castCat.characters || []).map((x) => [x.file, x]));
     const faceSigs = new Map();
@@ -2302,12 +2425,17 @@ async function handleTool(name, args = {}, requestId) {
       title: ep.title,
       cast: (ep.cast || []).map((c) => {
         const entry = catByFile.get(c.vrmFile);
+        const top = resolveTop(entry, wardrobeCatalog);
+        const substitutions = extractCastSubstitutions(c, entry);
         return {
           id: c.id,
           label: c.label || c.id,
           gender: entry?.recipe?.gender || null,
           top: entry?.resolvedState?.outfit?.activeSlots?.tops || entry?.recipe?.outfit?.clothingSet || null,
+          ...(top.label ? { topLabel: top.label } : {}),
+          ...(top.family ? { topFamily: top.family } : {}),
           hair: entry?.recipe?.hair?.hairSet || null,
+          ...(substitutions.length ? { substitutions } : {}),
         };
       }),
       narrationExcerpt: narrationText.slice(0, 600),
@@ -2379,7 +2507,7 @@ async function handleTool(name, args = {}, requestId) {
     }
 
     const buildVisionPrompt = () =>
-      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Use limbContacts as timecoded leads. Treat clearly visible unintended limb penetration into furniture or another body part as blocking, and avoid rejecting intended contacts or a proxy warning alone. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}${deltaSection}`;
+      `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). VRoid wardrobe constraints: outfits come from a closed catalogue with ONE layer per slot (no overshirt over shirt, no cardigan over tee), FIXED non-recolourable garment colours (only hair/skin/eyes take custom hex), and no custom patterns/prints/logos (beards are face.facialHair). Inspect and honour visionContext.cast[].substitutions: NEVER set pass=false or reject a character because their outfit is a declared VRoid catalogue substitution for an unfeasible DIRECTOR.md wish (layering, custom colour, pattern, cardigan/overshirt). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Use limbContacts as timecoded leads. Treat clearly visible unintended limb penetration into furniture or another body part as blocking, and avoid rejecting intended contacts or a proxy warning alone. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}${deltaSection}`;
 
     const actionImage = hasActionSheet ? await encodeVisionImage(actionEvidencePath, 2048) : null;
     const contactImages = await Promise.all(contactSheetEntries.map((e) => encodeVisionImage(e.path, 1600)));

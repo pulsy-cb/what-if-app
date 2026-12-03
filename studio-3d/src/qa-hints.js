@@ -218,6 +218,9 @@ export function buildQaFixHint(issue, context = {}) {
     case 'DIALOGUE_SPEAKER_MISSING':
       hint = 'Stage the dialogueSpan speaker inside the cut covering their spoken line, or adjust dialogueSpans timestamps to match on-screen speech.';
       break;
+    case 'WARDROBE_CONTRAST':
+      hint = 'Vary cast top colour families across characters and against room wallColor using studio3d_wardrobe_brief + studio3d_create_character_variant (patch.outfit.tops), or adjust wallColor in the room recipe.';
+      break;
     default:
       hint = null;
   }
