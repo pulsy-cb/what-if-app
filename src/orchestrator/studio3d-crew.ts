@@ -334,7 +334,8 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
      * Toute coupe > 2.2s avec acteurs DOIT avoir actors[].beats, camera.beats ou walk_to.
      * Moins de 40% de "stand" statique sans geste/beat par personnage.
      * Téléphone : action "phone" sans seatItem garde debout ; JAMAIS holdPropId avec action "phone".
-   - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche.
+     * Contact main→objet exact (ex: carte sur terminal) : utilise ik: { rightArm: { target: "<propId>", carryProp: "<heldPropId>" } } et retarde l'overlay de réaction avec atSec après le contact.
+   - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche. Pour afficher du texte lisible sur un écran 3D (laptop/moniteur), ajoute une piece { id, kind: "sign", size: [w, h], pos, yaw, color: "#dbeafe", lines: ["EN DIRECT", "..."] }.
    - overlay : OBLIGATOIREMENT typé ({ type: "notif", header, title, subtitle, badge } | { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] } | { type: "stamp", text, sub, tone } | { type: "tag", text, sub, mark } | { type: "title_card", title, subtitle }). Un objet { text } nu sans "type" est refusé !
    - dialogueSpans : [{ speaker: "<actorId>", startWord, endWord }] UNIQUEMENT sur les répliques parlées explicites (JAMAIS "actor", toujours "speaker" ; 0 lip-sync sur la voix off).
 3. Appelle studio3d_render_board({ slug }), inspecte out/3d/board.png + out/3d/blocking_map.png avec view_image, et corrige tout défaut manifeste avant de rendre la main.`,
