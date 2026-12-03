@@ -64,6 +64,12 @@ export function buildQaFixHint(issue, context = {}) {
         ? `Adjust camera.angle/camera.side/camera.from or move blocking prop${propRef} in the room recipe so the subject stays unobstructed.`
         : 'Adjust camera.angle, camera.side, or camera.from (or move the blocking furniture) so the subject head and torso stay unobstructed.';
       break;
+    case 'EMPTY_FRAME':
+      hint = 'The frame is a featureless surface: the camera is against a wall, inside a large prop, or looking at nothing. For a big focus prop (house, car) use cam "wide"/"establishing" without focus or set camera.focus.offset further back; for pov, turn the actor toward the scene; otherwise frame an actor with camera.on.';
+      break;
+    case 'FRAMED_ACTOR_MISSING':
+      hint = 'camera.on names an actor who is not visible: move the actor into the shot (pos), drop camera.focus or switch to cam "medium"/"wide" so both the actor and the object read; use cam "close" + focus only for a true object insert.';
+      break;
     case 'HEAD_CROPPED':
       hint = 'Lower camera.lensMm (wider angle), step camera.from back, or set camera.holdBody: true to keep full headroom inside frame.';
       break;

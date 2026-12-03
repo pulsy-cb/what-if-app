@@ -20,6 +20,42 @@ function percentileFromHist(hist, count, fraction) {
  * rgba: Uint8Array | Uint8ClampedArray (top-down RGBA pixels, 4 * width * height)
  * subjectBoxes: [{ id, x0, y0, x1, y1 }]
  */
+/**
+ * Horizontal bands (fractions of height) ignored by the scene-detail metrics because the
+ * 2D layer draws there: top tag/notification band and the synced-subtitle band. Without
+ * this mask a blank wall with subtitles on it looks "detailed".
+ */
+export const DETAIL_EXCLUDED_BANDS = Object.freeze([[0, 0.12], [0.62, 0.82]]);
+/** Calibrated on real boards: empty frames measured std <= 9 / edges <= 0.31 %, valid shots std >= 38 / edges >= 2.17 %. */
+export const EMPTY_FRAME_MAX_LUMA_STD = 14;
+export const EMPTY_FRAME_MAX_EDGE_PCT = 1.0;
+
+/** Scene-detail metrics (luma standard deviation, % of edge pixels) outside the 2D bands. */
+export function measureSceneDetail(rgba, width, height, excludedBands = DETAIL_EXCLUDED_BANDS) {
+  const excluded = (y) => excludedBands.some(([a, b]) => y >= a * height && y < b * height);
+  const lumaAt = (x, y) => {
+    const i = (y * width + x) * 4;
+    return luma255(rgba[i], rgba[i + 1], rgba[i + 2]);
+  };
+  let n = 0, sum = 0, sumSq = 0, edges = 0;
+  for (let y = 0; y < height - 1; y++) {
+    if (excluded(y) || excluded(y + 1)) continue;
+    for (let x = 0; x < width - 1; x++) {
+      const l = lumaAt(x, y);
+      sum += l;
+      sumSq += l * l;
+      if (Math.abs(l - lumaAt(x + 1, y)) > 12 || Math.abs(l - lumaAt(x, y + 1)) > 12) edges++;
+      n++;
+    }
+  }
+  if (!n) return { lumaStd: null, edgePct: null };
+  const mean = sum / n;
+  return {
+    lumaStd: round(Math.sqrt(Math.max(0, sumSq / n - mean * mean)), 1),
+    edgePct: round((100 * edges) / n, 2),
+  };
+}
+
 export function measureFrameLighting(rgba, width, height, subjectBoxes = [], { stride = 1 } = {}) {
   const step = Math.max(1, Math.floor(stride));
   let totalPixels = 0;
@@ -114,6 +150,7 @@ export function measureFrameLighting(rgba, width, height, subjectBoxes = [], { s
     meanLuma255: round(meanLuma255, 1),
     clippedPct,
     crushedPct,
+    ...measureSceneDetail(rgba, width, height),
     subjects,
   };
 }
@@ -121,9 +158,28 @@ export function measureFrameLighting(rgba, width, height, subjectBoxes = [], { s
 /**
  * Evaluate lighting & subject contrast thresholds.
  */
-export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2d = false } = {}) {
+export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2d = false, hasOverlay = false, detectEmptyFrame = false } = {}) {
   const issues = [];
   if (!stats) return { ok: true, issues };
+
+  // A near-uniform frame (camera against a wall, inside a prop, POV into nothing) passed QA
+  // before: f3e2vf9cr8m C01/C13 shipped as flat brown frames with "QA: PASS".
+  // Opt-in: only the rendered-frame probe enables it (synthetic test frames are flat).
+  if (
+    detectEmptyFrame &&
+    !isInsert2d &&
+    !hasOverlay &&
+    Number.isFinite(stats.lumaStd) &&
+    Number.isFinite(stats.edgePct) &&
+    stats.lumaStd < EMPTY_FRAME_MAX_LUMA_STD &&
+    stats.edgePct < EMPTY_FRAME_MAX_EDGE_PCT
+  ) {
+    issues.push({
+      code: 'EMPTY_FRAME',
+      severity: 'error',
+      detail: `featureless frame (luma std=${stats.lumaStd}, edges=${stats.edgePct}%): the camera sees a wall, the inside of an object or empty space`,
+    });
+  }
 
   if (stats.meanLuma < 0.14 || stats.crushedPct > 55) {
     issues.push({

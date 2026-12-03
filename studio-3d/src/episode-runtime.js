@@ -884,6 +884,8 @@ function collectHoldBodyPoints(actor, isClose = false) {
 }
 
 const LAST_EPISODE_CAM = { pos: [0, 1.5, 3], target: [0, 1.2, 0], fov: 40 };
+// Read by render-frames-local.mjs to report the camera actually used for each frame.
+if (typeof window !== 'undefined') window.__LAST_CAM__ = LAST_EPISODE_CAM;
 const ORBIT_OVERRIDE = {
   enabled: false,
   target: new THREE.Vector3(0, 1.2, 0),
@@ -1087,6 +1089,7 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
 function applyFocusedCamera(cameraSpec, resolveProp, handover) {
   const focus = cameraSpec.focus;
   const target = new THREE.Vector3();
+  let focusBoundsRadius = 0;
   if (focus.type === 'point') {
     target.fromArray(focus.point);
   } else {
@@ -1094,12 +1097,30 @@ function applyFocusedCamera(cameraSpec, resolveProp, handover) {
     if (!object?.visible) throw new Error(`Camera focus is unavailable: ${focus.id || focus.type}`);
     const bounds = new THREE.Box3().setFromObject(object);
     if (bounds.isEmpty()) object.getWorldPosition(target);
-    else bounds.getCenter(target);
+    else {
+      bounds.getCenter(target);
+      focusBoundsRadius = bounds.getSize(new THREE.Vector3()).length() / 2;
+    }
   }
 
   const offset = focus.offset || (focus.type === 'handover' ? [0.35, 0.28, 1.1] : [0.18, 0.48, 0.55]);
-  camera.position.copy(target).add(new THREE.Vector3(...offset));
+  const offsetVec = new THREE.Vector3(...offset);
   camera.fov = resolveCamFov(cameraSpec, 38);
+  // The default offset (~0.75 m) suits hand props, but on a large focus object (a house, a
+  // car, a wardrobe) it put the camera against its wall: f3e2vf9cr8m C01 rendered as a flat
+  // dark frame. Back off along the same direction until the object fits the frame.
+  if (!focus.offset && focusBoundsRadius > 0.6) {
+    const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const hHalf = Math.atan(Math.tan(vHalf) * (RW / RH));
+    const fitDist = Math.min(8, (focusBoundsRadius / Math.tan(Math.min(vHalf, hHalf))) * 1.1);
+    if (fitDist > offsetVec.length()) {
+      // The hand-prop offset looks down ~40°; on a building that only shows the roof.
+      // Keep the horizontal heading but drop to a gentle ~12° elevation.
+      const flat = Math.hypot(offsetVec.x, offsetVec.z) || 1;
+      offsetVec.set(offsetVec.x / flat, Math.tan(THREE.MathUtils.degToRad(12)), offsetVec.z / flat).setLength(fitDist);
+    }
+  }
+  camera.position.copy(target).add(offsetVec);
   camera.aspect = RW / RH;
   camera.lookAt(target);
   camera.updateProjectionMatrix();
@@ -2071,7 +2092,28 @@ function probeOutCanvasLighting(cut, cam) {
   const diag = evaluateLightingDiagnostics(stats, {
     lighting: cut?.lighting || 'day',
     isInsert2d: cut?.subject === 'insert2d',
+    hasOverlay: Boolean(cut?.overlay || cut?.overlays?.length),
+    detectEmptyFrame: true,
   });
+  // The framed actor must actually be on screen (f3e2vf9cr8m C08: a "deep" shot on the friend
+  // showed only the wifi box). POV cameras look from the actor's eyes; close inserts with a
+  // focus prop legitimately frame the object instead.
+  const camSpec = cut?.camera || {};
+  const onId = camSpec.on;
+  const exempt = camSpec.cam === 'pov' || (camSpec.cam === 'close' && camSpec.focus);
+  if (onId && !exempt && (cut?.actors || []).some((a) => a.id === onId)) {
+    const subj = stats.subjects.find((x) => x.id === onId && x.inFrame);
+    const box = boxes.find((b) => b.id === onId);
+    const areaPct = box ? (100 * (box.x1 - box.x0) * (box.y1 - box.y0)) / (pw * ph) : 0;
+    if (!subj || areaPct < 0.5) {
+      diag.issues.push({
+        code: 'FRAMED_ACTOR_MISSING',
+        severity: 'error',
+        detail: `camera.on "${onId}" is ${subj ? `only ${areaPct.toFixed(2)}% of the frame` : 'not in frame'}`,
+      });
+      diag.ok = false;
+    }
+  }
   return { stats, diag };
 }
 

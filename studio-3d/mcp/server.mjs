@@ -2167,7 +2167,8 @@ async function handleTool(name, args = {}, requestId) {
       if (faceSet) {
         const sig = `${faceSet}::${morphKeys}`;
         if (faceSigs.has(sig)) {
-          warnings.push(`CLONED_FACES: "${c.id}" and "${faceSigs.get(sig)}" share identical faceSet & morphs`);
+          // Blocking: identical faces made a whole family look like one person (f3e2vf9cr8m).
+          blocking.push(`CLONED_FACES: "${c.id}" and "${faceSigs.get(sig)}" share identical faceSet & morphs — give each role a distinct face via studio3d_create_character_variant`);
         } else {
           faceSigs.set(sig, c.id);
         }
@@ -2176,7 +2177,8 @@ async function handleTool(name, args = {}, requestId) {
         const top = entry?.resolvedState?.outfit?.activeSlots?.tops || entry?.recipe?.outfit?.clothingSet;
         if (top) {
           if (outfitSigs.has(top)) {
-            warnings.push(`CLONED_OUTFIT: "${c.id}" and "${outfitSigs.get(top)}" share identical top/outfit (${top}) — vary clothingSet/tops or set allowSharedUniform: true`);
+            // Blocking: four characters in the same white tee shipped as a validated episode (f3e2vf9cr8m).
+            blocking.push(`CLONED_OUTFIT: "${c.id}" and "${outfitSigs.get(top)}" share identical top/outfit (${top}) — vary clothingSet/tops or set allowSharedUniform: true`);
           } else {
             outfitSigs.set(top, c.id);
           }
