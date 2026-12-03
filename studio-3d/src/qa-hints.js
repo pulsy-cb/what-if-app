@@ -218,6 +218,15 @@ export function buildQaFixHint(issue, context = {}) {
     case 'DIALOGUE_SPEAKER_MISSING':
       hint = 'Stage the dialogueSpan speaker inside the cut covering their spoken line, or adjust dialogueSpans timestamps to match on-screen speech.';
       break;
+    case 'LOW_AUDIO_DENSITY':
+      hint = 'Moins de 50 % des coupes disposent d’un bruitage audible : ajoute des SFX narratifs/transitions (whoosh_fast, clink, paper_land, chair_scrape, boom_impact, phone_notif) sur les coupes silencieuses via studio3d_set_sfx ou via des interactions 3D concrètes.';
+      break;
+    case 'NO_HOOK_SOUND':
+      hint = 'Aucun son d’accroche dans la première seconde (0.0–1.0 s) : ajoute un SFX marquant dès l’ouverture (atSec <= 0.8 s, ex. whoosh_fast, boom_impact, phone_notif, clink ou door_creak) via studio3d_set_sfx.';
+      break;
+    case 'MISSING_REVERSAL_RISER':
+      hint = 'Aucune montée sonore avant le retournement ou temps fort : ajoute un riser ou build-up (riser_tension, whoosh_heavy, power_hum ou heartbeat_loop) 1 à 2 s avant la coupe de bascule via studio3d_set_sfx.';
+      break;
     default:
       hint = null;
   }

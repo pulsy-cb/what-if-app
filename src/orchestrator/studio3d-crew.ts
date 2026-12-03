@@ -229,7 +229,7 @@ export function classifyReviewSpecialists(verdict: {
   ) {
     roles.push('director_of_photography');
   }
-  if (/\b(sfx|audio|sound|son|bruitage|room_tone)\b/.test(blockingText)) {
+  if (/\b(sfx|audio|sound|son|bruitage|room_tone|ambience|ambiance|low_audio_density|no_hook_sound|missing_reversal_riser)\b/.test(blockingText)) {
     roles.push('sound_designer');
   }
   if (!roles.length) roles.push('director_of_photography');
@@ -305,7 +305,7 @@ export const SPECIALISTS: Record<SpecialistRole, SpecialistConfig> = {
 4. Produire en réponse finale un BRIEF STRUCTURÉ pour l'équipe avec :
    - [CAST] : chaque rôle (id exact identique aux fiches, âge exact, barbe/rides éventuelles, coupe, tenue claire).
    - [DÉCORS & PROPS] : salles nécessaires, props 3D physiques vs écrans/UI à faire en overlay 2D (notif|chat|story|title_card|stamp|tag).
-   - [SFX] : 3 à 5 moments sonores précis (ex: bip refusé, raccrochage, notification).
+   - [SFX] : les moments sonores clés (accroche dès la 1re seconde, foley narratif majeur, montée/riser avant retournement ou climax, impacts sur les verdicts/twists, ambiance du lieu et du moment).
 N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
   },
   casting: {
@@ -410,9 +410,13 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     maxSteps: 8,
     allowedTools: ['studio3d_list_sfx', 'studio3d_shot_words', 'studio3d_episode_pin', 'studio3d_set_sfx'],
     systemPrompt: `Tu es le SOUND DESIGNER 3D. Ton unique mission :
-1. Appeler studio3d_list_sfx et studio3d_shot_words({ slug }) (plus studio3d_episode_pin si besoin).
-2. Choisir 3 à 6 événements SFX narratifs pertinents (transitions, notifications, chocs, pas, pops) calés sur les mots exacts (atWord) ou atSec avec un volume équilibré (0.25 à 0.55).
-3. Enregistrer le mix via studio3d_set_sfx({ slug, sfx: [...] }).`,
+1. Appeler studio3d_list_sfx et studio3d_shot_words({ slug }) (plus studio3d_episode_pin si besoin pour lire les coupes, lieux, éclairages et retournements).
+2. S'appuyer sur le foley 3D déjà déduit automatiquement par le mixeur (saisies/poses d'objets selon leur matériau, chaises, passages d'objets, portes, pas, mouvements caméra whip/snap, tampons/overlays et ambiances contextuelles par lieu/heure avec ducking sous la voix) et y ajouter un sound design narratif riche et intentionnel (aucun plafond bas artificiel) :
+   - Accroche d'ouverture : au moins un événement SFX dans la première seconde (0.0–1.0 s) pour éviter NO_HOOK_SOUND.
+   - Montées / risers : placer une montée sonore (riser_tension, whoosh_heavy, power_hum, heartbeat_loop) 1 à 2 s avant chaque retournement, contre-exemple, tampon/verdict ou climax pour éviter MISSING_REVERSAL_RISER.
+   - Densité sonore : viser >= 50 % des coupes sonorisées (bruitages narratifs, ponctuations sur twists/tampons, transitions, réactions, volumes équilibrés 0.30 à 0.55) pour éviter LOW_AUDIO_DENSITY.
+   - Ambiance cohérente : compléter si un lieu ou moment précis mérite une signature particulière.
+3. Enregistrer le mix via studio3d_set_sfx({ slug, sfx: [...] }), vérifier le retour audioQa (couverture >= 50 %, hook <= 1 s, riser avant retournement) et compléter immédiatement les coupes silencieuses si un avertissement subsiste.`,
   },
   supervisor: {
     role: 'supervisor',
@@ -1150,7 +1154,7 @@ export async function runStudio3DCrew(opts: {
     if (!afterDop.hasNarrativeSfx) {
       const r5 = await runSpecialist({
         spec: SPECIALISTS.sound_designer,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief}\n\nConsulte studio3d_list_sfx et studio3d_shot_words, puis configure 3 à 6 SFX narratifs calés sur les mots via studio3d_set_sfx.`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief}\n\nConsulte studio3d_list_sfx, studio3d_shot_words et studio3d_episode_pin. Le mixeur déduit déjà le foley 3D des actions/objets et les ambiances de lieu/heure : ajoute tes sons signature via studio3d_set_sfx (accroche dans la 1re seconde, risers avant retournements/climax, impacts/ponctuations pour couvrir >= 50 % des coupes sans plafond arbitraire) et vérifie audioQa.`,
         deps,
         threadId,
         ctx,
