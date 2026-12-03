@@ -1,8 +1,9 @@
 // Pure deterministic QA fix-hint generator (browser & Node safe, zero external deps)
+import { suggestFix } from './qa-fixes.js';
 
 const CODE_RE = /^([A-Z][A-Z0-9_]+)/;
 const CUT_RE = /\(([A-Za-z0-9_-]+(?:\s*->\s*[A-Za-z0-9_-]+)?)\)/;
-const BLOCKER_RE = /(?:blocked by|collid(?:ing|es) with|prop[=: ]+)\s*([a-zA-Z0-9_.-]+)/i;
+const BLOCKER_RE = /(?:blocked by|collid(?:ing|es) with|prop[=: ]+)\s*([a-zA-Z0-9_.:-]+)/i;
 
 function extractCode(issue) {
   if (issue && typeof issue === 'object' && issue.code) {
@@ -42,7 +43,7 @@ function extractActorId(issue, context = {}) {
  * Build a concise, actionable 1-sentence fix instruction for a QA finding.
  * @param {object|string} issue
  * @param {object} [context]
- * @returns {{ code: string, cutId: string|null, hint: string } | null}
+ * @returns {{ code: string, cutId: string|null, hint: string, edits?: object[] } | null}
  */
 export function buildQaFixHint(issue, context = {}) {
   const code = extractCode(issue);
@@ -60,7 +61,9 @@ export function buildQaFixHint(issue, context = {}) {
     case 'SUBJECT_OCCLUDED':
     case 'SIGHTLINE_BLOCKED':
     case 'SIGHTLINE_PARTIAL':
-      hint = propId
+      hint = propId?.startsWith('actor:')
+        ? `Adjust camera.side/camera.angle or move actor "${propId.slice('actor:'.length)}" out of the sightline (cut.actors pos) so the subject stays unobstructed.`
+        : propId
         ? `Adjust camera.angle/camera.side/camera.from or move blocking prop${propRef} in the room recipe so the subject stays unobstructed.`
         : 'Adjust camera.angle, camera.side, or camera.from (or move the blocking furniture) so the subject head and torso stay unobstructed.';
       break;
@@ -207,9 +210,14 @@ export function buildQaFixHint(issue, context = {}) {
       hint = 'Stage the dialogueSpan speaker inside the cut covering their spoken line, or adjust dialogueSpans timestamps to match on-screen speech.';
       break;
     default:
-      return null;
+      hint = null;
   }
 
+  // Measured issues (issue.measure + issue.cause) get the exact value to set first; the generic
+  // advice stays as the fallback and as the "why".
+  const fix = issue && typeof issue === 'object' ? suggestFix({ ...issue, code }) : null;
+  if (fix) return { code, cutId, hint: hint ? `${fix.text}. ${hint}` : fix.text, edits: fix.edits };
+  if (!hint) return null;
   return { code, cutId, hint };
 }
 

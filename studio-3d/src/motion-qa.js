@@ -17,14 +17,14 @@ export function auditReachError(actualPos, targetPos, { maxWarnM = 0.08, maxErrM
     return {
       ok: false,
       gapM,
-      issue: { code: 'IK_REACH_GAP', severity: 'error', detail: `${label} ${Math.round(gapM * 100)}cm off target` },
+      issue: { code: 'IK_REACH_GAP', severity: 'error', detail: `${label} ${Math.round(gapM * 100)}cm off target`, measure: { gapM, targetPos: [...targetPos], endPos: [...actualPos] } },
     };
   }
   if (gapM > maxWarnM) {
     return {
       ok: true,
       gapM,
-      issue: { code: 'IK_REACH_GAP', severity: 'warning', detail: `${label} ${Math.round(gapM * 100)}cm off target` },
+      issue: { code: 'IK_REACH_GAP', severity: 'warning', detail: `${label} ${Math.round(gapM * 100)}cm off target`, measure: { gapM, targetPos: [...targetPos], endPos: [...actualPos] } },
     };
   }
   return { ok: true, gapM, issue: null };
@@ -48,14 +48,14 @@ export function auditFootSupportGap(
     return {
       ok: false,
       minGapM: gapM,
-      issue: { code: 'FOOT_FLOATING', severity: 'error', detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor` },
+      issue: { code: 'FOOT_FLOATING', severity: 'error', actorId, detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor`, measure: { gapM } },
     };
   }
   if (gapM > 0.08) {
     return {
       ok: true,
       minGapM: gapM,
-      issue: { code: 'FOOT_FLOATING', severity: 'warning', detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor` },
+      issue: { code: 'FOOT_FLOATING', severity: 'warning', actorId, detail: `${actorId} feet ${Math.round(gapM * 100)}cm above floor`, measure: { gapM } },
     };
   }
   if (gapM < -0.09) {
@@ -103,6 +103,9 @@ export function auditActorFurniturePenetration(
         code: 'ACTOR_PROP_PENETRATION',
         severity: pen > 0.24 ? 'error' : 'warning',
         detail: `${actorId} overlaps ${it.id} by ${Math.round(pen * 100)}cm`,
+        actorId,
+        propId: it.id,
+        measure: { propId: it.id, penM: pen, itemCenter: [(it.fp.minX + it.fp.maxX) / 2, 0, (it.fp.minZ + it.fp.maxZ) / 2] },
       });
     }
   }
@@ -135,6 +138,8 @@ export function auditActorOverlap(actorsList = [], { minWarnM = 0.42, minErrM = 
           code: 'ACTOR_ACTOR_OVERLAP',
           severity,
           detail: `${a.id} & ${b.id} only ${Math.round(dist * 100)}cm apart`,
+          actorId: b.id,
+          measure: { a: a.id, b: b.id, distM: dist, posA: [...a.pos], posB: [...b.pos] },
         });
       }
     }

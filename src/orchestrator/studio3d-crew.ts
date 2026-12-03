@@ -1343,7 +1343,9 @@ export async function runStudio3DCrew(opts: {
         castSummary ? `Cast actuel lié dans episode_meta.json : ${castSummary}.` : '',
         `Bloquants :\n- ${(verdict?.blocking ?? [revRes.summary]).join('\n- ')}`,
         verdict?.shotFeedback?.length ? `Retours plans :\n- ${verdict.shotFeedback.join('\n- ')}` : '',
-        qaSummary?.fixHints?.length ? `Hints QA :\n- ${qaSummary.fixHints.slice(0, 8).join('\n- ')}` : '',
+        qaSummary?.fixHints?.length
+          ? `Hints QA (quand un hint donne « champ valeur → valeur », c'est la mesure du rendu : applique exactement cette valeur au lieu d'estimer) :\n- ${qaSummary.fixHints.slice(0, 8).join('\n- ')}`
+          : '',
         Object.keys(verdict?.persistentCuts ?? {}).length
           ? `PLANS REFUSÉS À RÉPÉTITION : ${Object.entries(verdict!.persistentCuts!)
               .map(([cut, n]) => `${cut} (${n} fois)`)
