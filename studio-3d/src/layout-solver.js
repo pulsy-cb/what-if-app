@@ -79,6 +79,21 @@ function rotatedBounds(b, rotY) {
   return { minX, maxX, minZ, maxZ, fx: maxX - minX, fz: maxZ - minZ };
 }
 
+/**
+ * Human/agent-readable collision report: names both items, where they ended up and how
+ * to fix it. Replaces the raw JSON dump (which had no ids when items lacked one).
+ */
+export function formatLayoutCollisions(roomName, collisions = []) {
+  const lines = collisions.slice(0, 12).map((c) =>
+    `- ${c.a} (${c.assetA ?? '?'}) at x=${c.atA?.[0]}, z=${c.atA?.[1]} overlaps ${c.b} (${c.assetB ?? '?'}) at x=${c.atB?.[0]}, z=${c.atB?.[1]} by ${c.overlapX} m × ${c.overlapZ} m`);
+  if (collisions.length > 12) lines.push(`- … and ${collisions.length - 12} more`);
+  const sameSpot = collisions.some((c) => c.atA && c.atB && Math.hypot(c.atA[0] - c.atB[0], c.atA[1] - c.atB[1]) < 0.05);
+  const hint = sameSpot
+    ? 'Several items sit on the same spot: they have no placement (use againstWall / nextTo / inFrontOf / onSurfaceOf, or free x/z — there is no pos/center/position key).'
+    : 'Move one item of each pair: put it on another wall or align, use nextTo with a gap, or set free x/z further apart. Small decor can go onSurfaceOf a table.';
+  return `Layout collisions in ${roomName} (${collisions.length}):\n${lines.join('\n')}\nFix: ${hint}`;
+}
+
 export function compileRoom(recipe, catalog, factories) {
   const [W, D] = recipe.size; // X in [-W/2, +W/2], Z in [-D/2, +D/2]
   const isExterior = recipe.shell?.type === 'exterior';
@@ -277,7 +292,16 @@ export function compileRoom(recipe, catalog, factories) {
       const ox = Math.min(a.fp.maxX, b.fp.maxX) - Math.max(a.fp.minX, b.fp.minX);
       const oz = Math.min(a.fp.maxZ, b.fp.maxZ) - Math.max(a.fp.minZ, b.fp.minZ);
       if (ox > 0.025 && oz > 0.025) {
-        collisions.push({ a: a.id, b: b.id, overlapX: +ox.toFixed(3), overlapZ: +oz.toFixed(3) });
+        collisions.push({
+          a: a.id ?? `items[${list.indexOf(a)}]`,
+          b: b.id ?? `items[${list.indexOf(b)}]`,
+          assetA: a.asset,
+          assetB: b.asset,
+          atA: [+a.centerX.toFixed(2), +a.centerZ.toFixed(2)],
+          atB: [+b.centerX.toFixed(2), +b.centerZ.toFixed(2)],
+          overlapX: +ox.toFixed(3),
+          overlapZ: +oz.toFixed(3),
+        });
       }
     }
   }

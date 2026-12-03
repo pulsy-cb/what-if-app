@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { compileRoom } from './layout-solver.js';
+import { compileRoom, formatLayoutCollisions } from './layout-solver.js';
 import { loadNodeFactories } from './polyfork-registry.mjs';
 import { seedRoomsLibrary, loadRoomRecipe } from './rooms-presets.mjs';
 import { createPropFromRecipe } from './prop-recipe.js';
@@ -98,7 +98,7 @@ function mergeRoomInteractions(base, extra) {
 function simulateRoom(recipe, catalog, factories, totalVideoFrames = 270) {
   const layout = compileRoom(recipe, catalog, factories);
   if (layout.collisions.length) {
-    throw new Error(`Layout collisions in ${layout.name}: ${JSON.stringify(layout.collisions)}`);
+    throw new Error(formatLayoutCollisions(layout.name, layout.collisions));
   }
   if (!layout.audit.ok) {
     throw new Error(`Layout audit failed in ${layout.name}: ${JSON.stringify(layout.audit.issues)}`);

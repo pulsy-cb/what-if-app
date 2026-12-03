@@ -21,6 +21,8 @@ import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender, isCardPropSatisfied } from '../src/workflow-2d-parity.mjs';
 import { validatePropRecipe } from '../src/prop-recipe.js';
 import { ROOM_RECIPE_SCHEMA, PROP_RECIPE_SCHEMA } from '../src/recipe-schemas.mjs';
+import { withCleanExecErrors } from '../src/exec-errors.mjs';
+import { checkRoomRecipe, formatRoomRecipeIssues } from '../src/room-recipe-check.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
@@ -28,7 +30,7 @@ import { normalizeDialogueSpans } from '../src/facial-driver.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
 import { studioDir as STUDIO_DIR, repoRoot as REPO_ROOT, episodesDir as EPISODES_DIR, charactersDir as CHARS_DIR, roomsDir as ROOMS_LIB_DIR, propsDir as PROPS_DIR, gesturesDir as GESTURES_DIR, resolveInside } from '../paths.mjs';
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = withCleanExecErrors(promisify(execFile));
 
 const DATA_DIR = process.env.WHATIF_DATA || path.join(REPO_ROOT, 'data');
 const REVIEWS_3D_DIR = process.env.STUDIO3D_REVIEWS_DIR || path.join(DATA_DIR, '.reviews-3d');
@@ -789,6 +791,8 @@ async function handleTool(name, args = {}, requestId) {
     if (!recipe || typeof recipe !== 'object' || !CLEAN_SLUG_RE.test(String(recipe.name || ''))) {
       throw new Error('recipe.name must be a valid lowercase slug');
     }
+    const recipeIssues = checkRoomRecipe(recipe);
+    if (recipeIssues.length) throw new Error(formatRoomRecipeIssues(recipe.name, recipeIssues));
     const tmpDir = path.join(EPISODES_DIR, `_validate_${recipe.name}`);
     fs.mkdirSync(tmpDir, { recursive: true });
     fs.writeFileSync(path.join(tmpDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
@@ -808,6 +812,10 @@ async function handleTool(name, args = {}, requestId) {
     seedRoomsLibrary(ROOMS_LIB_DIR);
     const recipe = loadRoomRecipe(args.room, ROOMS_LIB_DIR);
     const rName = recipe.name;
+    if (args.room && typeof args.room === 'object') {
+      const inspectIssues = checkRoomRecipe(recipe);
+      if (inspectIssues.length) throw new Error(formatRoomRecipeIssues(rName, inspectIssues));
+    }
     const inspectDir = path.join(EPISODES_DIR, `_inspect_${rName}`);
     fs.mkdirSync(inspectDir, { recursive: true });
     fs.writeFileSync(path.join(inspectDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
