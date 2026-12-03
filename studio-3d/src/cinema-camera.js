@@ -192,6 +192,18 @@ function dot3(a, b) {
 export const GROUP_FRAMING_PRESETS = Object.freeze(['wide', 'establishing', 'deep']);
 
 /**
+ * An automatic group framing is only used when it holds the group at this share of the throw it
+ * needs. Below that, squeezing three people into 9:16 gives tiny or cut-off bodies: keep the
+ * single framing on camera.on and cover the others with their own shots (camera.beats cuts).
+ */
+export const GROUP_AUTO_MIN_RATIO = 0.9;
+
+/** The agent asked for this group itself (subjects, group: true or a list): always honour it. */
+export function isExplicitGroup(camSpec = {}) {
+  return (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) || camSpec.group === true || Array.isArray(camSpec.group);
+}
+
+/**
  * Which subjects a preset camera must hold together, or null for a single-subject framing.
  * Explicit camera.subjects wins; camera.group: false opts out, an array picks the people, true
  * forces it on any preset (e.g. a medium two-shot). Wide/establishing/deep frame every active
@@ -349,7 +361,7 @@ export function computeMultiSubjectFraming(
     target[2] + best.camDir[2] * dist,
   ];
 
-  return { pos, target, dist: round(dist, 3), fits: best.fits, azimuthOffsetDeg: best.offDeg };
+  return { pos, target, dist: round(dist, 3), fits: best.fits, ratio: round(best.ratio, 3), azimuthOffsetDeg: best.offDeg };
 }
 
 /** Subjects closer than this across the frame overlap: the nearer one hides the other. */

@@ -6,6 +6,8 @@ import {
   pickGroupSubjectIds,
   roomRayExit,
   GROUP_FRAMING_PRESETS,
+  GROUP_AUTO_MIN_RATIO,
+  isExplicitGroup,
 } from '../studio-3d/src/cinema-camera.js';
 import { buildQaFixHint } from '../studio-3d/src/qa-hints.js';
 
@@ -91,10 +93,33 @@ test('roomRayExit: distance to the wall, infinite outdoors', () => {
   assert.equal(roomRayExit([0, 1, 0], [1, 0, 0], { shell: { type: 'exterior' } }), Infinity);
 });
 
+test('group framing: a group that does not fit is covered with separate shots instead of squeezed', () => {
+  // zeqhrkq02lg3d C06 in a 7 m room: the best angle only gets part of the throw it needs.
+  const subjects = [actor(-1, 0.9, 1, 0), actor(0.7, 0.8, -1, 0)];
+  const tight = computeMultiSubjectFraming(subjects, { ...VERTICAL, roomData: room(7, 7) });
+  assert.equal(tight.fits, false);
+  assert.ok(tight.ratio < GROUP_AUTO_MIN_RATIO, `ratio ${tight.ratio}: the automatic group is not used`);
+  assert.ok(computeMultiSubjectFraming(subjects, { ...VERTICAL, roomData: room(9, 9) }).fits);
+  // An explicit request is always honoured.
+  assert.equal(isExplicitGroup({ group: true }), true);
+  assert.equal(isExplicitGroup({ group: ['a', 'b'] }), true);
+  assert.equal(isExplicitGroup({ subjects: ['a', 'b'] }), true);
+  assert.equal(isExplicitGroup({}), false);
+  assert.equal(isExplicitGroup({ group: false }), false);
+
+  const runtime = fs.readFileSync(new URL('../studio-3d/src/episode-runtime.js', import.meta.url), 'utf8');
+  assert.match(runtime, /explicit \|\| framed\.fits \|\| framed\.ratio >= GROUP_AUTO_MIN_RATIO/);
+  assert.match(runtime, /code: 'GROUP_SPLIT_SUGGESTED',\s*severity: 'warning'/);
+  assert.match(buildQaFixHint({ code: 'GROUP_SPLIT_SUGGESTED' }).hint, /camera\.beats cuts/);
+  const crew = fs.readFileSync(new URL('../src/orchestrator/studio3d-crew.ts', import.meta.url), 'utf8');
+  assert.match(crew, /DÉCOUPE alors la scène/);
+});
+
 test('group framing: runtime wiring, QA and agent documentation', () => {
   const runtime = fs.readFileSync(new URL('../studio-3d/src/episode-runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /pickGroupSubjectIds\(camSpec, preset, activeVisibleIds\)/);
   assert.match(runtime, /code: 'ACTOR_CUT_OFF'/);
+  assert.match(runtime, /if \(decision\?\.applied\)/, 'ACTOR_CUT_OFF only judges group framings actually used');
   assert.match(runtime, /preset !== 'establishing' && !isGroupShot/, 'single-subject occlusion swing skipped for groups');
   assert.match(buildQaFixHint({ code: 'ACTOR_CUT_OFF' }).hint, /camera\.group/);
   const tool = fs.readFileSync(new URL('../src/tools/studio3d.ts', import.meta.url), 'utf8');

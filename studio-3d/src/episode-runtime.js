@@ -92,6 +92,8 @@ import {
   sampleCatmullRomRail,
   computeMultiSubjectFraming,
   pickGroupSubjectIds,
+  isExplicitGroup,
+  GROUP_AUTO_MIN_RATIO,
   clampCameraToRoom,
   avoidCameraFurnitureCollision,
   resolveAxisSafeSide,
@@ -638,6 +640,7 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
   let basePos = camRefAnchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
 
   let isGroupShot = false;
+  let groupDecision = null;
   // Multi-subject framing: explicit camera.subjects, camera.group, or automatic on wide presets
   const activeVisibleIds = activeSpecs
     .map((s) => s.id)
@@ -670,12 +673,20 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
         side: sideSign < 0 ? 'left' : 'right',
         roomData: inst?.data,
       });
-      basePos.set(framed.pos[0], framed.pos[1], framed.pos[2]);
-      anchor.set(framed.target[0], framed.target[1], framed.target[2]);
-      camRefAnchor.copy(anchor);
-      isGroupShot = true;
-      dist = framed.dist;
-      baseDir.copy(basePos).sub(anchor);
+      const explicit = isExplicitGroup(camSpec);
+      if (explicit || framed.fits || framed.ratio >= GROUP_AUTO_MIN_RATIO) {
+        basePos.set(framed.pos[0], framed.pos[1], framed.pos[2]);
+        anchor.set(framed.target[0], framed.target[1], framed.target[2]);
+        camRefAnchor.copy(anchor);
+        isGroupShot = true;
+        dist = framed.dist;
+        baseDir.copy(basePos).sub(anchor);
+        groupDecision = { applied: true, ids: groupIds, explicit };
+      } else {
+        // The room cannot hold them all in 9:16: keep the single on camera.on, the QA suggests
+        // covering the others with their own shots instead of squeezing everyone in.
+        groupDecision = { applied: false, ids: groupIds, explicit, ratio: framed.ratio };
+      }
     }
   }
 
@@ -780,6 +791,7 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
     tilt: camSpec.tilt ?? 0,
     moveCurve,
     targetActorId: targetActor?.id || null,
+    groupDecision,
   };
 }
 
@@ -919,7 +931,11 @@ function syncOrbitFromLastCam() {
   ORBIT_OVERRIDE.fov = LAST_EPISODE_CAM.fov || 42;
 }
 
+/** The group framing decision of the frame just evaluated (read by the QA probe). */
+let LAST_GROUP_DECISION = null;
+
 function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec } = {}) {
+  LAST_GROUP_DECISION = null;
   const rawCam = cut.camera || {};
   const camRoot = {
     ...rawCam,
@@ -1038,6 +1054,7 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
     ];
     baseTilt = cA.tilt + (cB.tilt - cA.tilt) * b;
     targetActorId = epCur.targetActorId;
+    LAST_GROUP_DECISION = epCur.groupDecision ? { cutId: cut.id, ...epCur.groupDecision } : null;
   }
 
   // Optional holdBody auto-reframing (auto-enabled for rail/followActor with targetActor unless disabled)
@@ -2128,20 +2145,25 @@ function probeOutCanvasLighting(cut, cam) {
   }
   // A group shot must show every member's head. A box clipped to the frame edge still had area,
   // so zeqhrkq02lg3d C06 (the mother reduced to one arm) passed: test the head itself.
+  const decision = LAST_GROUP_DECISION?.cutId === cut?.id ? LAST_GROUP_DECISION : null;
   const preset = camSpec.cam || camSpec.preset || cut?.cam || 'medium';
-  const groupIds = pickGroupSubjectIds(
-    camSpec,
-    preset,
-    (cut?.actors || []).map((a) => a.id).filter((id) => ACTORS[id]?.vrm?.scene?.visible !== false && ACTORS[id]),
-  ) || [];
-  const cutOff = groupIds.filter((id) => ACTORS[id] && !isHeadInFrame(ACTORS[id], cam));
-  if (cutOff.length) {
+  if (decision?.applied) {
+    const cutOff = decision.ids.filter((id) => ACTORS[id] && !isHeadInFrame(ACTORS[id], cam));
+    if (cutOff.length) {
+      diag.issues.push({
+        code: 'ACTOR_CUT_OFF',
+        severity: 'error',
+        detail: `group shot (${preset}) leaves ${cutOff.map((id) => `"${id}"`).join(', ')} with the head out of frame`,
+      });
+      diag.ok = false;
+    }
+  } else if (decision && !decision.applied) {
+    const others = decision.ids.filter((id) => id !== camSpec.on);
     diag.issues.push({
-      code: 'ACTOR_CUT_OFF',
-      severity: 'error',
-      detail: `group shot (${preset}) leaves ${cutOff.map((id) => `"${id}"`).join(', ')} with the head out of frame`,
+      code: 'GROUP_SPLIT_SUGGESTED',
+      severity: 'warning',
+      detail: `"${preset}" cannot hold ${decision.ids.map((id) => `"${id}"`).join(', ')} in this room (${Math.round((decision.ratio ?? 0) * 100)}% of the throw it needs): framed "${camSpec.on || decision.ids[0]}" alone; cover ${others.map((id) => `"${id}"`).join(', ')} with their own shots`,
     });
-    diag.ok = false;
   }
   return { stats, diag };
 }
