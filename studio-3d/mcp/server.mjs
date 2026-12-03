@@ -29,6 +29,7 @@ import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCu
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { searchPolyPizza, getPolyPizzaModel } from '../src/polypizza-registry.mjs';
 import { auditCoverage, summarizeCoverage } from '../src/shot-coverage.js';
+import { auditAudioDensity } from '../src/audio-qa.mjs';
 import {
   WARDROBE_RULES,
   fetchWardrobeCatalog,
@@ -1392,11 +1393,17 @@ async function handleTool(name, args = {}, requestId) {
     const epMeta = readJsonSafe(epMetaPath, { slug });
     fs.writeFileSync(epMetaPath, JSON.stringify({ ...epMeta, slug, sfx: cleanSfx }, null, 2));
     const epPath = path.join(epDir, 'episode_3d.json');
+    let audioQa = null;
     if (fs.existsSync(epPath)) {
       const ep = readJsonSafe(epPath, null);
-      if (ep) fs.writeFileSync(epPath, JSON.stringify({ ...ep, sfx: cleanSfx }, null, 2));
+      if (ep) {
+        const updatedEp = { ...ep, sfx: cleanSfx };
+        fs.writeFileSync(epPath, JSON.stringify(updatedEp, null, 2));
+        const scenesCompiled = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), {});
+        audioQa = auditAudioDensity(updatedEp, { words, scenes: scenesCompiled });
+      }
     }
-    return { ok: true, slug, count: cleanSfx.length, sfx: cleanSfx };
+    return { ok: true, slug, count: cleanSfx.length, sfx: cleanSfx, ...(audioQa ? { audioQa } : {}) };
   }
 
   if (name === 'studio3d_list_gestures') {
@@ -1443,6 +1450,12 @@ async function handleTool(name, args = {}, requestId) {
     if (process.env.WHATIF_SFX_LIB_DIR && fs.existsSync(process.env.WHATIF_SFX_LIB_DIR)) {
       dirSet.add(path.resolve(process.env.WHATIF_SFX_LIB_DIR));
     }
+    if (process.env.WHATIF_SKILL_DIR) {
+      const skillSfx = path.join(process.env.WHATIF_SKILL_DIR, 'studio', 'library', 'sfx');
+      if (fs.existsSync(skillSfx)) dirSet.add(path.resolve(skillSfx));
+    }
+    const siblingSkillSfx = path.join(path.dirname(REPO_ROOT), 'what-if-animation', 'studio', 'library', 'sfx');
+    if (fs.existsSync(siblingSkillSfx)) dirSet.add(path.resolve(siblingSkillSfx));
     for (const root of [DATA_DIR, path.join(REPO_ROOT, 'data')]) {
       const libDir = path.join(root, 'library', 'sfx');
       if (fs.existsSync(libDir)) dirSet.add(path.resolve(libDir));
@@ -1996,21 +2009,28 @@ async function handleTool(name, args = {}, requestId) {
       const reviewedAudio = path.join(out, 'review-audio.wav');
       if (mix?.out) fs.copyFileSync(mix.out, reviewedAudio);
       else fs.rmSync(reviewedAudio, { force: true });
+      const mixReportSrc = path.join(snapshot.root, 'audio_mix_report.json');
+      if (fs.existsSync(mixReportSrc)) {
+        fs.copyFileSync(mixReportSrc, path.join(out, 'audio_mix_report.json'));
+      }
       if (mix) qa.audioMix = { ...mix, out: reviewedAudio };
-      // Coverage audit (spec-only): jump cuts, ignored staging-card framings, runs of fixed cameras.
+      // Coverage & audio density audits (spec-only): jump cuts, ignored framings, runs of fixed cameras, sound density.
       const coverageEp = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
       const coverageCards = readJsonSafe(path.join(epDir, 'staging_cards.json'), null)?.cards || [];
+      const scenesBoard = readJsonSafe(path.join(epDir, 'scenes_compiled.json'), {});
       qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards, words: readJsonSafe(path.join(epDir, 'words.json'), []), sfx: coverageEp?.sfx || [] });
       qa.coverageMetrics = summarizeCoverage(coverageEp?.cuts || [], { sfx: coverageEp?.sfx || [] });
+      qa.audioQa = auditAudioDensity(coverageEp || {}, { words: readJsonSafe(path.join(epDir, 'words.json'), []), scenes: scenesBoard, mixReport: mix });
       const wardrobeCatalog = await fetchWardrobeCatalog({ apiUrl: VROID_API });
       const wardrobe = checkEpisodeWardrobe(epDir, { charsDir: CHARS_DIR, catalog: wardrobeCatalog });
       qa.wardrobe = { cast: wardrobe.cast, walls: wardrobe.walls, warnings: wardrobe.warnings };
-      const coverageHint = (i) => `[${i.cutId}] ${i.code}: ${i.detail}. ${i.hint}`;
+      const coverageHint = (i) => `[${i.cutId || 'EP'}] ${i.code}: ${i.detail}. ${i.hint}`;
       qa.fixHints = [
         ...qa.coverage.filter((i) => i.severity === 'error').map(coverageHint),
         ...(qa.fixHints || []),
         ...qa.coverage.filter((i) => i.severity !== 'error').map(coverageHint),
         ...wardrobe.warnings.map((w) => `WARDROBE_CONTRAST: ${w}`),
+        ...(qa.audioQa?.issues || []).map(coverageHint),
       ];
       fs.writeFileSync(path.join(out, 'qa_summary.json'), JSON.stringify(qa, null, 2));
       return {
@@ -2281,6 +2301,13 @@ async function handleTool(name, args = {}, requestId) {
     for (const issue of auditCoverage(cuts, { cards: staging?.cards || [], words: readJsonSafe(path.join(epDir, 'words.json'), []), sfx: ep.sfx || [] })) {
       (issue.severity === 'error' ? blocking : warnings).push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
+    const reviewAudioReport = readJsonSafe(path.join(epDir, 'out', 'audio_mix_report.json'), null);
+    const reviewAudioQa = auditAudioDensity(ep, { words: readJsonSafe(path.join(epDir, 'words.json'), []), scenes, mixReport: reviewAudioReport });
+    for (const issue of reviewAudioQa.issues || []) {
+      (issue.severity === 'error' ? blocking : warnings).push(
+        `${issue.code}${issue.cutId ? ` (${issue.cutId})` : ''}: ${issue.detail} — ${issue.hint}`,
+      );
+    }
 
     // Episode-wide framing variety check (catches e.g. 9/13 establishing overuse)
     if (cuts.length >= 5) {
@@ -2463,6 +2490,13 @@ async function handleTool(name, args = {}, requestId) {
       deterministicQa,
       actionEvidence,
       sfxCount: Array.isArray(ep.sfx) ? ep.sfx.length : 0,
+      audioQa: {
+        ok: reviewAudioQa.ok,
+        coveredCuts: reviewAudioQa.coveredCuts,
+        totalCuts: reviewAudioQa.totalCuts,
+        hasHookSound: reviewAudioQa.hasHookSound,
+        issueCodes: (reviewAudioQa.issues || []).map((i) => i.code),
+      },
     };
     const geminiKey = process.env.GEMINI_API_KEY || '';
     const openaiKey = process.env.WHATIF_REVIEW_API_KEY || process.env.OPENAI_API_KEY || '';
