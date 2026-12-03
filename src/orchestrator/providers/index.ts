@@ -364,8 +364,8 @@ export function reviewProviderConfig(
 
   const kind = (
     projRevProv ||
-    (projOverrodePrimary ? primary.provider : '') ||
     s.reviewProvider ||
+    (projOverrodePrimary ? primary.provider : '') ||
     defaultCatalogRev ||
     defaultEnvRev ||
     primary.provider
@@ -375,7 +375,7 @@ export function reviewProviderConfig(
   const preset = presets[kind] ?? presets.openai!;
   const catEntry = catalog.providers[kind];
   const defaultReviewModel = preset.reviewModel ?? preset.model;
-  const sameAsGlobalRev = !projRevProv && !projOverrodePrimary && kind === s.reviewProvider;
+  const sameAsGlobalRev = kind === s.reviewProvider;
 
   if (kind === 'env') {
     return {

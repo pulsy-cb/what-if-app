@@ -37,6 +37,8 @@ export type ToolContext = {
   verdictStore?: import('../orchestrator/review-verdicts.js').ReviewVerdictStore;
   /** When true (default for render), enforce authoritative HMAC-signed verdict + immutable staging snapshot. */
   requireAuthoritativeReview?: boolean;
+  /** Server-side project reviewer, independent of the model calling tools. */
+  reviewProvider?: () => import('../orchestrator/providers/types.js').Provider | null;
   /** Whether reviewer role separation is enforced by server policy (default true). */
   roleSeparationEnforced?: boolean;
 };

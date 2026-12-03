@@ -42,6 +42,9 @@ export function openAIProvider(cfg: {
     model: cfg.model,
     async chat(req: ChatRequest): Promise<ChatResult> {
       const hasImages = req.messages.some((m) => m.role === 'user' && Boolean(m.images?.length));
+      if (req.requireImages && (!hasImages || !visionEnabled)) {
+        throw new Error('The selected reviewer must accept images');
+      }
       const buildSerializedBody = (includeImages: boolean): string => {
         const body: Record<string, unknown> = {
           model: cfg.model,
@@ -74,7 +77,7 @@ export function openAIProvider(cfg: {
         if (!res.ok) {
           const text = await res.text().catch(() => '');
           // Automatic fallback if a model rejects image_url inputs despite vision being assumed by default
-          if (visionEnabled && hasImages && (res.status === 400 || res.status === 404 || res.status === 422) && NO_VISION_ERR_RE.test(text)) {
+          if (!req.requireImages && visionEnabled && hasImages && (res.status === 400 || res.status === 404 || res.status === 422) && NO_VISION_ERR_RE.test(text)) {
             visionEnabled = false;
             serializedBody = buildSerializedBody(false);
             res = await fetchWithRetry(`${base}/chat/completions`, {

@@ -13,6 +13,7 @@ export type ToolSchema = { type: 'function'; function: { name: string; descripti
 export type ChatRequest = {
   messages: ChatMessage[];
   tools: ToolSchema[];
+  requireImages?: boolean;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
 };

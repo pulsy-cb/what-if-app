@@ -465,6 +465,7 @@ export function createApp(config: Config = loadConfig()): App {
       reviewStateDir: verdicts.stateDir,
       verdictStore: verdicts,
       roleSeparationEnforced: !config.allowSharedMcpReview,
+      reviewProvider: () => resolveReviewProvider(db, db.getProject(projectId)),
     };
   };
 
