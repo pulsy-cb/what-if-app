@@ -58,6 +58,7 @@ import {
 } from '../vendor/kimodo-interaction.js';
 import { interactionFrameAt, continuesInteraction } from './interaction-timing.js';
 import { graspSocketFor, pointBoxDistance, heldDriftSeverity, interactionHolds } from './grasp.js';
+import { fallbackPhaseAt, holdAnchorSpec, needsInteractionFallback, probeFrames, STATIONARY_INTERACTIONS } from './interaction-fallback.js';
 
 // Where a scene prop rests before anyone touches it. The interaction solver moves the very mesh it
 // is given, so the rest pose is captured the first time the mesh is seen (pieces and room refs are
@@ -96,6 +97,201 @@ function graspPoint(actor, side, preset) {
   return palm ? palm.getWorldPosition(new THREE.Vector3()) : null;
 }
 
+// ---- Interaction fallback (when kimodo's grasp misses the object) --------------------------------
+/** cut|actor|action|prop|hand -> { use, gapM, feasible, reachable } (decided once per interaction). */
+const INTERACTION_FALLBACK_CACHE = new Map();
+
+function refreshActor(actor) {
+  actor.vrm.update(0);
+  actor.vrm.scene.updateMatrixWorld(true);
+}
+
+/**
+ * Solve kimodo just after contact and at mid-hold and measure how far the palm is from the object
+ * (the worst of both: kimodo can move the object into a hand that never reached it). The actor's
+ * pose and the object are restored afterwards.
+ */
+function probeKimodoGrasp(actor, spec, hand, mesh, timing) {
+  const humanoid = actor.vrm.humanoid;
+  const pose = humanoid.getNormalizedPose?.();
+  const meshPos = mesh.position.clone();
+  const meshQuat = mesh.quaternion.clone();
+  const meshVisible = mesh.visible;
+  const restore = () => {
+    if (pose) {
+      humanoid.resetNormalizedPose?.();
+      humanoid.setNormalizedPose(pose);
+    }
+    mesh.position.copy(meshPos);
+    mesh.quaternion.copy(meshQuat);
+    mesh.visible = meshVisible;
+    mesh.updateMatrixWorld(true);
+    refreshActor(actor);
+  };
+  let gapM = 0;
+  let feasible = true;
+  // Feasibility is checked over the whole reach and hold (a single infeasible frame at contact
+  // would otherwise fail QA mid-gesture); the hand-to-object gap only while it should be held.
+  for (const frame of probeFrames(timing)) {
+    const res = solveCalibratedInteraction(actor, { ...spec, frame });
+    feasible = feasible && res?.feasible !== false;
+    if (interactionHolds(frame, timing)) {
+      refreshActor(actor);
+      mesh.updateMatrixWorld(true);
+      const p = graspPoint(actor, hand, 'grip');
+      const box = new THREE.Box3().setFromObject(mesh);
+      if (p && !box.isEmpty()) gapM = Math.max(gapM, pointBoxDistance(p.toArray(), { min: box.min.toArray(), max: box.max.toArray() }));
+    }
+    restore();
+  }
+  return { gapM, feasible };
+}
+
+/** Forward lean of the trunk a standing person can add to an arm's reach. */
+const MAX_REACH_LEAN_RAD = 0.45;
+
+function trunkLength(actor, hand) {
+  const h = actor.vrm.humanoid;
+  const hips = h.getNormalizedBoneNode('hips');
+  const shoulder = h.getNormalizedBoneNode(`${hand}UpperArm`);
+  return hips && shoulder ? hips.getWorldPosition(new THREE.Vector3()).distanceTo(shoulder.getWorldPosition(new THREE.Vector3())) : 0.45;
+}
+
+/**
+ * Lean the trunk (spine) toward target just enough for the arm to reach it, scaled by weight.
+ * The bend axis sign is found by testing, so it works whatever the rig's local axes.
+ */
+function leanToReach(actor, hand, target, weight) {
+  const h = actor.vrm.humanoid;
+  const spine = h.getNormalizedBoneNode('spine');
+  const shoulderNode = h.getNormalizedBoneNode(`${hand}UpperArm`);
+  if (!spine || !shoulderNode || weight <= 0.001) return 0;
+  const reach = armLength(actor, hand) * 0.95;
+  const gap = () => shoulderNode.getWorldPosition(new THREE.Vector3()).distanceTo(target) - reach;
+  if (gap() <= 0) return 0;
+  const base = spine.quaternion.clone();
+  const tryAngle = (a) => {
+    spine.quaternion.copy(base).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), a));
+    refreshActor(actor);
+    return gap();
+  };
+  const sign = tryAngle(0.1) < tryAngle(-0.1) ? 1 : -1;
+  let lo = 0;
+  let hi = MAX_REACH_LEAN_RAD;
+  if (tryAngle(sign * hi) > 0) lo = hi;
+  else {
+    for (let i = 0; i < 6; i++) {
+      const mid = (lo + hi) / 2;
+      if (tryAngle(sign * mid) > 0) lo = mid;
+      else hi = mid;
+    }
+    lo = hi;
+  }
+  const angle = sign * lo * weight;
+  tryAngle(angle);
+  return angle;
+}
+
+function holdAnchorWorld(actor, action, hand) {
+  const a = holdAnchorSpec(action);
+  const h = actor.vrm.humanoid;
+  const baseNode = a.base === 'head'
+    ? h.getNormalizedBoneNode('head')
+    : (h.getNormalizedBoneNode('upperChest') || h.getNormalizedBoneNode('chest'));
+  const base = baseNode ? baseNode.getWorldPosition(new THREE.Vector3()) : actor.vrm.scene.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+  const fwd = getForwardWorld(actor);
+  // Toward the holding hand, measured on the rig itself (VRM 0 / 1 rigs disagree on which world
+  // axis is the actor's right).
+  const other = hand === 'left' ? 'right' : 'left';
+  const own = h.getNormalizedBoneNode(`${hand}UpperArm`);
+  const opp = h.getNormalizedBoneNode(`${other}UpperArm`);
+  const toHand = own && opp
+    ? own.getWorldPosition(new THREE.Vector3()).sub(opp.getWorldPosition(new THREE.Vector3())).setY(0).normalize()
+    : new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+  return base.add(new THREE.Vector3(0, a.up, 0)).addScaledVector(fwd, a.fwd).addScaledVector(toHand, a.side);
+}
+
+/** Two-bone IK so that the grasp point (not the wrist) lands on target. */
+function reachGraspPoint(actor, hand, preset, target) {
+  const limb = hand === 'left' ? 'leftArm' : 'rightArm';
+  const wristNode = actor.vrm.humanoid.getNormalizedBoneNode(`${hand}Hand`);
+  for (let i = 0; i < 2; i++) {
+    const grip = graspPoint(actor, hand, preset);
+    if (!grip || !wristNode) return;
+    const wrist = wristNode.getWorldPosition(new THREE.Vector3());
+    const wristTarget = target.clone().add(wrist.sub(grip));
+    solveVrmLimbIk(THREE, actor, limb, wristTarget.toArray(), { weight: 1 });
+    refreshActor(actor);
+  }
+}
+
+function armLength(actor, hand) {
+  const h = actor.vrm.humanoid;
+  const pts = ['UpperArm', 'LowerArm', 'Hand', 'MiddleProximal']
+    .map((b) => h.getNormalizedBoneNode(`${hand}${b}`))
+    .filter(Boolean)
+    .map((n) => n.getWorldPosition(new THREE.Vector3()));
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += pts[i].distanceTo(pts[i - 1]);
+  return len || 0.62;
+}
+
+/** Pose the arm and the object for one frame of the fallback timeline. */
+function poseInteractionFallback(actor, { action, mesh, hand, preset, frame, timing, restProp }) {
+  applyHandPreset(actor, hand, preset);
+  refreshActor(actor);
+  const rest = graspPoint(actor, hand, preset);
+  if (!rest) return { attached: false, offset: null, worldQuat: null, phase: 'none' };
+  let grasp = null;
+  let objectAtGrasp = null;
+  let restQuat = null;
+  if (restProp) {
+    restoreProp(mesh);
+    const box = new THREE.Box3().setFromObject(mesh);
+    const shoulder = actor.vrm.humanoid.getNormalizedBoneNode(`${hand}UpperArm`)?.getWorldPosition(new THREE.Vector3()) || rest;
+    grasp = box.clampPoint(shoulder, new THREE.Vector3());
+    objectAtGrasp = mesh.getWorldPosition(new THREE.Vector3()).sub(grasp);
+    restQuat = mesh.getWorldQuaternion(new THREE.Quaternion());
+  }
+  const hold = holdAnchorWorld(actor, action, hand);
+  const ph = fallbackPhaseAt(frame, {
+    window: timing,
+    rest: rest.toArray(),
+    grasp: grasp ? grasp.toArray() : null,
+    hold: hold.toArray(),
+    stationary: STATIONARY_INTERACTIONS.has(action),
+    // Hands travel in front of the body, never through it.
+    arcOut: getForwardWorld(actor).setY(0).normalize().multiplyScalar(0.2).toArray(),
+  });
+  const handTarget = new THREE.Vector3(...ph.hand);
+  if (grasp) {
+    // Lean in as the hand gets near the object, straighten up as it lifts it away.
+    const travel = Math.max(0.05, rest.distanceTo(grasp));
+    const nearObject = 1 - Math.min(1, handTarget.distanceTo(grasp) / travel);
+    leanToReach(actor, hand, handTarget, nearObject);
+  }
+  reachGraspPoint(actor, hand, preset, handTarget);
+  mesh.visible = ph.visible;
+  if (!ph.attached) return { attached: false, offset: null, worldQuat: null, phase: ph.phase };
+  // Generic props sit on the grasp point oriented with the hand; real props keep the offset and
+  // orientation they had when picked up.
+  return { attached: true, offset: objectAtGrasp || new THREE.Vector3(), worldQuat: restQuat, phase: ph.phase };
+}
+
+function syncGraspOffsetProp(sync) {
+  const p = graspPoint(sync.actor, sync.hand, sync.preset);
+  if (!p) return;
+  setPropWorldPosition(sync.pm, p.add(sync.offset));
+  const parentInv = sync.pm.parent ? sync.pm.parent.getWorldQuaternion(new THREE.Quaternion()).invert() : new THREE.Quaternion();
+  if (sync.worldQuat) {
+    sync.pm.quaternion.copy(parentInv.multiply(sync.worldQuat));
+  } else {
+    const handNode = sync.actor.vrm.humanoid.getNormalizedBoneNode(`${sync.hand}Hand`);
+    if (handNode) sync.pm.quaternion.copy(parentInv.multiply(handNode.getWorldQuaternion(new THREE.Quaternion())));
+  }
+  sync.pm.updateMatrixWorld(true);
+}
+
 /** HELD_OBJECT_DRIFT: an object said to be in a hand must touch that hand on the final pose. */
 function auditHeldObjects(checks) {
   window.__HELD_DRIFT__ = [];
@@ -126,12 +322,26 @@ function auditHeldObjects(checks) {
     });
   }
 }
+/** Local transform of a prop where the set dresser put it (to put it back on any frame). */
+const PROP_REST_LOCAL = new WeakMap();
 function propRestPosition(mesh) {
   if (!PROP_REST.has(mesh)) {
     mesh.updateMatrixWorld(true);
     PROP_REST.set(mesh, mesh.getWorldPosition(new THREE.Vector3()));
+    PROP_REST_LOCAL.set(mesh, { pos: mesh.position.clone(), quat: mesh.quaternion.clone() });
   }
   return PROP_REST.get(mesh).clone();
+}
+function restoreProp(mesh) {
+  const rest = PROP_REST_LOCAL.get(mesh);
+  if (!rest) return;
+  mesh.position.copy(rest.pos);
+  mesh.quaternion.copy(rest.quat);
+  mesh.updateMatrixWorld(true);
+}
+function setPropWorldPosition(mesh, world) {
+  mesh.position.copy(mesh.parent ? mesh.parent.worldToLocal(world.clone()) : world);
+  mesh.updateMatrixWorld(true);
 }
 import {
   extractActorSamplePoints,
@@ -1628,19 +1838,61 @@ function evaluateEpisodeAtFrame(frameIdx) {
             continuing: continuesInteraction(EPISODE.cuts[cutIdx - 1], actor.id, intAction, sp.holdPropId),
             releaseAtLocalSec: releaseAtSec === null ? null : Math.max(0, releaseAtSec - cut.startSec),
           });
-          const resInt = solveCalibratedInteraction(actor, {
+          const intHand = sp.hand === 'left' ? 'left' : 'right';
+          if (intHand === 'left') leftArmBusy = true;
+          busyHandPreset = graspSocketFor(propSize(propMesh)).handPreset;
+          const propLabel = sp.holdPropId || (isPhone ? 'phone' : 'mug');
+          const solveSpec = {
             action: intAction,
             mesh: propMesh,
             yaw,
             basePos: [pos[0], 0, pos[2]],
             hand: sp.hand || 'right',
-            frame,
             ...(restPos ? { restPos } : {}),
-          });
-          if (resolvedProp) {
-            busyHandPreset = graspSocketFor(propSize(resolvedProp)).handPreset;
+          };
+          // Does kimodo actually bring the hand to the object? Probed once per interaction at
+          // mid-hold; when it misses (or gives up on an object within reach), our own
+          // reach -> grasp -> hold timeline takes over for the whole interaction.
+          const fallbackKey = `${cut.id}|${actor.id}|${intAction}|${propLabel}|${intHand}`;
+          if (!INTERACTION_FALLBACK_CACHE.has(fallbackKey)) {
+            const probe = probeKimodoGrasp(actor, solveSpec, intHand, propMesh, STANDARD_TIMING_WINDOW);
+            const shoulder = actor.vrm.humanoid.getNormalizedBoneNode(`${intHand}UpperArm`)?.getWorldPosition(new THREE.Vector3());
+            if (resolvedProp) restoreProp(propMesh);
+            const reachable = !resolvedProp || !shoulder ||
+              new THREE.Box3().setFromObject(propMesh).distanceToPoint(shoulder) <=
+                armLength(actor, intHand) * 0.97 + trunkLength(actor, intHand) * Math.sin(MAX_REACH_LEAN_RAD);
+            INTERACTION_FALLBACK_CACHE.set(fallbackKey, { ...probe, reachable, use: needsInteractionFallback({ ...probe, reachable }) });
+          }
+          const fallback = INTERACTION_FALLBACK_CACHE.get(fallbackKey);
+          let resInt;
+          if (fallback.use) {
+            const fb = poseInteractionFallback(actor, {
+              action: intAction,
+              mesh: propMesh,
+              hand: intHand,
+              preset: busyHandPreset,
+              frame,
+              timing: STANDARD_TIMING_WINDOW,
+              restProp: Boolean(resolvedProp),
+            });
+            resInt = { feasible: true, state: `fallback_${fb.phase}` };
+            if (fb.attached) {
+              const sync = { kind: 'graspOffset', actor, pm: propMesh, hand: intHand, preset: busyHandPreset, offset: fb.offset, worldQuat: fb.worldQuat };
+              syncGraspOffsetProp(sync);
+              pendingHeldPropSyncs.push(sync);
+              heldChecks.push({ actor, pm: propMesh, hand: intHand, preset: busyHandPreset, propId: propLabel, source: `${intAction} (fallback)` });
+            }
+            window.__RUNTIME_DIAGNOSTICS__.push({
+              code: 'INTERACTION_FALLBACK',
+              severity: 'warning',
+              actorId: actor.id,
+              propId: sp.holdPropId || null,
+              detail: `kimodo ${intAction} ${fallback.feasible ? 'missed' : 'gave up on'} "${propLabel}" (palm up to ${(fallback.gapM * 100).toFixed(0)} cm from it while it should be held): built-in reach/grasp used instead`,
+            });
+          } else {
+            resInt = solveCalibratedInteraction(actor, { ...solveSpec, frame });
             if (resInt?.feasible !== false && interactionHolds(frame, STANDARD_TIMING_WINDOW)) {
-              heldChecks.push({ actor, pm: resolvedProp, hand: sp.hand === 'left' ? 'left' : 'right', preset: busyHandPreset, propId: sp.holdPropId, source: intAction });
+              heldChecks.push({ actor, pm: propMesh, hand: intHand, preset: busyHandPreset, propId: propLabel, source: intAction });
             }
           }
           if (resInt && resInt.feasible === false) {
@@ -2016,6 +2268,8 @@ function evaluateEpisodeAtFrame(frameIdx) {
   for (const sync of pendingHeldPropSyncs) {
     if (sync.kind === 'lock') {
       lockPropToVrmHand(THREE, sync.actor, sync.hand, sync.pm, { offset: sync.offset, rotOffset: sync.rotOffset });
+    } else if (sync.kind === 'graspOffset') {
+      syncGraspOffsetProp(sync);
     } else {
       attachHeldPropToHand(sync.actor, sync.pm, sync.hand, sync.offset);
       if (sync.release) evaluatePropRelease(sync.pm, sync.pm.position.clone(), sync.release, tSec);

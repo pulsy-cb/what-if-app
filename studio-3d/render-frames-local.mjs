@@ -65,7 +65,8 @@ try {
     await fs.writeFile(file, Buffer.from(jpeg.split(',')[1], 'base64'));
     const cam = await page.evaluate(() => window.__LAST_CAM__ || null).catch(() => null);
     const held = await page.evaluate(() => window.__HELD_DRIFT__ || []).catch(() => []);
-    console.log(JSON.stringify({ file, frame, cam, held }));
+    const diagnostics = await page.evaluate(() => (window.__RUNTIME_DIAGNOSTICS__ || []).map((d) => ({ code: d.code, severity: d.severity, detail: d.detail }))).catch(() => []);
+    console.log(JSON.stringify({ file, frame, cam, held, diagnostics }));
   }
 } finally {
   browser?.process()?.kill();
