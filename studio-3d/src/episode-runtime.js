@@ -58,6 +58,8 @@ import {
 } from '../vendor/kimodo-interaction.js';
 import { interactionFrameAt, continuesInteraction } from './interaction-timing.js';
 import { graspSocketFor, pointBoxDistance, heldDriftSeverity, interactionHolds } from './grasp.js';
+import { blockersFromRoomItems, measureForegroundCoverage, pickClearAzimuth, FOREGROUND_SHARE_WARN } from './foreground-blockers.js';
+import { postureClass, auditPostureSupport, surfacesFromRoom } from './posture-support.js';
 
 // Where a scene prop rests before anyone touches it. The interaction solver moves the very mesh it
 // is given, so the rest pose is captured the first time the mesh is seen (pieces and room refs are
@@ -562,6 +564,80 @@ function resolveCamFov(spec, fallbackFov) {
   return Number.isFinite(Number(spec?.fov)) ? Number(spec.fov) : fallbackFov;
 }
 
+/** Props that belong to the action (held, carried, aimed at, focused, handed over): never "blockers". */
+function actionPropIds(cut, specs = cut?.actors || []) {
+  const ids = new Set();
+  for (const a of specs) {
+    if (!a) continue;
+    if (a.holdPropId) ids.add(a.holdPropId);
+    if (a.seatItem) ids.add(a.seatItem);
+    for (const limb of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) {
+      const l = a.ik?.[limb];
+      if (l?.carryProp) ids.add(l.carryProp);
+      if (typeof l?.target === 'string') ids.add(l.target);
+    }
+    for (const b of a.beats || []) if (b.holdPropId) ids.add(b.holdPropId);
+  }
+  if (cut?.handover?.propId) ids.add(cut.handover.propId);
+  if (cut?.camera?.focus?.id) ids.add(cut.camera.focus.id);
+  return ids;
+}
+
+/** Cut pieces as yaw-rotated boxes (measured unrotated, cached per mesh). */
+const PIECE_BOX = new WeakMap();
+function cutPieceBlockers(cut, ignore) {
+  const group = CUT_PIECES.get(cut?.id);
+  if (!group) return [];
+  const out = [];
+  for (const child of group.children) {
+    if (!child.name || ignore.has(child.name) || child.visible === false) continue;
+    if (!PIECE_BOX.has(child)) {
+      const saved = child.rotation.clone();
+      child.rotation.set(0, 0, 0);
+      child.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(child);
+      child.rotation.copy(saved);
+      child.updateMatrixWorld(true);
+      if (box.isEmpty()) { PIECE_BOX.set(child, null); continue; }
+      PIECE_BOX.set(child, { center: box.getCenter(new THREE.Vector3()).toArray(), half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5).toArray() });
+    }
+    const b = PIECE_BOX.get(child);
+    if (!b || Math.max(...b.half) < 0.05) continue;
+    out.push({ id: child.name, kind: 'piece', center: b.center, half: b.half, yaw: child.rotation.y });
+  }
+  return out;
+}
+
+/** Everything that may stand in front of the people of a cut. */
+function cutForegroundBlockers(cut, inst, specs) {
+  const ignore = actionPropIds(cut, specs);
+  return [...blockersFromRoomItems(inst?.data?.items || [], { ignore: [...ignore] }), ...cutPieceBlockers(cut, ignore)];
+}
+
+/** Head / chest / hips points of an actor from its live bones. */
+function actorBodyPoints(actor) {
+  const h = actor.vrm.humanoid;
+  const at = (name) => (h.getRawBoneNode?.(name) || h.getNormalizedBoneNode(name))?.getWorldPosition(new THREE.Vector3());
+  const head = getHeadWorld(actor);
+  const hips = at('hips') || actor.vrm.scene.position.clone().add(new THREE.Vector3(0, 0.9, 0));
+  const chest = at('upperChest') || at('chest') || hips.clone().lerp(head, 0.55);
+  return { id: actor.id, head: head.toArray(), chest: chest.toArray(), hips: hips.toArray() };
+}
+
+/**
+ * Same body points, quantised (10 cm) so the camera decision does not flip from frame to frame
+ * with breathing or gestures: the QA'd camera is the rendered one, whatever the render order.
+ */
+function stableBodyPoints(actor) {
+  const p = actorBodyPoints(actor);
+  const feet = actor.vrm.scene.position;
+  const q = (v) => Math.round(v * 10) / 10;
+  const keep = (pt) => [feet.x, q(pt[1]), feet.z];
+  return { id: p.id, head: keep(p.head), chest: keep(p.chest), hips: keep(p.hips) };
+}
+
+const FOREGROUND_DECISIONS = new Map();
+
 function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
   if (camSpec.from) {
     const baseFov = resolveCamFov(camSpec, 40);
@@ -825,6 +901,44 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
       targetForward: targetActor ? [fwd.x, 0, fwd.z] : null,
     }).pos;
     safeBase = avoidCameraFurnitureCollision(safeBase, camRefArr, inst?.data).pos;
+  }
+  // A door, a wardrobe, a carried board between the camera and the people: turn around them to the
+  // nearest azimuth that clears the frame (same side of the action line), before the QA has to.
+  const subjectIdsForBlockers = isGroupShot ? (groupDecision?.ids || []) : (targetActor ? [targetActor.id] : []);
+  if (cut && !isOtsBehindOver && !walkMidPos && subjectIdsForBlockers.length && preset !== 'pov') {
+    const blockers = cutForegroundBlockers(cut, inst, activeSpecs);
+    if (blockers.length) {
+      const subjectsStatic = subjectIdsForBlockers.filter((id) => ACTORS[id]).map((id) => stableBodyPoints(ACTORS[id]));
+      const othersStatic = activeSpecs
+        .map((s) => s.id)
+        .filter((id) => !subjectIdsForBlockers.includes(id) && ACTORS[id]?.vrm?.scene?.visible !== false && ACTORS[id])
+        .map((id) => stableBodyPoints(ACTORS[id]));
+      const q = (v) => Math.round(v * 20) / 20;
+      const anchorQ = [q(camRefAnchor.x), q(camRefAnchor.y), q(camRefAnchor.z)];
+      const posQ = [q(safeBase[0]), q(safeBase[1]), q(safeBase[2])];
+      const key = `${cut.id}|${JSON.stringify(camSpec)}|${posQ}|${anchorQ}`;
+      if (!FOREGROUND_DECISIONS.has(key)) {
+        FOREGROUND_DECISIONS.set(key, pickClearAzimuth(
+          { pos: posQ, target: anchorQ, fovDeg: fov, aspect: RW / RH },
+          blockers,
+          subjectsStatic,
+          {
+            others: othersStatic,
+            roomData: inst?.data,
+            sideOk: preferredWorldSide && pairPositions
+              ? (p) => sideOfActionLine(pairPositions[0], pairPositions[1], p) === preferredWorldSide
+              : null,
+          },
+        ));
+      }
+      const decision = FOREGROUND_DECISIONS.get(key);
+      if (decision.offsetDeg) {
+        const horiz = Math.hypot(safeBase[0] - camRefAnchor.x, safeBase[2] - camRefAnchor.z);
+        const rel = new THREE.Vector3(decision.pos[0] - anchorQ[0], 0, decision.pos[2] - anchorQ[2]);
+        rel.setLength(Math.min(horiz, rel.length()));
+        safeBase = avoidCameraFurnitureCollision([camRefAnchor.x + rel.x, safeBase[1], camRefAnchor.z + rel.z], camRefArr, inst?.data).pos;
+      }
+    }
   }
   basePos.set(safeBase[0], safeBase[1], safeBase[2]);
   baseDir.copy(basePos).sub(camRefAnchor);
@@ -2315,6 +2429,8 @@ function isHeadInFrame(actor, cam, margin = 0.97) {
 }
 
 window.renderEpisodeBoard = function () {
+  window.__FOREGROUND_DEBUG__ = [];
+  window.__POSTURE_SUPPORT__ = [];
   const cuts = EPISODE.cuts || [];
   const fps = EPISODE.fps || 30;
   const isLandscape = MW > MH;
@@ -2430,6 +2546,8 @@ window.renderEpisodeBoard = function () {
       .map((b) => resolveBeatTime(b, cut.startSec));
     const camTrack = [];
     let worstSightline = null;
+    const worstForeground = new Map(); // object id -> worst { share, headBlocked, chestBlocked, kind, tSec, subjects }
+    const worstSupport = new Map(); // actor id -> worst posture support result
     const mechanics = { ikGaps: [], footGaps: [], footSlides: [], penetrations: [], overlaps: [] };
 
     for (const sSec of sampleTimes) {
@@ -2490,7 +2608,76 @@ window.renderEpisodeBoard = function () {
           pushUniqueIssue(qa, { ...iss, evidence: { tSec: Number(sSec.toFixed(2)), occludedShare: sightline.occludedShare, blockers: sightline.blockers } }, cut.id, sSec);
         }
       }
+
+      // Foreground blockers: room items AND cut pieces between the camera and the framed people.
+      if (!cut.camera?.focus && !isPov) {
+        const groupIds = LAST_GROUP_DECISION?.cutId === cut.id && LAST_GROUP_DECISION.applied ? LAST_GROUP_DECISION.ids : null;
+        const framedIds = (groupIds || (subjectId ? [subjectId] : [])).filter((id) => ACTORS[id]);
+        if (framedIds.length) {
+          const blockers = cutForegroundBlockers(cut, evInst, evActors.map(({ sp }) => sp));
+          const lookDir = camera.getWorldDirection(new THREE.Vector3());
+          const fg = measureForegroundCoverage(
+            { pos: camPosArr, target: camera.position.clone().add(lookDir).toArray(), fovDeg: camera.fov, aspect: camera.aspect },
+            blockers,
+            framedIds.map((id) => actorBodyPoints(ACTORS[id])),
+            { others: evActors.filter(({ actor }) => !framedIds.includes(actor.id)).map(({ actor }) => actorBodyPoints(actor)) },
+          );
+          (window.__FOREGROUND_DEBUG__ ||= []).push({ cutId: cut.id, tSec: sSec, cam: camPosArr, blockers: blockers.filter((b) => fg.objects.some((o) => o.id === b.id)), framedIds, fg });
+          for (const o of fg.objects) {
+            const prev = worstForeground.get(o.id);
+            const score = o.share + (o.headBlocked ? 2 : 0) + (o.chestBlocked ? 0.7 : 0);
+            if (!prev || score > prev.score) {
+              worstForeground.set(o.id, { ...o, score, kind: blockers.find((b) => b.id === o.id)?.kind || 'item', tSec: sSec, subjects: framedIds });
+            }
+          }
+        }
+      }
+
+      // Body support: seated / lying / kneeling / crouching actors rest on something real.
+      const pieceSupports = cutPieceBlockers(cut, new Set()).map((b) => {
+        const c = Math.abs(Math.cos(b.yaw || 0));
+        const sn = Math.abs(Math.sin(b.yaw || 0));
+        const ex = c * b.half[0] + sn * b.half[2];
+        const ez = sn * b.half[0] + c * b.half[2];
+        return { id: b.id, top: b.center[1] + b.half[1], bottom: b.center[1] - b.half[1], minX: b.center[0] - ex, maxX: b.center[0] + ex, minZ: b.center[2] - ez, maxZ: b.center[2] + ez };
+      });
+      const supportSurfaces = surfacesFromRoom(evInst.data, pieceSupports);
+      for (const { actor, sp } of evActors) {
+        const act = sp?.action || 'stand';
+        const cls = postureClass(act, { seated: Boolean(sp?.seatItem) && (act === 'phone' || act === 'bend_inspect') });
+        if (!cls || !actor?.vrm?.humanoid) continue;
+        const hum = actor.vrm.humanoid;
+        const at = (name) => (hum.getRawBoneNode?.(name) || hum.getNormalizedBoneNode(name))?.getWorldPosition(new THREE.Vector3()).toArray();
+        const res = auditPostureSupport({
+          actorId: actor.id,
+          posture: cls,
+          hips: at('hips'),
+          knees: [at('leftLowerLeg'), at('rightLowerLeg')],
+          feet: [at('leftFoot'), at('rightFoot')],
+          surfaces: supportSurfaces.filter((sf) => sf.id !== sp?.holdPropId),
+          floorY: (cls === 'lying' ? 0 : sp?.pos?.[1]) ?? 0,
+          seatItem: sp?.seatItem || null,
+        });
+        (window.__POSTURE_SUPPORT__ ||= []).push({ cutId: cut.id, actorId: actor.id, posture: cls, gapM: res.gapM, support: res.support, hips: at('hips') });
+        const prev = worstSupport.get(actor.id);
+        if (res.issue && (!prev || Math.abs(res.gapM) > Math.abs(prev.gapM))) worstSupport.set(actor.id, { ...res, tSec: sSec });
+      }
     }
+
+    for (const [oid, w] of worstForeground) {
+      const headErr = w.headBlocked && w.kind === 'piece'; // room items: HEAD_OCCLUDED already reports it
+      const hidesOther = w.hides.some((id) => !w.subjects.includes(id));
+      if (!(w.share > FOREGROUND_SHARE_WARN || headErr || (w.chestBlocked && w.kind === 'piece'))) continue;
+      pushUniqueIssue(qa, {
+        code: 'FOREGROUND_BLOCKER',
+        severity: headErr ? 'error' : 'warning',
+        propId: oid,
+        foregroundShare: Number(w.share.toFixed(2)),
+        detail: `"${oid}" (${w.kind === 'piece' ? 'cut piece' : 'room item'}) fills ${Math.round(w.share * 100)}% of the frame above the hips in front of ${w.subjects.join(', ')}${w.headBlocked ? ', hiding a face' : w.chestBlocked ? ', hiding a chest' : ''}${hidesOther ? ` and hides ${w.hides.filter((id) => !w.subjects.includes(id)).join(', ')}` : ''}`,
+        evidence: { tSec: Number(w.tSec.toFixed(2)), share: Number(w.share.toFixed(3)), headBlocked: w.headBlocked, chestBlocked: w.chestBlocked },
+      }, cut.id, w.tSec);
+    }
+    for (const w of worstSupport.values()) pushUniqueIssue(qa, w.issue, cut.id, w.tSec);
 
     // Check intra-cut camera teleport jumps
     const jumpCheck = auditCameraTeleportJump(camTrack, { allowedCutTimes });

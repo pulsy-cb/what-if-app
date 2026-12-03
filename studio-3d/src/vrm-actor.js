@@ -755,7 +755,9 @@ export function applyFloorSitPose(actor, worldPos, yawRad, tSec = 0) {
 export function applyLyingPose(actor, worldPos, yawRad, tSec = 0, { height = 0.52 } = {}) {
   actor.session.resetPose();
   actor.vrm.scene.position.set(worldPos[0], (worldPos[1] ?? 0) + height, worldPos[2]);
-  actor.vrm.scene.rotation.set(-Math.PI / 2, yawRad, 0);
+  // 'YXZ': yaw is the heading of the lying body. In the default XYZ order the yaw rolled the body
+  // around its own spine, so an actor could never be laid along a bed oriented on X.
+  actor.vrm.scene.rotation.set(-Math.PI / 2, yawRad, 0, 'YXZ');
   const h = actor.vrm.humanoid;
   const lUA = h.getNormalizedBoneNode('leftUpperArm');
   const rUA = h.getNormalizedBoneNode('rightUpperArm');

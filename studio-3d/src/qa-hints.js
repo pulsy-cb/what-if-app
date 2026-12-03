@@ -64,6 +64,12 @@ export function buildQaFixHint(issue, context = {}) {
         ? `Adjust camera.angle/camera.side/camera.from or move blocking prop${propRef} in the room recipe so the subject stays unobstructed.`
         : 'Adjust camera.angle, camera.side, or camera.from (or move the blocking furniture) so the subject head and torso stay unobstructed.';
       break;
+    case 'FOREGROUND_BLOCKER':
+      hint = `An object${propRef} between the camera and the people fills the frame or hides a face, and no nearby angle clears it: move the piece (cut.pieces pos) or the actors so it is beside or behind them, change camera.side/camera.angle/cam, or drop the piece from this cut.`;
+      break;
+    case 'UNSUPPORTED_POSTURE':
+      hint = `The body${actorRef} does not rest on anything real: give a seated/lying actor a seatItem naming a real seat, bed or sofa${propRef ? ` (nearest:${propRef})` : ''}, or put pos on it (for "lie", pos is the feet and the body extends ~1.6 m along yaw); match seatHeight/lieHeight to the surface top, or switch the action to "stand"/"floor".`;
+      break;
     case 'EMPTY_FRAME':
       hint = 'The frame is a featureless surface: the camera is against a wall, inside a large prop, or looking at nothing. For a big focus prop (house, car) use cam "wide"/"establishing" without focus or set camera.focus.offset further back; for pov, turn the actor toward the scene; otherwise frame an actor with camera.on.';
       break;
