@@ -347,6 +347,10 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H, extras = {}) {
   }
 
   if (spec.type === 'chat') {
+    if (extras?.fullFramePhone) {
+      drawFullFramePhone2D(ctx, spec, tSec, cutStartSec, W, H, extras);
+      return;
+    }
     ctx.save();
     ctx.fillStyle = 'rgba(8, 12, 22, 0.68)';
     ctx.fillRect(0, 0, W, H);
@@ -618,11 +622,209 @@ export function drawOverlay2D(ctx, spec, tSec, cutStartSec, W, H, extras = {}) {
   }
 }
 
+/**
+ * Full-frame smartphone shot renderer (`cam: "phone"` and/or `cut.phoneShot`).
+ * Combines the DOF-blurred 3D room/hand backdrop behind a high-res smartphone bezel,
+ * status bar, dynamic island, chat/notification bubbles, and optional typing indicator.
+ */
+export function drawFullFramePhone2D(ctx, spec, tSec, cutStartSec, W, H, extras = {}) {
+  if (!spec || typeof spec !== 'object') return;
+  const isLandscape = W > H;
+  const localT = Math.max(0, tSec - cutStartSec);
+  const entry = easeOutBack(Math.min(1, localT / 0.24));
+  const subtleDrift = Math.sin(tSec * 1.4) * 3;
+
+  ctx.save();
+  // Lighter scrim than standard 2D overlay so the real 3D DOF room glow remains visible around the bezel
+  ctx.fillStyle = 'rgba(8, 12, 22, 0.44)';
+  ctx.fillRect(0, 0, W, H);
+
+  const phoneW = isLandscape ? Math.min(620, W * 0.36) : W * 0.86;
+  const phoneH = isLandscape ? H * 0.84 : H * 0.65;
+  const cx = W / 2;
+  const cy = (isLandscape ? H * 0.49 : H * 0.415) + subtleDrift;
+
+  ctx.translate(cx, cy);
+  const sc = 0.94 + 0.06 * entry;
+  ctx.scale(sc, sc);
+
+  const px = -phoneW / 2;
+  const py = -phoneH / 2;
+
+  // Metallic outer frame + drop shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 48;
+  ctx.shadowOffsetY = 16;
+  ctx.fillStyle = spec.caseColor || '#1F2937';
+  roundRect(ctx, px - 20, py - 20, phoneW + 40, phoneH + 40, 62);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Inner black glass bezel
+  ctx.fillStyle = '#090D16';
+  roundRect(ctx, px - 10, py - 10, phoneW + 20, phoneH + 20, 52);
+  ctx.fill();
+
+  // Clip screen content
+  ctx.save();
+  roundRect(ctx, px, py, phoneW, phoneH, 44);
+  ctx.clip();
+
+  // Screen surface
+  const isDark = spec.theme === 'dark';
+  ctx.fillStyle = isDark ? '#0F172A' : '#F1F5F9';
+  ctx.fillRect(px, py, phoneW, phoneH);
+
+  // Header + status bar
+  const headerH = 156;
+  ctx.fillStyle = isDark ? '#1E293B' : '#0F172A';
+  ctx.fillRect(px, py, phoneW, headerH);
+
+  // Status bar: time, dynamic island, battery
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(String(spec.time || '21:14'), px + 34, py + 38);
+
+  // Dynamic island
+  ctx.fillStyle = '#020617';
+  roundRect(ctx, -64, py + 16, 128, 30, 15);
+  ctx.fill();
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.textAlign = 'right';
+  ctx.fillText(String(spec.battery || '84%'), px + phoneW - 34, py + 38);
+
+  // Contact / Group title
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(String(spec.groupTitle || spec.name || spec.title || 'Messages'), px + 34, py + 98);
+  const subLine = spec.members || spec.subtitle || '';
+  if (subLine) {
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '24px sans-serif';
+    ctx.fillText(String(subLine), px + 34, py + 134);
+  }
+
+  // Optional 3D PiP photo screen inside full-frame phone
+  if ((spec.screen === 'photo' || spec.type === 'phone_photo' || spec.type === 'story') && extras?.pipCanvas) {
+    const pw = extras.pipCanvas.width || 720;
+    const ph = extras.pipCanvas.height || 960;
+    const availH = phoneH - headerH;
+    const fit = Math.max(phoneW / pw, availH / ph);
+    ctx.drawImage(extras.pipCanvas, px + (phoneW - pw * fit) / 2, py + headerH + (availH - ph * fit) / 2, pw * fit, ph * fit);
+  } else {
+    const toneStyles = {
+      normal: { color: isDark ? '#1E293B' : '#FFFFFF', txtColor: isDark ? '#F8FAFC' : '#0F172A', border: null },
+      me:     { color: '#2563EB', txtColor: '#FFFFFF', border: null },
+      alert:  { color: '#FEE2E2', txtColor: '#991B1B', border: '#EF4444' },
+      warn:   { color: '#FEF3C7', txtColor: '#92400E', border: '#F59E0B' },
+    };
+
+    let curY = py + headerH + 34;
+    const maxBubbleW = phoneW - 96;
+    for (const m of (spec.messages || [])) {
+      const atSec = m.at ?? m.atSec ?? cutStartSec;
+      if (tSec < atSec) continue;
+      const isMe = m.from === 'me' || m.tone === 'me';
+      const st = isMe ? toneStyles.me : (toneStyles[m.tone] || toneStyles.normal);
+      const pop = easeOutBack(Math.min(1, (tSec - atSec) / 0.22));
+      ctx.save();
+      const bx = isMe ? px + phoneW - 34 - maxBubbleW : px + 34;
+      ctx.translate(bx, curY);
+      ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
+
+      if (!isMe && m.sender) {
+        ctx.fillStyle = '#64748B';
+        ctx.font = 'bold 23px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(String(m.sender), 10, 20);
+      }
+
+      const topOff = !isMe && m.sender ? 30 : 6;
+      const bh = 104;
+      ctx.fillStyle = st.color;
+      roundRect(ctx, 0, topOff, maxBubbleW, bh, 26);
+      ctx.fill();
+      if (st.border) {
+        ctx.strokeStyle = st.border;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+      ctx.fillStyle = st.txtColor;
+      ctx.font = 'bold 30px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(String(m.text || ''), 24, topOff + 64);
+      ctx.restore();
+      curY += topOff + bh + 28;
+    }
+
+    // Optional live typing indicator
+    if (spec.typing) {
+      const tAt = spec.typing.at ?? spec.typing.atSec ?? cutStartSec;
+      const tEnd = tAt + (spec.typing.durSec ?? 1.2);
+      if (tSec >= tAt && tSec <= tEnd) {
+        ctx.fillStyle = isDark ? '#334155' : '#E2E8F0';
+        roundRect(ctx, px + 34, curY, 136, 56, 28);
+        ctx.fill();
+        for (let i = 0; i < 3; i++) {
+          const bounce = Math.sin(tSec * 10 - i * 1.1) * 5;
+          ctx.fillStyle = '#64748B';
+          ctx.beginPath();
+          ctx.arc(px + 74 + i * 28, curY + 28 + bounce, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // Optional notification banner sliding down from top of phone screen
+  if (spec.notify) {
+    const nAt = spec.notify.at ?? spec.notify.atSec ?? cutStartSec;
+    if (tSec >= nAt) {
+      const npop = easeOutBack(Math.min(1, (tSec - nAt) / 0.24));
+      ctx.save();
+      ctx.translate(px + 26, py + 58 - (1 - npop) * 60);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.shadowColor = 'rgba(0,0,0,0.28)';
+      ctx.shadowBlur = 18;
+      roundRect(ctx, 0, 0, phoneW - 52, 108, 24);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#6D28D9';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(String(spec.notify.header || 'NOTIFICATION'), 22, 36);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillText(String(spec.notify.text || ''), 22, 78);
+      ctx.restore();
+    }
+  }
+
+  // Subtle diagonal screen glass sheen
+  const sheen = ctx.createLinearGradient(px, py, px + phoneW * 0.7, py + phoneH * 0.5);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.10)');
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(px, py, phoneW, phoneH);
+
+  ctx.restore();
+  ctx.restore();
+}
+
 export function drawOverlays2D(ctx, cut, tSec, W, H, extras = {}) {
-  if (cut.overlay) drawOverlay2D(ctx, cut.overlay, tSec, cut.startSec, W, H, extras);
+  const isPhoneCam = (cut?.camera?.cam || cut?.cam) === 'phone';
+  const mergedExtras = isPhoneCam ? { ...extras, fullFramePhone: true } : extras;
+  if (cut.phoneShot) {
+    drawFullFramePhone2D(ctx, cut.phoneShot, tSec, cut.startSec, W, H, mergedExtras);
+  }
+  if (cut.overlay) drawOverlay2D(ctx, cut.overlay, tSec, cut.startSec, W, H, mergedExtras);
   if (Array.isArray(cut.overlays)) {
     for (const ov of cut.overlays) {
-      drawOverlay2D(ctx, ov, tSec, cut.startSec, W, H, extras);
+      drawOverlay2D(ctx, ov, tSec, cut.startSec, W, H, mergedExtras);
     }
   }
 }

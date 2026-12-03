@@ -10,7 +10,27 @@
 // Pure functions over the episode JSON.
 
 /** Shot scale ladder (tight = high). */
-export const SCALE = Object.freeze({ establishing: 0, wide: 1, deep: 1, medium: 2, ots: 3, pov: 3, close: 4 });
+export const SCALE = Object.freeze({
+  establishing: 0,
+  wide: 1,
+  deep: 1,
+  medium: 2,
+  ots: 3,
+  pov: 3,
+  close: 4,
+  detail: 4,
+  top: 4,
+  phone: 4,
+});
+
+export const BROLL_CAMS = Object.freeze(['detail', 'top', 'phone']);
+export const HOOK_MAX_SEC = 2.0;
+export const LOW_ENERGY_MIN_SEC = 1.5;
+export const MAX_SAME_MOVE_SHARE = 0.55;
+export const MAX_SAME_MOVE_STREAK = 2;
+export const BROLL_SHORT_MAX_SEC = 2.5;
+const BROLL_MONTAGE_MAX_CUTS = 3;
+const BROLL_MONTAGE_MAX_SEC = 4.5;
 
 const STILL_RUN_MAX = 3; // 4 fixed cameras in a row is a slideshow
 const SAME_SCALE_RUN_MAX = 2; // 3 identical scales in a row
@@ -20,9 +40,63 @@ const TEXT_SIMILARITY_MIN = 0.6; // token similarity from which two texts say th
 import { withoutActorAimFocus } from './camera-focus.js';
 
 const TEXT_TOKENS_MIN = 2; // "OK", "Lol" are not worth flagging
+const HOOK_OVERLAY_TYPES = new Set([
+  'title_card', 'title', 'hook_title', 'headline', 'banner', 'stamp', 'tag',
+  'notif', 'chat', 'story', 'phone_photo',
+]);
+const TIGHT_HOOK_CAMS = new Set(['close', 'detail', 'top', 'pov', 'phone']);
+const TRANSITION_VFX_TYPES = new Set(['whip_blur', 'impact_flash', 'burst']);
 
 const camOf = (cut) => cut?.camera?.cam || cut?.cam || 'medium';
-const moveOf = (cut) => cut?.camera?.move || 'still';
+
+export function normalizeCameraMove(raw) {
+  const m = String(raw ?? '').trim().toLowerCase();
+  if (!m || m === 'still' || m === 'static' || m === 'none' || m === 'hold' || m === 'locked') return 'still';
+  if (m === 'push_in' || m === 'slow_push' || m === 'dolly_in' || m === 'zoom_in') return 'push';
+  if (m === 'pull_out' || m === 'dolly_out' || m === 'zoom_out') return 'pull';
+  return m;
+}
+
+const moveOf = (cut) => normalizeCameraMove(cut?.camera?.move ?? cut?.move);
+
+export function cutDurationSec(cut) {
+  if (!cut || typeof cut !== 'object') return null;
+  if (Number.isFinite(Number(cut.startSec)) && Number.isFinite(Number(cut.endSec))) {
+    const d = Number(cut.endSec) - Number(cut.startSec);
+    if (d > 0) return Number(d.toFixed(3));
+  }
+  if (Number.isFinite(Number(cut.durSec)) && Number(cut.durSec) > 0) {
+    return Number(Number(cut.durSec).toFixed(3));
+  }
+  return null;
+}
+
+function hasExplicitFromToMotion(cam) {
+  if (!cam?.from || !cam?.to) return false;
+  const fp = cam.from.pos;
+  const tp = cam.to.pos;
+  if (Array.isArray(fp) && Array.isArray(tp) && fp.length >= 3 && tp.length >= 3) {
+    if (Math.hypot(tp[0] - fp[0], tp[1] - fp[1], tp[2] - fp[2]) > 0.04) return true;
+  }
+  const ft = cam.from.target;
+  const tt = cam.to.target;
+  if (Array.isArray(ft) && Array.isArray(tt) && ft.length >= 3 && tt.length >= 3) {
+    if (Math.hypot(tt[0] - ft[0], tt[1] - ft[1], tt[2] - ft[2]) > 0.04) return true;
+  }
+  const ff = cam.from.fov ?? cam.from.lensMm;
+  const tf = cam.to.fov ?? cam.to.lensMm;
+  if (Number.isFinite(Number(ff)) && Number.isFinite(Number(tf)) && Math.abs(Number(tf) - Number(ff)) > 0.5) return true;
+  return false;
+}
+
+export function effectiveMoveOf(cut) {
+  const c = cut?.camera || {};
+  if (Array.isArray(c.rail) && c.rail.length >= 2) return 'rail';
+  if (c.followActor) return 'follow';
+  if (hasExplicitFromToMotion(c)) return 'dolly';
+  return moveOf(cut);
+}
+
 const hasCamBeats = (cut) => Array.isArray(cut?.camera?.beats) && cut.camera.beats.length > 0;
 const focusKey = (cam) => {
   const f = cam?.focus;
@@ -33,6 +107,78 @@ const isFaceShot = (cut) => {
   const cam = camOf(cut);
   return (cam === 'close' || cam === 'ots' || cam === 'pov') && !cut?.camera?.focus && Boolean(cut?.camera?.on);
 };
+
+export function hasKineticTransition(cut) {
+  if (!cut || typeof cut !== 'object') return false;
+  const tr = cut.transition;
+  if (typeof tr === 'string') {
+    const t = tr.trim().toLowerCase();
+    if (t && t !== 'cut' && t !== 'none') return true;
+  } else if (tr && typeof tr === 'object') {
+    const t = String(tr.type || '').trim().toLowerCase();
+    if (t && t !== 'cut' && t !== 'none') return true;
+  }
+  if (cut.fx && (typeof cut.fx === 'string' ? cut.fx.trim() && cut.fx !== 'none' : Object.keys(cut.fx).length > 0)) {
+    return true;
+  }
+  const m = moveOf(cut);
+  if (m === 'whip' || m === 'snap') return true;
+  if (Array.isArray(cut.vfx) && cut.vfx.some((v) => v && TRANSITION_VFX_TYPES.has(String(v.type || '').toLowerCase()))) {
+    return true;
+  }
+  return false;
+}
+
+export function isIntentionalBroll(cut) {
+  if (!cut || typeof cut !== 'object') return false;
+  const cam = camOf(cut);
+  return BROLL_CAMS.includes(cam) || Boolean(cut.phoneShot) || cut.subject === 'insert2d';
+}
+
+export function hasHookElement(cut) {
+  if (!cut || typeof cut !== 'object') return false;
+  const cam = camOf(cut);
+  const c = cut.camera || {};
+  // 1. Tight framing or intentional B-roll / phone / object focus
+  if (TIGHT_HOOK_CAMS.has(cam)) return true;
+  if (c.focus || cut.phoneShot || cut.subject === 'insert2d') return true;
+  // 2. Kinetic VFX, character FX, speed ramp, or transition / whip / snap
+  if (Array.isArray(cut.vfx) && cut.vfx.length > 0) return true;
+  if ((cut.actors || []).some((a) => Array.isArray(a?.charFx) && a.charFx.length > 0)) return true;
+  if (cut.speedEnvelope) return true;
+  if (hasKineticTransition(cut)) return true;
+  if (Array.isArray(c.beats) && c.beats.some((b) => b && (b.shake || b.cut || b.move === 'whip' || b.move === 'snap' || TIGHT_HOOK_CAMS.has(b.cam)))) {
+    return true;
+  }
+  // 3. Hook title / graphic overlay
+  if (cut.title || cut.hookTitle) return true;
+  const overlays = [cut.overlay, ...(Array.isArray(cut.overlays) ? cut.overlays : [])].filter((o) => o && typeof o === 'object');
+  if (overlays.some((o) => HOOK_OVERLAY_TYPES.has(String(o.type || '').toLowerCase()) || Boolean(o.title || o.headline || o.banner))) {
+    return true;
+  }
+  return false;
+}
+
+export function hasShotEnergyEvent(cut, episodeSfx = []) {
+  if (!cut || typeof cut !== 'object') return false;
+  if (effectiveMoveOf(cut) !== 'still') return true;
+  if (hasCamBeats(cut)) return true;
+  if (Array.isArray(cut.vfx) && cut.vfx.length > 0) return true;
+  if ((cut.actors || []).some((a) => Array.isArray(a?.charFx) && a.charFx.length > 0)) return true;
+  if (cut.speedEnvelope) return true;
+  if (hasKineticTransition(cut)) return true;
+  if (Array.isArray(cut.sfx) && cut.sfx.length > 0) return true;
+  if (cut.audio) return true;
+  if (cut.overlay || (Array.isArray(cut.overlays) && cut.overlays.length > 0) || cut.phoneShot) return true;
+  if (Array.isArray(episodeSfx) && episodeSfx.length > 0 && Number.isFinite(Number(cut.startSec)) && Number.isFinite(Number(cut.endSec))) {
+    const s = Number(cut.startSec);
+    const e = Number(cut.endSec);
+    if (episodeSfx.some((ev) => Number.isFinite(Number(ev?.atSec)) && Number(ev.atSec) >= s - 0.05 && Number(ev.atSec) <= e + 0.05)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Floor direction an actor faces, from faceActor or yaw (null when unknown). */
 function actorForward(actor, actors) {
@@ -50,15 +196,19 @@ function actorForward(actor, actors) {
 }
 
 /**
- * Why no face reads in this cut ('insert' | 'pov' | 'back'), or null when one can.
- * Only what the JSON proves: an object/handover insert, a POV with nobody else in the cut, or an
- * explicit camera.from placed behind every actor whose facing is known.
+ * Why no face reads in this cut ('broll' | 'phone' | 'insert' | 'pov' | 'back' | 'empty'), or null when one can.
+ * Distinguishes intentional B-roll (`cam: "detail" | "top"`) and full-frame phone shots (`cam: "phone"` / `phoneShot`)
+ * from accidental faceless gaps (empty stage with no B-roll/overlay, solo POV, or camera placed behind every actor).
  */
 export function facelessReason(cut) {
   const c = cut?.camera || {};
+  const cam = camOf(cut);
   const actors = (cut?.actors || []).filter((a) => a?.id);
+  if (cam === 'detail' || cam === 'top') return 'broll';
+  if (cam === 'phone' || Boolean(cut?.phoneShot)) return 'phone';
   if (c.focus) return 'insert';
-  if (camOf(cut) === 'pov' && actors.filter((a) => a.id !== c.on).length === 0) return 'pov';
+  if (cam === 'pov' && actors.filter((a) => a.id !== c.on).length === 0) return 'pov';
+  if (c.view === 'back') return 'back';
   const camPos = c.from?.pos;
   if (Array.isArray(camPos) && actors.length) {
     const behind = actors.map((a) => {
@@ -71,7 +221,21 @@ export function facelessReason(cut) {
     });
     if (behind.every((b) => b === true)) return 'back';
   }
+  if (actors.length === 0 && !cut?.overlay && !(Array.isArray(cut?.overlays) && cut.overlays.length) && cut?.subject !== 'insert2d') {
+    return 'empty';
+  }
   return null;
+}
+
+/**
+ * Classify a cut's faceless status, separating short intentional B-roll / phone inserts
+ * (<= 2.5 s) from accidental faceless staging holes or overlong faceless stretches.
+ */
+export function classifyFacelessCut(cut) {
+  const reason = facelessReason(cut);
+  const durSec = cutDurationSec(cut);
+  const intentionalBroll = (reason === 'broll' || reason === 'phone') && (durSec === null || durSec <= BROLL_SHORT_MAX_SEC + 1e-6);
+  return { reason, intentionalBroll, durSec };
 }
 
 /** Lowercase, no accents, no punctuation, no short or function words. */
@@ -103,6 +267,7 @@ function cutTexts(cut) {
   const out = [];
   const list = [
     ...(cut?.overlay && typeof cut.overlay === 'object' ? [['overlay', cut.overlay]] : []),
+    ...(cut?.phoneShot && typeof cut.phoneShot === 'object' ? [['phoneShot', { type: 'chat', ...cut.phoneShot }]] : []),
     ...(Array.isArray(cut?.overlays) ? cut.overlays.map((o, i) => [`overlays[${i}]`, o]) : []),
   ].filter(([, o]) => o && typeof o === 'object');
   for (const [where, ov] of list) {
@@ -137,7 +302,19 @@ const clip = (t, n = 70) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /** Everything that makes two consecutive shots look the same. */
 export function framingSignature(cut) {
   const c = cut?.camera || {};
-  return [cut?.room, camOf(cut), c.on || '', c.over || '', focusKey(c), c.angle || 'level', c.side || 'right', moveOf(cut), JSON.stringify(c.group ?? null)].join('|');
+  return [
+    cut?.room,
+    camOf(cut),
+    c.on || '',
+    c.over || '',
+    focusKey(c),
+    c.angle || 'level',
+    c.side || 'right',
+    c.view || '',
+    c.zone || '',
+    moveOf(cut),
+    JSON.stringify(c.group ?? null),
+  ].join('|');
 }
 
 /** Consecutive runs (length >= min) of cuts satisfying pred. */
@@ -156,11 +333,70 @@ function runs(cuts, pred, min) {
 }
 
 /**
+ * Episode-wide coverage telemetry: VFX count, transition count, B-roll share, move distribution, hook status.
+ */
+export function summarizeCoverage(rawCuts = [], { sfx = [] } = {}) {
+  const cuts = (rawCuts || []).map(withoutActorAimFocus);
+  const moveCounts = {};
+  let brollCuts = 0;
+  let faceCuts = 0;
+  let vfxCount = 0;
+  let cutsWithVfx = 0;
+  let transitionCount = 0;
+
+  for (const c of cuts) {
+    const m = effectiveMoveOf(c);
+    moveCounts[m] = (moveCounts[m] || 0) + 1;
+    if (isIntentionalBroll(c)) brollCuts++;
+    if (isFaceShot(c)) faceCuts++;
+    const cutVfx = (Array.isArray(c.vfx) ? c.vfx.length : 0)
+      + (c.actors || []).reduce((acc, a) => acc + (Array.isArray(a?.charFx) ? a.charFx.length : 0), 0);
+    vfxCount += cutVfx;
+    if (cutVfx > 0) cutsWithVfx++;
+    if (hasKineticTransition(c)) transitionCount++;
+  }
+
+  const totalCuts = cuts.length;
+  const moveShares = Object.fromEntries(
+    Object.entries(moveCounts).map(([k, v]) => [k, totalCuts ? Number((v / totalCuts).toFixed(3)) : 0])
+  );
+  const sortedMoves = Object.entries(moveCounts).sort((a, b) => b[1] - a[1]);
+  const topMove = sortedMoves.length
+    ? { move: sortedMoves[0][0], count: sortedMoves[0][1], share: totalCuts ? Number((sortedMoves[0][1] / totalCuts).toFixed(3)) : 0 }
+    : null;
+
+  const first = cuts[0] || null;
+  const hookDurSec = first ? cutDurationSec(first) : null;
+  const hookStrong = first ? (hookDurSec === null || hookDurSec <= HOOK_MAX_SEC + 1e-6) && hasHookElement(first) : false;
+  const lowEnergyCuts = cuts
+    .filter((c) => {
+      const d = cutDurationSec(c);
+      return d !== null && d > LOW_ENERGY_MIN_SEC + 1e-6 && !hasShotEnergyEvent(c, sfx);
+    })
+    .map((c) => c.id);
+
+  return {
+    totalCuts,
+    brollCuts,
+    faceCuts,
+    vfxCount,
+    cutsWithVfx,
+    transitionCount,
+    moveCounts,
+    moveShares,
+    topMove,
+    hookDurSec,
+    hookStrong,
+    lowEnergyCuts,
+  };
+}
+
+/**
  * @param {object[]} cuts episode_3d cuts
- * @param {{ cards?: object[], words?: { w: string, s: number, e: number }[] }} [o] staging cards (id, cam, angle, subject) and the subtitled words
+ * @param {{ cards?: object[], words?: { w: string, s: number, e: number }[], sfx?: object[] }} [o] staging cards (id, cam, angle, subject), subtitled words, and optional episode sfx[]
  * @returns {{ code: string, severity: 'error'|'warning', cutId: string, cause: object, detail: string, hint: string }[]}
  */
-export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
+export function auditCoverage(rawCuts = [], { cards = [], words = [], sfx = [] } = {}) {
   // Same camera semantics as the runtime: a point focus on the framed actor is not an insert.
   const cuts = (rawCuts || []).map(withoutActorAimFocus);
   const issues = [];
@@ -252,9 +488,24 @@ export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
       hint: `Frame the key reactions on faces: e.g. ${candidate.id} camera { cam: "${(candidate.actors || []).length >= 2 ? 'ots' : 'close'}", on: "${candidate.camera?.on || candidate.actors[0].id}"${(candidate.actors || []).length >= 2 ? `, over: "${candidate.actors.find((a) => a.id !== (candidate.camera?.on || candidate.actors[0].id))?.id}"` : ''} } without focus.`,
     });
   }
-  // 6. A run of shots where no face reads (object inserts, solo POV, backs to the camera).
-  const tagged = cuts.map((c) => ({ c, why: facelessReason(c) }));
-  for (const run of runs(tagged, (x) => Boolean(x.why), FACELESS_RUN_MAX + 1)) {
+  // 6. Faceless staging gaps vs intentional B-roll runs.
+  const tagged = cuts.map((c) => ({ c, ...classifyFacelessCut(c) }));
+  for (const x of tagged) {
+    if (x.reason !== 'empty') continue;
+    issues.push({
+      code: 'FACELESS_STAGING_GAP',
+      severity: 'warning',
+      cutId: x.c.id,
+      cause: { cam: camOf(x.c), actors: 0 },
+      detail: `${x.c.id}: no actors staged and not an intentional B-roll/phone/focus cut (cam "${camOf(x.c)}")`,
+      hint: `Either stage an actor in ${x.c.id}.actors, or turn it into an intentional B-roll shot (camera.cam "detail" | "top" with zone/focus, or "phone" with overlay/phoneShot).`,
+    });
+  }
+  for (const run of runs(tagged, (x) => Boolean(x.reason), FACELESS_RUN_MAX + 1)) {
+    const allShortBroll = run.every((x) => x.intentionalBroll);
+    const totalDurSec = Number(run.reduce((acc, x) => acc + (x.durSec ?? 1.5), 0).toFixed(2));
+    // A crisp short B-roll montage (up to 3 short detail/top/phone cuts totaling <= 4.5 s) is intentional.
+    if (allShortBroll && run.length <= BROLL_MONTAGE_MAX_CUTS && totalDurSec <= BROLL_MONTAGE_MAX_SEC) continue;
     const middle = run[Math.floor(run.length / 2)].c;
     const inCut = (middle.actors || []).map((a) => a.id);
     const person = (middle.camera?.on && inCut.includes(middle.camera.on) ? middle.camera.on : inCut[0])
@@ -264,8 +515,13 @@ export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
       code: 'FACELESS_RUN',
       severity: 'warning',
       cutId: run[0].c.id,
-      cause: { cuts: run.map((x) => `${x.c.id}:${x.why}`), length: run.length },
-      detail: `${run.length} consecutive shots without a readable face (${run.map((x) => `${x.c.id} ${x.why}`).join(', ')})`,
+      cause: {
+        cuts: run.map((x) => `${x.c.id}:${x.reason}`),
+        length: run.length,
+        intentionalBrollCount: run.filter((x) => x.intentionalBroll).length,
+        totalDurSec,
+      },
+      detail: `${run.length} consecutive shots without a readable face (${run.map((x) => `${x.c.id} ${x.reason}`).join(', ')})`,
       hint: person
         ? `Turn ${middle.id} into a reaction on a face: camera { cam: "close", on: "${person}" } without focus${middle.camera?.from ? ' and without camera.from' : ''}${inCut.includes(person) ? '' : ` (add "${person}" to ${middle.id}.actors)`}; keep the shots around it.`
         : `Put a reaction shot on a face between ${run[0].c.id} and ${run[run.length - 1].c.id}, or keep at most ${FACELESS_RUN_MAX} shots without a face in a row.`,
@@ -320,6 +576,107 @@ export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
     }
     prevTexts = texts.map((t) => ({ ...t, cutId: cut.id }));
   }
+
+  // 8. Mandatory opening hook (blocking): C01 must be <= 2.0 s AND carry at least one hook element.
+  if (cuts.length > 0) {
+    const first = cuts[0];
+    const dur = cutDurationSec(first);
+    if (dur !== null) {
+      const tooLong = dur > HOOK_MAX_SEC + 1e-6;
+      const hasHook = hasHookElement(first);
+      if (tooLong || !hasHook) {
+        const reasons = [];
+        if (tooLong) reasons.push(`duration ${dur.toFixed(2)}s exceeds ${HOOK_MAX_SEC.toFixed(1)}s max`);
+        if (!hasHook) reasons.push(`cam "${camOf(first)}" / move "${effectiveMoveOf(first)}" has no hook element (no tight/detail/top/pov framing, no kinetic VFX/whip/snap, no B-roll focus, no hook title/overlay)`);
+        issues.push({
+          code: 'WEAK_HOOK',
+          severity: 'error',
+          cutId: first.id,
+          cause: { durSec: dur, maxSec: HOOK_MAX_SEC, tooLong, hasHook, cam: camOf(first), move: effectiveMoveOf(first) },
+          detail: `${first.id} opening hook is weak: ${reasons.join('; ')}`,
+          hint: `${tooLong ? `Trim ${first.id} to <= ${HOOK_MAX_SEC.toFixed(1)}s (split the opening clause into two cuts)` : `Keep ${first.id} <= ${HOOK_MAX_SEC.toFixed(1)}s`}${!hasHook ? ` and add a hook punch: cam "close"|"detail"|"top"|"pov", or move "snap"|"whip", or cut.vfx [{ type: "impact_flash"|"burst"|"speed_lines"|"camera_shake" }], or a hook title/stamp overlay` : ''}.`,
+        });
+      }
+    }
+  }
+
+  // 9. Minimum shot energy: every cut > 1.5 s needs at least 1 camera/VFX/SFX/overlay/transition event.
+  for (const cut of cuts) {
+    const dur = cutDurationSec(cut);
+    if (dur === null || dur <= LOW_ENERGY_MIN_SEC + 1e-6) continue;
+    if (hasShotEnergyEvent(cut, sfx)) continue;
+    issues.push({
+      code: 'LOW_ENERGY_CUT',
+      severity: 'warning',
+      cutId: cut.id,
+      cause: { durSec: dur, minSec: LOW_ENERGY_MIN_SEC, move: effectiveMoveOf(cut) },
+      detail: `${cut.id} lasts ${dur.toFixed(2)}s (> ${LOW_ENERGY_MIN_SEC}s) with a static camera and no camera beats, VFX, SFX, overlay, or transition`,
+      hint: `Give ${cut.id} at least one event: set camera.move ("push"|"pull"|"pan"|"snap"|"whip"), add camera.beats / cut.vfx / cut.sfx / cut.overlay / cut.transition, or shorten it to <= ${LOW_ENERGY_MIN_SEC}s.`,
+    });
+  }
+
+  // 10. Camera movement variety: max 55% on any single move (for >= 4 cuts), never 3 identical moves in a row.
+  const metrics = summarizeCoverage(cuts, { sfx });
+  if (cuts.length >= 4 && metrics.topMove && metrics.topMove.share > MAX_SAME_MOVE_SHARE + 1e-6) {
+    const { move, count, share } = metrics.topMove;
+    const isStatic = move === 'still';
+    const pct = Math.round(share * 100);
+    issues.push({
+      code: isStatic ? 'STATIC_OVERUSE' : 'CAMERA_MOVE_MONOTONY',
+      severity: 'warning',
+      cutId: cuts[0].id,
+      cause: { move, count, total: cuts.length, share, limit: MAX_SAME_MOVE_SHARE },
+      detail: `${count}/${cuts.length} cuts (${pct}%, max 55%) use camera move "${move}"`,
+      hint: `Diversify camera.move across the episode (mix "push", "pull", "pan", "snap", "whip", and "still" — keep "${move}" at <= 55% of cuts).`,
+    });
+  }
+
+  let mStart = 0;
+  for (let i = 1; i <= cuts.length; i++) {
+    const curMove = i < cuts.length ? effectiveMoveOf(cuts[i]) : null;
+    const startMove = effectiveMoveOf(cuts[mStart]);
+    const breaks = i === cuts.length || curMove !== startMove || hasCamBeats(cuts[i]) || Boolean(cuts[i].overlay || cuts[i].phoneShot);
+    if (!breaks) continue;
+    const seq = cuts.slice(mStart, i);
+    if (seq.length > MAX_SAME_MOVE_STREAK && !hasCamBeats(seq[0]) && !seq[0].overlay && !seq[0].phoneShot) {
+      const middle = seq[Math.floor(seq.length / 2)];
+      const alt = startMove === 'still' ? 'push' : startMove === 'push' ? 'pull' : 'pan';
+      issues.push({
+        code: 'CAMERA_MOVE_STREAK',
+        severity: 'warning',
+        cutId: seq[0].id,
+        cause: { cuts: seq.map((c) => c.id), move: startMove, length: seq.length },
+        detail: `${seq.length} consecutive cuts (${seq[0].id}..${seq[seq.length - 1].id}) repeat camera move "${startMove}" (max ${MAX_SAME_MOVE_STREAK} in a row)`,
+        hint: `Break the streak on ${middle.id}: switch camera.move from "${startMove}" to "${alt}" (or "snap"/"whip"/camera.beats).`,
+      });
+    }
+    mStart = i;
+  }
+
+  // 11. VFX & transition coverage encouragement on full episodes (>= 6 cuts).
+  if (cuts.length >= 6) {
+    if (metrics.vfxCount === 0) {
+      issues.push({
+        code: 'NO_VFX_USED',
+        severity: 'warning',
+        cutId: cuts[0].id,
+        cause: { totalCuts: cuts.length, vfxCount: 0 },
+        detail: `0 VFX across ${cuts.length} cuts — the episode uses none of the available 3D/2D visual effects`,
+        hint: 'Add 2-4 purposeful effects on emotional beats: cut.vfx ("burst", "speed_lines", "impact_flash", "dramatic_vignette", "camera_shake", "dust_motes", "rain", "sparkles") or actors[].charFx ("shock_excl", "sweat_drop", "anger_vein", "focus").',
+      });
+    }
+    if (metrics.transitionCount === 0) {
+      issues.push({
+        code: 'NO_TRANSITIONS_USED',
+        severity: 'warning',
+        cutId: cuts[0].id,
+        cause: { totalCuts: cuts.length, transitionCount: 0 },
+        detail: `0 marked kinetic transitions across ${cuts.length} cuts`,
+        hint: 'Mark key scene/beat shifts with cut.transition ("whip"|"flash"|"fade"|"glitch"), camera.move ("whip"|"snap"), or cut.vfx [{ type: "whip_blur"|"impact_flash" }].',
+      });
+    }
+  }
+
   return issues;
 }
 
@@ -332,6 +689,7 @@ export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
 export function planCoverage(shots = []) {
   const out = [];
   let prev = null;
+  let prevPrev = null;
   let stillRun = 0;
   let sceneIdx = 0;
   let sceneCount = -1;
@@ -413,11 +771,14 @@ export function planCoverage(shots = []) {
     }
 
     let move = 'still';
-    if (focusProp) move = prev?.move === 'push' ? 'still' : 'push';
+    if (focusProp || cam === 'detail' || cam === 'top' || cam === 'phone') move = prev?.move === 'push' ? 'still' : 'push';
     else if (newScene && (cam === 'wide' || cam === 'establishing')) move = 'pull';
     else if (cam === 'close') move = 'push';
     if (move === 'still' && stillRun >= 2) {
       move = cam === 'wide' || cam === 'establishing' ? 'pan' : 'push';
+    }
+    if (prev && prevPrev && move === prev.move && prev.move === prevPrev.move) {
+      move = move === 'push' ? 'pull' : move === 'pull' ? 'pan' : 'push';
     }
     stillRun = move === 'still' ? stillRun + 1 : 0;
 
@@ -428,6 +789,8 @@ export function planCoverage(shots = []) {
       on,
       ...(over ? { over } : {}),
       ...(focusProp ? { focus: { type: 'prop', id: focusProp } } : {}),
+      ...(card.view ? { view: card.view } : {}),
+      ...(card.zone ? { zone: card.zone } : {}),
       angle: card.angle || (cam === 'establishing' ? 'high' : 'level'),
       side: sideByPerson.get(on) || sceneSide,
       move,
@@ -437,6 +800,7 @@ export function planCoverage(shots = []) {
         : {}),
     };
     out.push(shot);
+    prevPrev = prev;
     prev = shot;
   }
   return out;

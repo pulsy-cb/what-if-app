@@ -724,3 +724,135 @@ export const PROP_RECIPE_SCHEMA: JsonSchema = {
   ],
   "additionalProperties": false
 };
+
+export const CAMERA_SCHEMA: JsonSchema = {
+  "type": "object",
+  "description": "Cut camera contract. Supports actor presets (establishing|wide|medium|close|deep|ots|pov), characterless B-roll presets (detail|top|phone), explicit viewpoints (view: front|reverse|profile|back|three_quarter), named room sub-zones/items (zone), foreground depth blur (foreground|fg), and object inserts (focus).",
+  "properties": {
+    "cam": {
+      "type": "string",
+      "enum": [
+        "establishing",
+        "wide",
+        "medium",
+        "close",
+        "deep",
+        "ots",
+        "pov",
+        "detail",
+        "top",
+        "phone"
+      ],
+      "description": "Shot scale / preset. Use \"detail\" for macro B-roll on a prop/room feature, \"top\" for vertical overhead/tabletop shots, and \"phone\" for full-frame smartphone shots (works even when actors[] is empty)."
+    },
+    "on": {
+      "type": "string",
+      "description": "Actor ID to frame."
+    },
+    "over": {
+      "type": "string",
+      "description": "Foreground shoulder actor ID for ots."
+    },
+    "side": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ],
+      "description": "Camera side along the 180-degree action line (and left/right side for profile)."
+    },
+    "angle": {
+      "type": "string",
+      "enum": [
+        "low",
+        "level",
+        "high"
+      ],
+      "description": "Camera vertical angle."
+    },
+    "view": {
+      "type": "string",
+      "enum": [
+        "front",
+        "reverse",
+        "profile",
+        "back",
+        "three_quarter"
+      ],
+      "description": "Explicit viewpoint relative to actor facing: front (straight-on), three_quarter (classic 3/4), profile (90 deg side), reverse (counter-shot from partner side or opposite 180 deg over-shoulder), back (behind actor looking into scene)."
+    },
+    "zone": {
+      "type": "string",
+      "description": "Named room sub-zone or furniture/piece id (\"window\", \"door\", \"sofa\", \"table\", \"bed\", \"desk\", \"kitchen\", \"clock\", \"north\", \"corner_nw\", or any room item/piece id)."
+    },
+    "move": {
+      "type": "string",
+      "enum": [
+        "push",
+        "pull",
+        "pan",
+        "whip",
+        "snap",
+        "still"
+      ],
+      "description": "Camera motion. Vary across cuts: max 55% on any single move, never 3 identical moves in a row."
+    },
+    "lensMm": {
+      "type": "number",
+      "description": "Focal length in mm (10-300, e.g. 24, 35, 50, 85)."
+    },
+    "height": {
+      "type": "number",
+      "description": "Optional overhead height in metres for cam: \"top\"."
+    },
+    "foreground": {
+      "type": "string",
+      "enum": [
+        "doorframe",
+        "plant",
+        "shoulder",
+        "lamp",
+        "curtain",
+        "chair",
+        "auto",
+        "none"
+      ],
+      "description": "Soft-blurred 2.5D foreground depth element with parallax."
+    },
+    "fg": {
+      "type": "string",
+      "enum": [
+        "doorframe",
+        "plant",
+        "shoulder",
+        "lamp",
+        "curtain",
+        "chair",
+        "auto",
+        "none"
+      ],
+      "description": "Shorthand alias for foreground."
+    },
+    "focus": {
+      "type": "object",
+      "description": "Object inserts only (frame people with cam/on/side/angle/view): { type: \"prop\", id, offset? } | { type: \"point\", point: [x,y,z], offset? } | { type: \"handover\", offset? }."
+    },
+    "group": {
+      "description": "Group framing: wide/establishing/deep frame every actor automatically; true forces it on medium; array picks specific actor ids; false forces single framing on camera.on."
+    },
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Explicit actor/prop ids held together in frame."
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Word-anchored mid-shot reframings: [{ atWord|atSec, cut?, cam?, on?, angle?, view?, zone?, move?, shake? }]."
+    }
+  }
+};

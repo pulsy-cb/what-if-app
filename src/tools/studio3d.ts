@@ -562,7 +562,7 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_plan_shots',
-    'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam: establishing|wide|medium|close|deep|ots|pov, angle: low|level|high, move, look, lighting, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
+    'Mirrors 2D whatif_plan_shots: direct the word-anchored cut (fromWord, room, cam: establishing|wide|medium|close|deep|ots|pov|detail|top|phone, angle: low|level|high, view: front|reverse|profile|back|three_quarter, zone, move, look, lighting, foreground, transition, vfx), build plan.json + modular shots/C01..CN.json skeletons, and check 9:16/16:9 rhythm.',
     {
       type: 'object',
       properties: {
@@ -573,7 +573,7 @@ export const studio3dTools: Tool[] = [
         title: { type: 'string', description: 'Optional episode title.' },
         cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans [{ speaker, startWord, endWord }].', items: { type: 'object' } },
-        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle?: "low"|"level"|"high", side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
+        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov"|"detail"|"top"|"phone", angle?: "low"|"level"|"high", side?, view?: "front"|"reverse"|"profile"|"back"|"three_quarter", zone?, move?, look?, lighting?, foreground?, fg?, transition?, vfx?, label? }].', items: { type: 'object' } },
         roomInteractions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
         append: { type: 'boolean', description: 'Append window to existing plan.json.' },
         finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
@@ -612,12 +612,12 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_stage_shots',
-    'Validate staging cards BEFORE editing shots: concrete visual see (>= 25 chars), cam in establishing|wide|medium|close|deep|ots|pov, angle in low|level|high, optional props/focusProp/overlayType/change, and beatsCount >= 1 on cuts > 2.0s.',
+    'Validate staging cards BEFORE editing shots: concrete visual see (>= 25 chars), cam in establishing|wide|medium|close|deep|ots|pov|detail|top|phone, angle in low|level|high, optional view (front|reverse|profile|back|three_quarter), zone, props/focusProp/overlayType/change, and beatsCount >= 1 on cuts > 2.0s.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle: "low"|"level"|"high", durationSec, beatsCount, props?: string[], focusProp?: string, overlayType?: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", change?: string, people: [{ who, does }] }].', items: { type: 'object' } },
+        cards: { type: 'array', description: 'Array of staging cards: [{ id, see, subject, room, cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov"|"detail"|"top"|"phone", angle: "low"|"level"|"high", view?: "front"|"reverse"|"profile"|"back"|"three_quarter", zone?: string, durationSec, beatsCount, props?: string[], focusProp?: string, overlayType?: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", change?: string, people: [{ who, does }] }].', items: { type: 'object' } },
       },
       required: ['slug', 'cards'],
       additionalProperties: false,
@@ -703,14 +703,19 @@ export const studio3dTools: Tool[] = [
             camera: {
               type: 'object',
               properties: {
-                cam: { type: 'string', enum: ['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov'] },
+                cam: { type: 'string', enum: ['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov', 'detail', 'top', 'phone'] },
                 on: { type: 'string', description: 'Actor ID to frame.' },
                 over: { type: 'string', description: 'Foreground shoulder actor ID for ots.' },
                 side: { type: 'string', enum: ['left', 'right'] },
                 angle: { type: 'string', enum: ['low', 'level', 'high'] },
+                view: { type: 'string', enum: ['front', 'reverse', 'profile', 'back', 'three_quarter'], description: 'Explicit camera viewpoint relative to actor facing: front, three_quarter, profile (90 deg side), reverse (counter-shot / opposite 180 deg), back (behind actor).' },
+                zone: { type: 'string', description: 'Named room sub-zone or furniture/piece id ("window", "door", "sofa", "table", "bed", "desk", "kitchen", "clock", "north", "corner_nw", or any room item id).' },
                 move: { type: 'string', enum: ['push', 'pull', 'pan', 'whip', 'snap', 'still'] },
                 lensMm: { type: 'number' },
-                focus: { type: 'object', description: 'Object inserts only (frame people with cam/on/side/angle): { type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
+                height: { type: 'number', description: 'Optional overhead camera height in metres for cam: "top".' },
+                foreground: { type: 'string', enum: ['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none'], description: 'Soft-blurred 2.5D foreground depth silhouette with parallax.' },
+                fg: { type: 'string', enum: ['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none'], description: 'Alias of foreground.' },
+                focus: { type: 'object', description: 'Object inserts only (frame people with cam/on/side/angle/view): { type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
                 group: {
                   description:
                     'Group framing. wide/establishing/deep frame EVERY actor of the cut automatically; true forces it on medium (two-shot); an array of actor ids frames only those people; false keeps a single framing on camera.on. QA fails a group shot that cuts a head off (ACTOR_CUT_OFF).',
@@ -719,6 +724,11 @@ export const studio3dTools: Tool[] = [
                 beats: { type: 'array', items: { type: 'object' } },
               },
             },
+            foreground: { type: 'string', enum: ['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none'], description: 'Soft-blurred 2.5D foreground depth silhouette with parallax.' },
+            fg: { type: 'string', enum: ['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none'], description: 'Shorthand alias for foreground.' },
+            transition: { description: 'Cut-entry kinetic transition: "whip"|"whip-left"|"whip-right"|"flash"|"fade"|"glitch"|"blackout" or { type, durSec?, color? }.' },
+            vfx: { type: 'array', items: { type: 'object' }, description: '3D/2D VFX array: [{ type: "burst"|"speed_lines"|"impact_flash"|"dramatic_vignette"|"flashback_glow"|"whip_blur"|"camera_shake"|"rain"|"snow"|"petals"|"confetti"|"sparkles"|"dark_aura"|"dust_motes", startSec?, endSec?, intensity?, color? }].' },
+            phoneShot: { type: 'object', description: 'Full-frame smartphone view over shallow-DOF 3D backdrop (pair with cam: "phone"): { groupTitle|name, members?, time?, battery?, theme?: "light"|"dark", messages?: [{ at, sender?, from?: "me", text, tone?: "normal"|"alert"|"warn" }], notify?: { at, header?, text }, typing?: { at, durSec? }, phoneScene? }.' },
             actors: {
               type: 'array',
               items: {

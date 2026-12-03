@@ -48,6 +48,7 @@ import { applyCharacterFx, drawCharacterFx2D } from './char-fx.js';
 import {
   applySceneVfx3D,
   drawPostVfx2D,
+  drawCutTransition2D,
   getCameraShakeOffset,
   getHandheldDriftOffset,
   drawForegroundDepth2D,
@@ -459,6 +460,11 @@ import {
   avoidForegroundActorOcclusion,
   computeSafePushTarget,
   solveHoldBodyAdjustment,
+  resolveRoomZoneTarget,
+  computeViewCameraDirection,
+  computeDetailCamera,
+  computeTopDownCamera,
+  computePhoneCamera,
 } from './cinema-camera.js';
 import { collectCutFixHints, buildQaFixHint } from './qa-hints.js';
 import { suggestFix } from './qa-fixes.js';
@@ -1008,6 +1014,93 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
       moveCurve: 'smooth',
       targetActorId: targetActor.id,
     };
+  } else if (preset === 'detail') {
+    const zoneHit = camSpec.zone ? resolveRoomZoneTarget(camSpec.zone, inst?.data, cut?.pieces || []) : null;
+    const firstPiece = (cut?.pieces || []).find((p) => Array.isArray(p?.pos));
+    const fallbackItem = (inst?.data?.items || []).find((it) => !it.isFloorFlat && it.role !== 'wall');
+    let dTarget = zoneHit?.pos || null;
+    let dRadius = zoneHit?.radius ?? 0.28;
+    let dNormal = zoneHit?.normal || null;
+    if (!dTarget && firstPiece) {
+      dTarget = [...firstPiece.pos];
+      dRadius = 0.24;
+    } else if (!dTarget && targetActor) {
+      dTarget = [anchor.x, anchor.y, anchor.z];
+      dNormal = [fwd.x, 0, fwd.z];
+      dRadius = 0.32;
+    } else if (!dTarget && fallbackItem) {
+      const hit = resolveRoomZoneTarget(fallbackItem.id, inst?.data, cut?.pieces || []);
+      dTarget = hit?.pos || [0, 1.0, 0];
+      dRadius = hit?.radius ?? 0.35;
+      dNormal = hit?.normal || null;
+    }
+    const dCam = computeDetailCamera({
+      target: dTarget || [0, 1.05, 0],
+      boundsRadius: dRadius,
+      normal: dNormal,
+      side: camSpec.side === 'left' ? 'left' : 'right',
+      angle,
+      move,
+      fovDeg: resolveCamFov(camSpec, 32),
+      aspect: RW / RH,
+      roomData: inst?.data,
+    });
+    return {
+      ...dCam,
+      tilt: camSpec.tilt ?? 0,
+      targetActorId: null,
+    };
+  } else if (preset === 'top') {
+    const zoneHit = camSpec.zone ? resolveRoomZoneTarget(camSpec.zone, inst?.data, cut?.pieces || []) : null;
+    const firstPiece = (cut?.pieces || []).find((p) => Array.isArray(p?.pos));
+    const surfaceItem = (inst?.data?.items || []).find((it) => it.role === 'surface' || it.role === 'bed');
+    let tTarget = zoneHit ? [zoneHit.pos[0], zoneHit.topY ?? zoneHit.pos[1], zoneHit.pos[2]] : null;
+    let tExtent = zoneHit?.extent ?? 0.85;
+    if (!tTarget && firstPiece) {
+      tTarget = [...firstPiece.pos];
+      tExtent = 0.65;
+    } else if (!tTarget && surfaceItem) {
+      const hit = resolveRoomZoneTarget(surfaceItem.id, inst?.data, cut?.pieces || []);
+      tTarget = hit ? [hit.pos[0], hit.topY ?? hit.pos[1], hit.pos[2]] : [0, 0.78, 0];
+      tExtent = hit?.extent ?? 0.95;
+    } else if (!tTarget && targetActor) {
+      const p = targetActor.vrm.scene.position;
+      tTarget = [p.x, p.y + 0.78, p.z];
+      tExtent = 0.95;
+    }
+    const tCam = computeTopDownCamera({
+      target: tTarget || [0, 0.78, 0],
+      surfaceExtent: tExtent,
+      height: camSpec.height ?? null,
+      side: camSpec.side === 'left' ? 'left' : 'right',
+      move,
+      fovDeg: resolveCamFov(camSpec, 42),
+      aspect: RW / RH,
+      roomData: inst?.data,
+    });
+    return {
+      ...tCam,
+      tilt: camSpec.tilt ?? 0,
+      targetActorId: null,
+    };
+  } else if (preset === 'phone') {
+    const zoneHit = camSpec.zone ? resolveRoomZoneTarget(camSpec.zone, inst?.data, cut?.pieces || []) : null;
+    const actorInfo = targetActor
+      ? { pos: targetActor.vrm.scene.position.toArray(), forward: [fwd.x, 0, fwd.z] }
+      : null;
+    const pCam = computePhoneCamera({
+      target: zoneHit?.pos || null,
+      actor: actorInfo,
+      roomData: inst?.data,
+      side: camSpec.side === 'left' ? 'left' : 'right',
+      move,
+      fovDeg: resolveCamFov(camSpec, 38),
+    });
+    return {
+      ...pCam,
+      tilt: camSpec.tilt ?? 0,
+      targetActorId: null,
+    };
   }
   let fov = resolveCamFov(camSpec, defaultFov);
   // Step camera back for telephoto lenses so close-ups/mediums stay naturally framed (never shrink wide dist)
@@ -1065,15 +1158,52 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
     }
   }
 
+  // Optional named room sub-zone / feature framing (window, door, sofa, table, bed, desk, kitchen, or item id)
+  const zoneTarget = camSpec.zone ? resolveRoomZoneTarget(camSpec.zone, inst?.data, cut?.pieces || []) : null;
+  if (zoneTarget) {
+    if (!targetActor) {
+      anchor.set(zoneTarget.pos[0], zoneTarget.pos[1], zoneTarget.pos[2]);
+      camRefAnchor.copy(anchor);
+      if (Array.isArray(zoneTarget.normal)) {
+        fwd.set(zoneTarget.normal[0], 0, zoneTarget.normal[2]).normalize();
+      }
+    } else {
+      const zVec = new THREE.Vector3(zoneTarget.pos[0], zoneTarget.pos[1], zoneTarget.pos[2]);
+      if (zVec.distanceTo(anchor) <= 2.6) {
+        anchor.lerp(zVec, 0.25);
+      }
+    }
+  }
+
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
 
   // Rule-of-thirds / lead room offset so subject is off-center looking into the frame
-  if (targetActor && (preset === 'medium' || preset === 'wide' || preset === 'close')) {
+  if (targetActor && (preset === 'medium' || preset === 'wide' || preset === 'close') && !camSpec.view) {
     anchor.add(right.clone().multiplyScalar(dist * 0.06 * -sideSign));
   }
 
   const lateralFrac = otherActors.length > 0 && preset !== 'establishing' ? 0.38 : 0.26;
-  const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * lateralFrac * sideSign));
+  const requestedView = camSpec.view || null;
+  let allowBehindTarget = false;
+  let baseDir;
+  if (requestedView) {
+    const partner = otherActors[0] || null;
+    const subjPos = targetActor
+      ? (walkMidPos || targetActor.vrm.scene.position.toArray())
+      : [anchor.x, anchor.y, anchor.z];
+    const viewRes = computeViewCameraDirection({
+      forward: [fwd.x, 0, fwd.z],
+      side: sideSign < 0 ? 'left' : 'right',
+      view: requestedView,
+      lateralFrac,
+      partnerPos: partner?.pos || null,
+      subjectPos: subjPos,
+    });
+    allowBehindTarget = viewRes.allowBehind;
+    baseDir = new THREE.Vector3(viewRes.dir[0], 0, viewRes.dir[2]).multiplyScalar(dist);
+  } else {
+    baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * lateralFrac * sideSign));
+  }
   let basePos = camRefAnchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
 
   let isGroupShot = false;
@@ -1179,6 +1309,7 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
       preferredWorldSide,
       pairPositions,
       targetForward: targetActor ? [fwd.x, 0, fwd.z] : null,
+      allowBehindTarget,
     }).pos;
     safeBase = avoidCameraFurnitureCollision(safeBase, camRefArr, inst?.data).pos;
   }
@@ -1417,6 +1548,8 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
     cam: rawCam.cam || rawCam.preset || cut.cam || cut.preset,
     angle: rawCam.angle || cut.angle,
     side: rawCam.side || cut.side,
+    view: rawCam.view || cut.view,
+    zone: rawCam.zone || cut.zone,
     on: rawCam.on || cut.on,
     over: rawCam.over || cut.over,
     move: rawCam.move || cut.move,
@@ -1590,7 +1723,7 @@ function applyCameraForCut(cut, u, tSec, inst, activeSpecs, { motionTSec = tSec 
   return activeCamSpec;
 }
 
-function applyFocusedCamera(cameraSpec, resolveProp, handover) {
+function applyFocusedCamera(cameraSpec, resolveProp, handover, { u = 0, roomData = null } = {}) {
   const focus = cameraSpec.focus;
   const target = new THREE.Vector3();
   let focusBoundsRadius = 0;
@@ -1607,14 +1740,43 @@ function applyFocusedCamera(cameraSpec, resolveProp, handover) {
     }
   }
 
+  const preset = cameraSpec.cam || cameraSpec.preset || 'close';
+  const move = cameraSpec.move || (preset === 'detail' || preset === 'top' ? 'push' : 'still');
+  const s = u * u * (3 - 2 * u);
+
+  if (preset === 'top' && !focus.offset) {
+    const topCam = computeTopDownCamera({
+      target: target.toArray(),
+      surfaceExtent: Math.max(0.55, focusBoundsRadius * 1.8),
+      height: cameraSpec.height ?? null,
+      side: cameraSpec.side === 'left' ? 'left' : 'right',
+      move,
+      fovDeg: resolveCamFov(cameraSpec, 42),
+      aspect: RW / RH,
+      roomData,
+    });
+    const pos = topCam.from.pos.map((v, i) => v + (topCam.to.pos[i] - v) * s);
+    const tgt = topCam.from.target.map((v, i) => v + (topCam.to.target[i] - v) * s);
+    camera.fov = topCam.from.fov + (topCam.to.fov - topCam.from.fov) * s;
+    camera.position.set(pos[0], pos[1], pos[2]);
+    camera.aspect = RW / RH;
+    camera.lookAt(tgt[0], tgt[1], tgt[2]);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    LAST_EPISODE_CAM.pos = camera.position.toArray();
+    LAST_EPISODE_CAM.target = tgt;
+    LAST_EPISODE_CAM.fov = camera.fov;
+    return;
+  }
+
   const offset = focus.offset || (focus.type === 'handover' ? [0.35, 0.28, 1.1] : [0.18, 0.48, 0.55]);
   const offsetVec = new THREE.Vector3(...offset);
-  camera.fov = resolveCamFov(cameraSpec, 38);
+  let baseFov = resolveCamFov(cameraSpec, preset === 'detail' ? 32 : 38);
   // The default offset (~0.75 m) suits hand props, but on a large focus object (a house, a
   // car, a wardrobe) it put the camera against its wall: f3e2vf9cr8m C01 rendered as a flat
   // dark frame. Back off along the same direction until the object fits the frame.
   if (!focus.offset && focusBoundsRadius > 0.6) {
-    const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const vHalf = THREE.MathUtils.degToRad(baseFov) / 2;
     const hHalf = Math.atan(Math.tan(vHalf) * (RW / RH));
     const fitDist = Math.min(8, (focusBoundsRadius / Math.tan(Math.min(vHalf, hHalf))) * 1.1);
     if (fitDist > offsetVec.length()) {
@@ -1624,6 +1786,19 @@ function applyFocusedCamera(cameraSpec, resolveProp, handover) {
       offsetVec.set(offsetVec.x / flat, Math.tan(THREE.MathUtils.degToRad(12)), offsetVec.z / flat).setLength(fitDist);
     }
   }
+  // Subtle camera motion for detail B-roll / animated focus shots
+  if (move === 'push' || move === 'snap') {
+    offsetVec.multiplyScalar(1 - 0.14 * s);
+    baseFov = Math.max(16, baseFov - 2.2 * s);
+  } else if (move === 'pull') {
+    offsetVec.multiplyScalar(1 + 0.16 * s);
+    baseFov = Math.min(72, baseFov + 2.2 * s);
+  } else if (move === 'pan') {
+    const sideSign = cameraSpec.side === 'left' ? -1 : 1;
+    const right = new THREE.Vector3(-offsetVec.z, 0, offsetVec.x).normalize();
+    offsetVec.add(right.multiplyScalar(0.22 * sideSign * s));
+  }
+  camera.fov = baseFov;
   camera.position.copy(target).add(offsetVec);
   camera.aspect = RW / RH;
   camera.lookAt(target);
@@ -2417,7 +2592,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     ? cut.camera
     : applyCameraForCut(cut, animU, tSec, inst, baseSpecs, { motionTSec: animTSec });
   if (activeCamSpec.focus && activeActors.some(({ sp }) => sp.lookAt === 'camera')) {
-    applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject);
+    applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject, { u: animU, roomData: inst?.data });
   }
 
   // 5c. 3D scene VFX particles
@@ -2473,7 +2648,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   inst.scene.updateMatrixWorld(true);
   auditHeldObjects(heldChecks);
 
-  if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject);
+  if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject, { u: animU, roomData: inst?.data });
   return { inst, cut, tSec, lipStats, activeActors, activeCamSpec };
 }
 
@@ -2612,7 +2787,11 @@ function renderFrameToOutCanvas(frameIdx, { allowOrbit = false } = {}) {
     camera.updateMatrixWorld(true);
   }
   const camType = activeCamSpec?.cam || cut.camera?.cam || '';
-  const dofStrength = cut.dof ?? (camType === 'close' || camType === 'ots' || camType === 'deep' ? 0.55 : 0.0);
+  const dofStrength = cut.dof ?? (
+    camType === 'phone' || cut.phoneShot
+      ? 0.72
+      : (camType === 'close' || camType === 'ots' || camType === 'deep' || camType === 'detail' ? 0.55 : 0.0)
+  );
   const lookMode = cut.look || EPISODE.look || 'vibrant';
 
   composer.render(renderer, inst.scene, camera, 1.85, 0.12, { dofStrength, focusDepth: 0.92, look: lookMode });
@@ -2620,8 +2799,9 @@ function renderFrameToOutCanvas(frameIdx, { allowOrbit = false } = {}) {
   octx.clearRect(0, 0, MW, MH);
   octx.drawImage(glCanvas, 0, 0, MW, MH);
 
-  const fgKind = cut.foreground ?? (camType === 'deep' ? 'doorframe' : 'none');
-  drawForegroundDepth2D(octx, fgKind, preU, MW, MH);
+  const fgKind = cut.foreground ?? cut.fg ?? cut.camera?.foreground ?? cut.camera?.fg ?? (camType === 'deep' ? 'doorframe' : 'none');
+  const cutIdxSeed = Math.max(0, (EPISODE.cuts || []).findIndex((c) => c.id === cut.id));
+  drawForegroundDepth2D(octx, fgKind, preU, MW, MH, cutIdxSeed);
 
   // Screen-space 2D character accents (eliminates hair clipping)
   drawCharacterFx2D(octx, activeActors, camera, tSec, MW, MH);
@@ -2629,7 +2809,10 @@ function renderFrameToOutCanvas(frameIdx, { allowOrbit = false } = {}) {
   if (cut.vfx && cut.vfx.length) {
     drawPostVfx2D(octx, cut.vfx, tSec, cut.startSec, MW, MH);
   }
-  if (cut.overlay || (cut.overlays && cut.overlays.length)) {
+  if (cut.transition) {
+    drawCutTransition2D(octx, cut.transition, tSec, cut.startSec, MW, MH);
+  }
+  if (cut.overlay || (cut.overlays && cut.overlays.length) || cut.phoneShot) {
     drawOverlays2D(octx, cut, tSec, MW, MH, { pipCanvas: renderedPip });
   }
 
@@ -2714,7 +2897,14 @@ function probeOutCanvasLighting(cut, cam) {
   // focus prop legitimately frame the object instead.
   const camSpec = cut?.camera || {};
   const onId = camSpec.on;
-  const exempt = camSpec.cam === 'pov' || (camSpec.cam === 'close' && camSpec.focus);
+  const camName = camSpec.cam || cut?.cam || 'medium';
+  const exempt =
+    camName === 'pov' ||
+    camName === 'detail' ||
+    camName === 'top' ||
+    camName === 'phone' ||
+    Boolean(cut?.phoneShot) ||
+    (camName === 'close' && camSpec.focus);
   if (onId && !exempt && (cut?.actors || []).some((a) => a.id === onId)) {
     const subj = stats.subjects.find((x) => x.id === onId && x.inFrame);
     const box = boxes.find((b) => b.id === onId);
@@ -3079,7 +3269,7 @@ window.renderEpisodeBoard = function () {
 
     // Render visual board thumbnail at midpoint and run framing/lighting/mechanics checks
     const { inst } = renderFrameToOutCanvas(midFrame);
-    if (subjectId && ACTORS[subjectId]) {
+    if (subjectId && ACTORS[subjectId] && !['detail', 'top', 'phone'].includes(cut.camera?.cam || '') && !cut.phoneShot) {
       // Screen measures of the subject on the rendered frame: the numbers the framing fixes need.
       qa._ctx.camMeasure = measureSubjectFraming(ACTORS[subjectId]);
       const kimodoQa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[subjectId], true)], {
@@ -3087,7 +3277,13 @@ window.renderEpisodeBoard = function () {
         minCharacterHeightFrac: 0.14,
         minFacingDot: -0.35,
       });
-      for (const iss of (kimodoQa.issues || [])) pushUniqueIssue(qa, iss, cut.id, midSec);
+      const allowBackView =
+        cut.camera?.view === 'back' ||
+        (cut.camera?.view === 'reverse' && (cut.actors || []).length < 2);
+      for (const iss of (kimodoQa.issues || [])) {
+        if (allowBackView && iss.code === 'SEEN_FROM_BEHIND') continue;
+        pushUniqueIssue(qa, iss, cut.id, midSec);
+      }
       const headTop = getHeadWorld(ACTORS[subjectId]).add(new THREE.Vector3(0, 0.18, 0));
       const ndc = headTop.project(camera);
       if (ndc.y > 0.94 || ndc.y < -0.95) {

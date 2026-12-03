@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const schemas = await import(path.join(root, 'studio-3d/src/recipe-schemas.mjs'));
-const names = ['ROOM_ITEM_SCHEMA', 'ROOM_RECIPE_SCHEMA', 'PROP_PART_SCHEMA', 'PROP_RECIPE_SCHEMA'];
+const names = ['ROOM_ITEM_SCHEMA', 'ROOM_RECIPE_SCHEMA', 'PROP_PART_SCHEMA', 'PROP_RECIPE_SCHEMA', 'CAMERA_SCHEMA'];
 
 const body = names
   .map((n) => `export const ${n}: JsonSchema = ${JSON.stringify(schemas[n], null, 2)};`)

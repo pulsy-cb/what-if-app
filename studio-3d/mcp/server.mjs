@@ -28,7 +28,7 @@ import { reviewLimitsFromEnv } from '../src/review-limits.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { searchPolyPizza, getPolyPizzaModel } from '../src/polypizza-registry.mjs';
-import { auditCoverage } from '../src/shot-coverage.js';
+import { auditCoverage, summarizeCoverage } from '../src/shot-coverage.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
 import { normalizeDialogueSpans } from '../src/facial-driver.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
@@ -544,7 +544,7 @@ const TOOLS = [
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans.', items: { type: 'object' } },
         shots: {
           type: 'array',
-          description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?, angle?, side?, move?, look?, lighting?, foreground?, vfx?, label? }].',
+          description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov"|"detail"|"top"|"phone", angle?, side?, view?: "front"|"reverse"|"profile"|"back"|"three_quarter", zone?, move?, look?, lighting?, foreground?, transition?, vfx?, label? }].',
           items: { type: 'object' },
         },
         roomInteractions: {
@@ -638,7 +638,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. focus is only for object inserts: never put a point focus on the framed actor (it is ignored); frame people with cam/on/side/angle. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
+        cut: { type: 'object', description: 'Cut definition. Supports cam: establishing|wide|medium|close|deep|ots|pov|detail|top|phone, view: front|reverse|profile|back|three_quarter, zone (room sub-zone/furniture id), foreground/fg (doorframe|plant|shoulder|lamp|curtain|chair|auto|none), transition (whip|flash|fade|glitch|blackout), phoneShot (full-frame smartphone chat/notif), and camera.focus ({type: "prop", id} | {type: "point", point: [x,y,z]} | {type: "handover"}) for object inserts only (never put a point focus on the framed actor). Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,
@@ -1431,8 +1431,9 @@ async function handleTool(name, args = {}, requestId) {
       const n = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
       return VAGUE_START.test(n) && n.split(' ').length <= 4;
     };
-    const VALID_STAGE_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+    const VALID_STAGE_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov', 'detail', 'top', 'phone']);
     const VALID_STAGE_ANGLES = new Set(['low', 'level', 'high']);
+    const VALID_STAGE_VIEWS = new Set(['front', 'reverse', 'profile', 'back', 'three_quarter']);
     const issues = [];
     const doesCount = new Map();
     let totalPeopleSlots = 0;
@@ -1445,10 +1446,13 @@ async function handleTool(name, args = {}, requestId) {
         issues.push(`${c.id}: see is too short (${String(c.see).trim().length} chars, >= 25 required): write a concrete visual description of what appears on screen`);
       }
       if (c.cam !== undefined && !VALID_STAGE_CAMS.has(String(c.cam))) {
-        issues.push(`${c.id}: invalid cam "${c.cam}" (valid: establishing|wide|medium|close|deep|ots|pov; for inserts use cam: "close" + focusProp or overlayType)`);
+        issues.push(`${c.id}: invalid cam "${c.cam}" (valid: establishing|wide|medium|close|deep|ots|pov|detail|top|phone)`);
       }
       if (c.angle !== undefined && !VALID_STAGE_ANGLES.has(String(c.angle))) {
         issues.push(`${c.id}: invalid angle "${c.angle}" (valid: low|level|high; never "eye" or "side")`);
+      }
+      if (c.view !== undefined && !VALID_STAGE_VIEWS.has(String(c.view))) {
+        issues.push(`${c.id}: invalid view "${c.view}" (valid: front|reverse|profile|back|three_quarter)`);
       }
       if (i > 0) {
         const prev = cards[i - 1];
@@ -1882,7 +1886,8 @@ async function handleTool(name, args = {}, requestId) {
       // Coverage audit (spec-only): jump cuts, ignored staging-card framings, runs of fixed cameras.
       const coverageEp = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
       const coverageCards = readJsonSafe(path.join(epDir, 'staging_cards.json'), null)?.cards || [];
-      qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards, words: readJsonSafe(path.join(epDir, 'words.json'), []) });
+      qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards, words: readJsonSafe(path.join(epDir, 'words.json'), []), sfx: coverageEp?.sfx || [] });
+      qa.coverageMetrics = summarizeCoverage(coverageEp?.cuts || [], { sfx: coverageEp?.sfx || [] });
       const coverageHint = (i) => `[${i.cutId}] ${i.code}: ${i.detail}. ${i.hint}`;
       qa.fixHints = [
         ...qa.coverage.filter((i) => i.severity === 'error').map(coverageHint),
@@ -2057,7 +2062,10 @@ async function handleTool(name, args = {}, requestId) {
       blocking.push('EMPTY_CAST: episode cast[] is empty — characters must be created and staged');
     }
     const stagedCuts = cuts.filter((c) =>
-      (c.actors || []).length > 0 || Boolean(c.camera?.focus) ||
+      (c.actors || []).length > 0 ||
+      Boolean(c.camera?.focus) ||
+      ['detail', 'top', 'phone'].includes(c.camera?.cam || '') ||
+      Boolean(c.phoneShot) ||
       (c.subject === 'insert2d' && ((c.pieces || []).length > 0 || Boolean(c.overlay?.type || c.overlay?.phoneScene || (c.overlays || []).length)))
     ).length;
     if (cuts.length > 0 && stagedCuts < Math.ceil(cuts.length * 0.75)) {
@@ -2151,8 +2159,8 @@ async function handleTool(name, args = {}, requestId) {
       warnings.push(`FLAT_FRONT_YAW: ${flatFrontYawSlots}/${totalActorSlots} actor slots (>60%) stand straight front-facing (yaw~0) — use 3/4 or faceActor`);
     }
 
-    // Shot coverage: a jump cut blocks, the rest of the repetition is reported with the fix.
-    for (const issue of auditCoverage(cuts, { cards: staging?.cards || [], words: readJsonSafe(path.join(epDir, 'words.json'), []) })) {
+    // Shot coverage: jump cuts and weak opening hooks block; repetition and energy warnings report fixes.
+    for (const issue of auditCoverage(cuts, { cards: staging?.cards || [], words: readJsonSafe(path.join(epDir, 'words.json'), []), sfx: ep.sfx || [] })) {
       (issue.severity === 'error' ? blocking : warnings).push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
 

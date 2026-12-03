@@ -131,7 +131,7 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   const ep = readJsonSafe<{
     cast?: Array<{ id?: string; vrmFile?: string }>;
     sfx?: unknown[];
-    cuts?: Array<{ room?: string; actors?: unknown[]; camera?: { focus?: unknown }; subject?: string }>;
+    cuts?: Array<{ room?: string; actors?: unknown[]; camera?: { focus?: unknown; cam?: string }; subject?: string; phoneShot?: unknown }>;
   } | null>(path.join(epDir, 'episode_3d.json'), null);
   const planDoc = readJsonSafe<{ cuts?: Array<{ room?: string }> } | null>(path.join(epDir, 'plan.json'), null);
 
@@ -167,7 +167,12 @@ export function inspectEpisode3DState(slug: string, dataRoot: string): Episode3D
   const hasCompiledRooms = Boolean(scenesCompiled) && missingRooms.length === 0;
   const cuts = ep?.cuts ?? [];
   const stagedCuts = cuts.filter(
-    (c) => (c.actors?.length ?? 0) > 0 || Boolean(c.camera?.focus) || c.subject === 'insert2d',
+    (c) =>
+      (c.actors?.length ?? 0) > 0 ||
+      Boolean(c.camera?.focus) ||
+      ['detail', 'top', 'phone'].includes(c.camera?.cam ?? '') ||
+      Boolean(c.phoneShot) ||
+      c.subject === 'insert2d',
   ).length;
   const hasStagedEpisode = cuts.length > 0 && stagedCuts >= Math.ceil(cuts.length * 0.75);
 
@@ -223,7 +228,7 @@ export function classifyReviewSpecialists(verdict: {
   }
   if (
     /\bc\d{2}\b/.test(fullText) ||
-    /\b(static_long_cut|monotonous_acting|sightline_blocked|subject_occluded|head_occluded|actor_prop_penetration|axis_jump_180|duplicate_framing|subject_at_edge|camera|framing|cadrage|insert|chat|terminal|badge|groceries|courses|frame|shot|absent)\b/.test(
+    /\b(static_long_cut|monotonous_acting|sightline_blocked|subject_occluded|head_occluded|actor_prop_penetration|axis_jump_180|duplicate_framing|subject_at_edge|weak_hook|low_energy_cut|camera_move_monotony|camera_move_streak|static_overuse|faceless_staging_gap|camera|framing|cadrage|insert|chat|terminal|badge|groceries|courses|frame|shot|absent)\b/.test(
       fullText,
     )
   ) {
@@ -297,8 +302,10 @@ export const SPECIALISTS: Record<SpecialistRole, SpecialistConfig> = {
 1. Créer ou vérifier l'épisode (studio3d_create_episode si besoin) et lire les timings mots (studio3d_shot_words).
 2. Découper l'histoire sur le sens (studio3d_plan_shots, >= 12 coupes/min en 9:16, <= 3.5s/coupe), puis appeler studio3d_episode_pin.
    - IMPORTANT : utilise UNIQUEMENT les valeurs valides du moteur 3D :
-     * cam : establishing | wide | medium | close | deep | ots | pov (JAMAIS "insert" : pour un insert objet/écran, mets cam: "close" et précise focusProp ou overlayType dans la fiche).
+     * cam : establishing | wide | medium | close | deep | ots | pov | detail | top | phone (detail = B-roll macro sur un objet/détail de décor, top = plongée verticale sur table/lit/bureau, phone = plan smartphone plein cadre).
      * angle : low | level | high (JAMAIS "eye" ou "side").
+     * view (optionnel) : front | three_quarter | profile | reverse | back · zone (optionnel) : "window"|"door"|"sofa"|"table"|"bed"|"desk"|"kitchen" ou id de meuble.
+     * HOOK OBLIGATOIRE (C01) : C01 DOIT durer <= 2.0 s ET démarrer fort (cam "close"|"detail"|"top"|"pov"|"phone", ou move "snap"|"whip", ou VFX d'impact, ou titre/stamp — sinon QA bloquante WEAK_HOOK).
      * lighting : renseigne le bon éclairage PAR SCÈNE (ex: "night" pour chambre la nuit, "interior" ou "day" pour magasin, "golden" pour salon chaleureux).
 3. Écrire DIRECTOR.md (>= 200 car.) via studio3d_write_director et les fiches visuelles détaillées via studio3d_stage_shots :
    - Chaque fiche DOIT avoir un "see" concret >= 25 car. décrivant ce qu'on VOIT (pas la phrase de voix off), un "subject", "people: [{ who, does }]" avec des IDs snake_case cohérents et stables (ex: mathis, pere, mere), et les props physiques ("props: [...]") ou inserts ("overlayType" / "focusProp").
@@ -387,7 +394,25 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
 1. Appelle d'abord studio3d_episode_pin({ slug }), studio3d_shot_words({ slug }), studio3d_list_gestures et studio3d_list_props :
    - pin.shots[] te donne pour CHAQUE coupe sa fiche (see, subject, people, props, overlayType, focusProp) et pin.roomsSummary te donne les coordonnées exactes [x, y, z] de chaque meuble/siège/surface !
 2. Écris chaque coupe C01..CN par lots de 4 à 6 appels studio3d_edit_shot par tour en respectant STRICTEMENT le schéma du moteur :
-   - camera : { cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", on: "<actorId du sujet>", over?: "<autreActorId pour ots>", side: "left"|"right", angle: "low"|"level"|"high", move: "push"|"pull"|"pan"|"whip"|"snap"|"still", focus?: { type: "prop", id: "<propId>", offset?: [x,y,z] } | { type: "point", point: [x,y,z], offset: [x,y,z] } (focus = INSERT objet uniquement ; jamais pour cadrer un personnage : utiliser cam/on/side/angle), beats?: [{ atWord, cam?, on?, angle?, shake? }] }. (JAMAIS camera.shot ni camera.target !)
+   - camera : { cam: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov"|"detail"|"top"|"phone", on?: "<actorId du sujet>", over?: "<autreActorId pour ots>", side: "left"|"right", angle: "low"|"level"|"high", view?: "front"|"three_quarter"|"profile"|"reverse"|"back", zone?: "<sous-zone ou id meuble>", move: "push"|"pull"|"pan"|"whip"|"snap"|"still", focus?: { type: "prop", id: "<propId>", offset?: [x,y,z] } | { type: "point", point: [x,y,z], offset: [x,y,z] } (focus = INSERT objet uniquement ; jamais pour cadrer un personnage : utiliser cam/on/side/angle/view), beats?: [{ atWord, cam?, on?, angle?, view?, zone?, move?, shake? }] }. (JAMAIS camera.shot ni camera.target !)
+     * Plans B-roll sans personnage & téléphone plein cadre :
+       - cam: "detail" (+ zone: "clock"|"door"|"window"|"<id>" ou focus) : plan détail B-roll sur un objet/élément du décor avec mouvement caméra subtil (fonctionne même avec actors: []).
+       - cam: "top" (+ zone: "table"|"desk"|"bed"|"<id>" ou focus, height?) : plongée verticale à 90° (tabletop 3D, mains/objets sur une table ou lit, fonctionne avec ou sans acteurs).
+       - cam: "phone" + phoneShot: { groupTitle|name, members?, time?, battery?, theme?: "light"|"dark", messages: [{ at, sender?, from?: "me", text, tone? }], notify?, typing? } (ou overlay: { type: "chat"|"notif"|"story" }) : téléphone plein cadre net sur fond 3D flouté (DOF fort).
+       - Les coupes B-roll courtes (detail/top/phone <= 2.5 s) sont traitées comme B-roll intentionnel (pas un trou de mise en scène), mais ne dépasse pas un court montage sans revenir sur un visage (FACELESS_RUN).
+     * Points de vue, sous-zones & premier plan flou :
+       - camera.view : "front" (face), "three_quarter" (3/4 classique), "profile" (profil 90° gauche/droite selon side), "reverse" (contrechamp réel depuis le partenaire ou opposé 180°), "back" (de dos vers le décor).
+       - camera.zone : "window", "door", "sofa", "table", "bed", "desk", "kitchen", "north", "corner_nw" ou tout id de meuble/pièce pour isoler un coin différent de la pièce.
+       - foreground (ou fg, sur le cut ou camera) : "doorframe" | "plant" | "shoulder" | "lamp" | "curtain" | "chair" | "auto" | "none" (amorce 2.5D floutée avec parallaxe — ~1 plan sur 4, jamais 2 d'affilée).
+     * HOOK OBLIGATOIRE (C01 — QA bloquante WEAK_HOOK) : C01 DOIT durer <= 2.0 s ET contenir au moins un élément d'accroche : cadrage serré ("close"|"detail"|"top"|"pov"|"phone"), mouvement cinétique ("snap"|"whip"), VFX d'impact ("impact_flash"|"burst"|"speed_lines"|"camera_shake"), B-roll/focus sur un objet clé, ou titre/stamp d'accroche. Jamais un plan large lent de dos sans effet !
+     * ÉNERGIE PAR PLAN & VARIÉTÉ DES MOUVEMENTS :
+       - Toute coupe > 1.5 s DOIT avoir au moins 1 événement : mouvement caméra non statique ("push"|"pull"|"pan"|"snap"|"whip"), camera.beats/rail/zoom, VFX, SFX/audio, overlay/phoneShot, ou transition (sinon QA LOW_ENERGY_CUT).
+       - Variété des mouvements : AUCUN move (y compris "still" !) ne doit dépasser 55 % des coupes (STATIC_OVERUSE / CAMERA_MOVE_MONOTONY) et JAMAIS 3 coupes d'affilée avec le même move (CAMERA_MOVE_STREAK). Alterne activement push, pull, pan, snap, whip et still !
+     * VFX & TRANSITIONS (utilise les 24+ effets disponibles sur les pics narratifs — QA NO_VFX_USED / NO_TRANSITIONS_USED) :
+       - cut.vfx[] 3D : "rain", "snow", "petals", "confetti", "sparkles", "dark_aura", "dust_motes", "custom_particles".
+       - cut.vfx[] 2D écran : "burst", "speed_lines", "impact_flash", "dramatic_vignette", "flashback_glow", "whip_blur", "camera_shake".
+       - actors[].charFx[] 2D tête : "shock_excl", "question_mark", "sparkles", "sweat_drop", "anger_vein", "gloom_shadow", "dizzy", "focus", "thought" · 3D décal : "blush", "tears", "smudge", "stain", "splatter", "bandage", "bruise".
+       - cut.transition : "whip" | "whip-left" | "whip-right" | "flash" | "fade" | "glitch" | "blackout" (ou { type, durSec? }).
    - actors : [{ id, pos: [x, 0, z], yaw?: <rad> | faceActor?: "<id>", action?: "stand"|"seat"|"sit_down"|"stand_up"|"phone"|"walk_to"|"bend_inspect", seatItem?: "<id>", holdPropId?: "<id>", holdPose?: "carry"|"present"|"offer"|"inspect", gesture?: "<vrmaId>", emotion?: "...", lookAt?: "<id>"|"camera", listening?: true, beats?: [{ atWord, action?, gesture?, emotion?, walkTo?, lookAt? }] }].
      * Cadrage de groupe : un plan wide/establishing/deep cadre automatiquement TOUS les acteurs de la coupe (la caméra se place en travers de leur ligne, jamais derrière l'un d'eux). Pour un plan à deux en medium : camera.group: true. Pour ne cadrer que certains : camera.group: ["mere", "pere"]. Pour un plan simple volontaire sur camera.on : camera.group: false. N'ajoute PAS dans un wide un acteur qui ne doit pas être vu : la QA refuse une tête coupée (ACTOR_CUT_OFF). En 9:16, si la pièce ne permet pas de tous les cadrer, le moteur garde le plan sur camera.on et la QA suggère GROUP_SPLIT_SUGGESTED : DÉCOUPE alors la scène (camera.beats avec cut: true vers chaque personnage, champ/contrechamp, plan de réaction) plutôt que de tasser tout le monde.
      * Couverture / découpage : pin.coverage[] te propose pour chaque coupe { cam, on, over?, focus?, angle, move, why } (fiche de mise en scène d'abord, puis grammaire : plan d'installation à chaque nouveau lieu, champ/contrechamp "ots" entre deux personnes, resserrement vers le gros plan au moment fort, inserts sur les objets). Pars de cette proposition. Respecte le cam/angle des fiches : NE REMPLACE PAS un "ots" ou un "close" de la fiche par un "wide" (QA CARD_FRAMING_IGNORED) ; si ce cadrage échoue en QA, garde l'échelle et change le côté, l'angle ou la place des acteurs. Deux coupes consécutives au même cadrage (même cam, sujet, angle, côté, mouvement) = faux raccord bloquant (JUMP_CUT). Pas plus de 3 caméras "still" d'affilée sans camera.beats (STATIC_CAMERA_RUN) ; montre les visages en "close"/"ots" sur les réactions clés, pas seulement des inserts d'objets (NO_FACE_CLOSEUP). Jamais plus de 2 plans d'affilée sans visage lisible (inserts d'objets, POV seul, caméra placée dans le dos) : intercale une réaction en "close" sur un visage (FACELESS_RUN). Un overlay ou un panneau ne répète pas ce que disent les sous-titres ni le texte du plan précédent : il porte ce que la voix ne dit pas (nom, heure, chiffre, expéditeur) (DUPLICATED_TEXT). Garde pour chaque personnage le camera.side proposé par pin.coverage dans une même scène (règle des 180°, champ et contrechamp se regardent) ; il peut changer d'une scène à l'autre. pin.coverageIssues liste ce qui se répète déjà, avec la correction exacte.

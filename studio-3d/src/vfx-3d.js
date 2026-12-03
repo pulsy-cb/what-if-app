@@ -231,21 +231,26 @@ export function getCameraShakeOffset(vfxList = [], tSec = 0, extraShake = null) 
 
 /**
  * Soft-blurred 2.5D foreground depth silhouette with horizontal parallax driven by `u`.
- * Supports: 'doorframe' | 'plant' | 'shoulder' | 'none'.
+ * Supports: 'doorframe' | 'plant' | 'shoulder' | 'lamp' | 'curtain' | 'chair' | 'auto' | 'none'.
  */
-export function drawForegroundDepth2D(ctx, kind, u = 0, W = 1080, H = 1920) {
+export const VALID_FOREGROUND_KINDS = Object.freeze(['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair', 'auto', 'none']);
+
+export function drawForegroundDepth2D(ctx, kind, u = 0, W = 1080, H = 1920, seed = 0) {
   if (!kind || kind === 'none') return;
-  if (!['doorframe', 'plant', 'shoulder'].includes(kind)) return;
+  const resolved = kind === 'auto'
+    ? ['doorframe', 'plant', 'shoulder'][Math.abs(Number(seed) || 0) % 3]
+    : kind;
+  if (!['doorframe', 'plant', 'shoulder', 'lamp', 'curtain', 'chair'].includes(resolved)) return;
 
   const shift = (u - 0.5) * W * 0.045;
   ctx.save();
   try {
     if ('filter' in ctx) ctx.filter = 'blur(14px)';
-    if (kind === 'doorframe') {
+    if (resolved === 'doorframe') {
       ctx.fillStyle = 'rgba(12, 14, 22, 0.34)';
       const w = W * 0.085;
       ctx.fillRect(-20 - shift, -20, w + 20, H + 40);
-    } else if (kind === 'plant') {
+    } else if (resolved === 'plant') {
       ctx.fillStyle = 'rgba(16, 28, 20, 0.32)';
       const bx = W * 0.96 - shift;
       const by = H * 0.86;
@@ -258,11 +263,81 @@ export function drawForegroundDepth2D(ctx, kind, u = 0, W = 1080, H = 1920) {
         ctx.fill();
         ctx.restore();
       }
-    } else if (kind === 'shoulder') {
+    } else if (resolved === 'shoulder') {
       ctx.fillStyle = 'rgba(14, 16, 26, 0.36)';
       ctx.beginPath();
       ctx.ellipse(W * 0.06 - shift, H * 0.92, W * 0.26, H * 0.18, -0.25, 0, Math.PI * 2);
       ctx.fill();
+    } else if (resolved === 'curtain') {
+      ctx.fillStyle = 'rgba(18, 20, 34, 0.30)';
+      ctx.beginPath();
+      ctx.moveTo(W + 20 - shift, -20);
+      ctx.lineTo(W * 0.86 - shift, -20);
+      ctx.quadraticCurveTo(W * 0.93 - shift, H * 0.45, W * 0.82 - shift, H + 20);
+      ctx.lineTo(W + 20 - shift, H + 20);
+      ctx.closePath();
+      ctx.fill();
+    } else if (resolved === 'lamp') {
+      ctx.fillStyle = 'rgba(18, 16, 22, 0.34)';
+      const lx = W * 0.92 - shift;
+      ctx.fillRect(lx, H * 0.22, W * 0.025, H * 0.85);
+      ctx.beginPath();
+      ctx.moveTo(lx - W * 0.11, H * 0.26);
+      ctx.lineTo(lx + W * 0.12, H * 0.26);
+      ctx.lineTo(lx + W * 0.07, H * 0.12);
+      ctx.lineTo(lx - W * 0.06, H * 0.12);
+      ctx.closePath();
+      ctx.fill();
+    } else if (resolved === 'chair') {
+      ctx.fillStyle = 'rgba(18, 16, 24, 0.32)';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(W * 0.78 - shift, H * 0.74, W * 0.28, H * 0.32, 28) : ctx.rect(W * 0.78 - shift, H * 0.74, W * 0.28, H * 0.32);
+      ctx.fill();
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+/**
+ * Kinetic cut-entry transitions ('whip' | 'whip-left' | 'whip-right' | 'flash' | 'fade' | 'glitch' | 'blackout').
+ */
+export function drawCutTransition2D(ctx, transition, tSec = 0, cutStartSec = 0, W = 1080, H = 1920) {
+  if (!transition) return;
+  const spec = typeof transition === 'string' ? { type: transition } : transition;
+  const type = String(spec?.type || '').toLowerCase();
+  if (!type || type === 'cut' || type === 'none') return;
+  const dur = Math.max(0.08, Number(spec.durSec ?? (type === 'fade' ? 0.28 : 0.20)));
+  const dt = tSec - cutStartSec;
+  if (dt < 0 || dt > dur) return;
+  const k = 1 - dt / dur;
+
+  ctx.save();
+  try {
+    if (type === 'flash') {
+      ctx.fillStyle = spec.color || `rgba(255, 255, 255, ${(k * 0.78).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    } else if (type === 'fade' || type === 'blackout') {
+      ctx.fillStyle = spec.color || `rgba(8, 10, 18, ${(k * (type === 'blackout' ? 0.96 : 0.85)).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    } else if (type === 'whip' || type === 'whip-left' || type === 'whip-right') {
+      const dir = type === 'whip-left' ? -1 : 1;
+      const alpha = k * 0.36;
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+      for (let y = 0; y < H; y += 22) {
+        const w = W * (0.45 + hash01(y, 17) * 0.55);
+        const x = dir > 0 ? (1 - k) * W * 0.3 : W - w - (1 - k) * W * 0.3;
+        ctx.fillRect(x, y, w, 6);
+      }
+    } else if (type === 'glitch') {
+      for (let i = 0; i < 9; i++) {
+        const y = hash01(i, Math.floor(tSec * 30)) * H;
+        const bh = 8 + hash01(i, 73) * 34;
+        ctx.fillStyle = i % 2 === 0
+          ? `rgba(244, 63, 94, ${(k * 0.38).toFixed(3)})`
+          : `rgba(56, 189, 248, ${(k * 0.38).toFixed(3)})`;
+        ctx.fillRect(0, y, W, bh);
+      }
     }
   } finally {
     ctx.restore();

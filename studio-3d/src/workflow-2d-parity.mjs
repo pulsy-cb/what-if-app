@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { normalizeDialogueSpans } from './facial-driver.js';
-import { planCoverage, auditCoverage } from './shot-coverage.js';
+import { planCoverage, auditCoverage, summarizeCoverage } from './shot-coverage.js';
 
-const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
+const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov', 'detail', 'top', 'phone']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
+const VALID_VIEWS = new Set(['front', 'reverse', 'profile', 'back', 'three_quarter']);
 
 function readJsonSafe(p, fallback = null) {
   try {
@@ -180,10 +181,10 @@ export function planEpisodeShots(epDir, args = {}) {
       .join(' ');
 
     const room = s.room || defaultRoom;
-    const rawCam = s.cam || (i === 0 ? 'wide' : 'medium');
+    const rawCam = s.cam || (i === 0 ? 'close' : 'medium');
     if (!VALID_CAMS.has(rawCam)) {
       throw new Error(
-        `Shot ${s.id}: invalid cam "${rawCam}" (valid: establishing|wide|medium|close|deep|ots|pov; for close inserts use cam: "close" with focus or overlay)`
+        `Shot ${s.id}: invalid cam "${rawCam}" (valid: establishing|wide|medium|close|deep|ots|pov|detail|top|phone)`
       );
     }
     const cam = rawCam;
@@ -192,7 +193,10 @@ export function planEpisodeShots(epDir, args = {}) {
       throw new Error(`Shot ${s.id}: invalid angle "${s.angle}" (valid: low|level|high)`);
     }
     const angle = rawAngle;
-    const move = s.move || (cam === 'close' ? 'snap' : 'push');
+    if (s.view !== undefined && !VALID_VIEWS.has(s.view)) {
+      throw new Error(`Shot ${s.id}: invalid view "${s.view}" (valid: front|reverse|profile|back|three_quarter)`);
+    }
+    const move = s.move || (cam === 'close' || cam === 'detail' ? 'snap' : 'push');
     const VALID_TIMES = new Set(['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm']);
     const lighting = s.lighting || (VALID_TIMES.has(time) ? time : 'day');
 
@@ -221,7 +225,8 @@ export function planEpisodeShots(epDir, args = {}) {
       endSec,
       lighting,
       ...(s.look ? { look: s.look } : {}),
-      ...(s.foreground ? { foreground: s.foreground } : {}),
+      ...(s.foreground ? { foreground: s.foreground } : s.fg ? { foreground: s.fg } : {}),
+      ...(s.transition ? { transition: s.transition } : {}),
       ...(Array.isArray(s.vfx) ? { vfx: s.vfx } : {}),
       camera: {
         ...(prevShot?.camera && !prevShot.camera.from ? prevShot.camera : {}),
@@ -229,6 +234,8 @@ export function planEpisodeShots(epDir, args = {}) {
         angle,
         move,
         ...(s.side ? { side: s.side } : {}),
+        ...(s.view ? { view: s.view } : {}),
+        ...(s.zone ? { zone: s.zone } : {}),
       },
       actors: Array.isArray(prevShot?.actors) ? prevShot.actors : [],
     };
@@ -452,6 +459,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     // Proposed coverage (staging card intent first, then editing grammar) and what already repeats.
     coverage: planCoverage(shots),
     coverageIssues: ep?.cuts?.length ? auditCoverage(ep.cuts, { cards: staging?.cards || [], words }) : [],
+    coverageMetrics: ep?.cuts?.length ? summarizeCoverage(ep.cuts, { sfx: ep?.sfx || epMeta?.sfx || [] }) : null,
   };
 }
 
@@ -684,7 +692,7 @@ export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = [
     const hasWalk = actors.some((a) => ['walk_navmesh', 'walk_line', 'walk_to'].includes(a.action));
     const hasDuoAnim = !!(c.handover || c.duo);
 
-    if (dur > 2.2 && actors.length > 0 && !c.overlay && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
+    if (dur > 2.2 && actors.length > 0 && !c.overlay && !c.phoneShot && !hasCamBeats && !hasActorBeats && !hasWalk && !hasDuoAnim) {
       blocking.push(`STATIC_LONG_CUT (${c.id}): ${dur.toFixed(2)}s cut with actors has no actor beats, no camera beats, no walk, and no duo/handover`);
     }
 
@@ -774,6 +782,13 @@ export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = [
     const overlapping = cuts.filter((c) => Number(c.endSec) > sp.start && Number(c.startSec) < sp.end);
     if (overlapping.length > 0 && !overlapping.some((c) => (c.actors || []).some((a) => a.id === sp.speaker))) {
       blocking.push(`DIALOGUE_SPEAKER_MISSING (${overlapping[0].id}): dialogueSpan speaker "${sp.speaker}" is not staged in any overlapping cut`);
+    }
+  }
+
+  // Surface blocking hook/coverage errors before spending GPU time
+  for (const issue of auditCoverage(cuts, { cards: staging?.cards || [], words, sfx: ep?.sfx || [] })) {
+    if (issue.code === 'WEAK_HOOK' && issue.severity === 'error') {
+      blocking.push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
   }
 
