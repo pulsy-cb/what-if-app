@@ -1,3 +1,4 @@
+import { isValidModelId } from './src/polypizza-registry.mjs';
 import { episodeActorLists, gestureAsset } from './episode-assets.mjs';
 import { handoverTrack } from './src/handover-track.js';
 import { findNavRoute } from './src/nav-route.js';
@@ -14,7 +15,7 @@ const VALID_ANGLES = new Set(['low', 'level', 'high']);
 const VALID_OVERLAY_TYPES = new Set(['notif', 'chat', 'story', 'phone_photo', 'title_card', 'stamp', 'tag']);
 const VALID_PIECE_KINDS = new Set([
   'report', 'card', 'sign', 'counter', 'kettle', 'hospitalBed',
-  'shelf', 'food', 'glass', 'river', 'tree', 'recipe',
+  'shelf', 'food', 'glass', 'river', 'tree', 'recipe', 'glb',
 ]);
 const VALID_POSTURES = new Set(['upright', 'neutral', 'bend_inspect', 'look_under', 'lean_forward', 'slouch']);
 const VALID_HOLD_POSES = new Set(['carry', 'present', 'offer', 'eat_bite', 'inspect', 'none']);
@@ -125,6 +126,15 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       }
       if (p.pos !== undefined && (!Array.isArray(p.pos) || p.pos.length !== 3 || !p.pos.every(Number.isFinite))) {
         throw new Error(`${context}: piece "${p.id}" pos must be a 3-number [x, y, z] array`);
+      }
+      if (p.kind === 'glb') {
+        if (!isValidModelId(p.model)) throw new Error(`${context}: glb piece "${p.id}" needs model: "<Poly Pizza id>" (studio3d_search_polypizza, then studio3d_get_polypizza)`);
+        const sized = [p.height, p.length].filter((v) => v !== undefined);
+        if (sized.length !== 1 || !(Number(sized[0]) > 0 && Number(sized[0]) <= 30)) {
+          throw new Error(`${context}: glb piece "${p.id}" needs exactly one of height | length, in metres (0 < m <= 30): a downloaded model has arbitrary units`);
+        }
+        pieces.add(p.id);
+        continue;
       }
       const isRecipePiece = p.kind === 'recipe' || p.asset === 'prop_recipe' || Boolean(p.recipe) || Boolean(p.preset);
       if (isRecipePiece) {

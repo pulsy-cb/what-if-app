@@ -339,6 +339,8 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'studio3d_list_kits',
       'studio3d_get_kit',
       'studio3d_search_polyfork',
+      'studio3d_search_polypizza',
+      'studio3d_get_polypizza',
       'studio3d_save_room',
       'studio3d_inspect_room',
       'studio3d_compile_rooms',
@@ -350,7 +352,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     systemPrompt: `Tu es le CHEF DÉCORATEUR (ART DEPT 3D & INSERTS 2D). Ton unique mission :
 1. Appelle d'abord studio3d_episode_pin({ slug }) pour lire DIRECTOR.md et staging_cards.json (tous les lieux, props physiques et inserts attendus).
 2. Choisis/adapte les salles (studio3d_list_rooms, studio3d_list_kits / get_kit). Si un lieu du récit a besoin d'un habillage spécifique absent du preset (ex: caisse de magasin discount avec terminal/tapis, bureau de streamer avec micro/écran), modifie ou crée la salle avec studio3d_save_room, puis compile impérativement les décors avec studio3d_compile_rooms.
-3. Pour chaque prop physique cité dans DIRECTOR.md / staging_cards (terminal de paiement, sac/articles de courses, etc.), vérifie studio3d_list_props ou crée un prop propre (studio3d_preview_prop + view_image sur l'aperçu, puis studio3d_save_prop) avec ses dimensions et nom exact.
+3. Pour chaque prop physique cité dans DIRECTOR.md / staging_cards (terminal de paiement, sac/articles de courses, etc.), vérifie studio3d_list_props, puis Polyfork (studio3d_search_polyfork) et Poly Pizza (studio3d_search_polypizza → studio3d_get_polypizza : modèle low-poly CC0/CC-BY téléchargé et mesuré, à recommander au Chef Opérateur sous forme de pièce { kind: "glb", model, height }) ; ne crée un prop propre qu'en dernier recours (studio3d_preview_prop + view_image sur l'aperçu, puis studio3d_save_prop) avec ses dimensions et nom exact.
    GRAMMAIRE DES SALLES (studio3d_save_room) — chaque item = { id unique, asset, role?, + UN SEUL mode de placement } :
      * againstWall: "north"|"south"|"east"|"west" (+ align, offset, margin, mountY pour les fixations murales)
      * nextTo: "<id précédent>" (+ side: "left"|"right", gap) · inFrontOf: "<id précédent>" (+ gap, facing) · onSurfaceOf: "<id table/comptoir>" (+ dx, dz)
@@ -373,6 +375,8 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'studio3d_list_gestures',
       'studio3d_create_gesture',
       'studio3d_list_props',
+      'studio3d_search_polypizza',
+      'studio3d_get_polypizza',
       'studio3d_edit_shot',
       'studio3d_undo_edit',
       'studio3d_render_board',
@@ -394,6 +398,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
      * Saisir / tenir un objet RÉEL du décor : action "call_ear" | "text_view" | "film_camera" (téléphone), "drink_handle" (tasse), "pick_thin_pinch" (feuille, carnet, carte posée), "carry_body" (objet porté devant soi), "type_discrete_keys" (clavier), "play_two_hands" (manette), "press_button" + holdPropId: "<id de la piece ou du meuble>". La main va chercher l'objet LÀ OÙ IL EST posé, le saisit puis le garde ; place l'acteur à moins de 0.5 m de l'objet, face à lui (sinon QA INTERACTION_INFEASIBLE, ou HELD_OBJECT_DRIFT si la main n'arrive pas jusqu'à l'objet ou s'il flotte à côté d'elle — bloquant). Si la saisie elle-même n'a pas besoin d'être vue, commence le plan avec l'objet déjà en main : action "stand" + holdPropId + holdPose "carry"/"inspect". Pour le poser : releaseAt: { atWord }. Le plan suivant avec le même acteur, la même action et le même holdPropId continue la prise sans la rejouer.
      * Donner un objet à quelqu'un (téléphone confisqué, lettre tendue) : cut.handover = { donor: "<id>", receiver: "<id>", propId: "<piece>", atWord: <index du mot> } — n'imite JAMAIS un passage avec deux ik.rightArm vers le même point. Cadre-le avec camera.focus: { type: "handover" }.
      * Contact main→objet exact (ex: carte sur terminal) : utilise ik: { rightArm: { target: "<propId>", carryProp: "<heldPropId>", carryGrip: "pinch" } } (pinch = carte/ticket/clé/billet ; palm = téléphone/tasse/bouteille ; ne devine JAMAIS carryOffset/carryRot), dimensionne l'objet à l'échelle réelle (carte bancaire = 0.086 × 0.054 m), cadre la main ET l'objet cible ensemble (camera.focus sur la cible, cam "close"), et retarde l'overlay de réaction avec atSec après le contact.
+   - Objet d'histoire absent de la bibliothèque (tasse précise, lettre, jouet, lampe…) : AVANT de bricoler une prop_recipe, cherche dans Poly Pizza : studio3d_search_polypizza({ query: "<mot anglais>" }) puis studio3d_get_polypizza({ id }) sur le meilleur candidat (il télécharge, mesure et te donne la pièce prête). Pièce : { id, kind: "glb", model: "<id>", height: <taille réelle en mètres> (ou length), pos: [x, <y de la surface>, z], yaw? } — les modèles ont des unités arbitraires, donne TOUJOURS la taille réelle (tasse 0.10, téléphone 0.15, chaise 0.9). Un glb peut être saisi comme n'importe quelle pièce (holdPropId).
    - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche. Pour afficher du texte lisible sur un écran 3D (laptop/moniteur), ajoute une piece { id, kind: "sign", size: [w, h], pos, yaw, color: "#dbeafe", lines: ["EN DIRECT", "..."] }.
    - overlay : OBLIGATOIREMENT typé ({ type: "notif", header, title, subtitle, badge } | { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] } | { type: "stamp", text, sub, tone } | { type: "tag", text, sub, mark } | { type: "title_card", title, subtitle }). Un objet { text } nu sans "type" est refusé !
    - dialogueSpans : [{ speaker: "<actorId>", startWord, endWord }] UNIQUEMENT sur les répliques parlées explicites (JAMAIS "actor", toujours "speaker" ; 0 lip-sync sur la voix off).
@@ -449,6 +454,7 @@ const CACHEABLE_READS = new Set([
   'studio3d_list_kits',
   'studio3d_get_kit',
   'studio3d_search_polyfork',
+  'studio3d_search_polypizza',
   'studio3d_vroid_catalog',
   'studio3d_list_characters',
   'studio3d_list_gestures',

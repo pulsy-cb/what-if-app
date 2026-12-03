@@ -86,6 +86,7 @@ services:
       STUDIO3D_PORT: 3105
       STUDIO3D_CHARS_DIR: /app/data/characters
       STUDIO3D_EPISODES_DIR: /app/data/episodes-3d
+      POLY_PIZZA_API_KEY: ${POLY_PIZZA_API_KEY:-}
     volumes:
       - ./studio-3d:/app/studio-3d
       - ./data:/app/data

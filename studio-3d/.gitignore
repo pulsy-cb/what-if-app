@@ -5,3 +5,4 @@ dist/
 *.png
 polyfork/*.mjs
 polyfork/scenes_compiled.json
+polypizza/

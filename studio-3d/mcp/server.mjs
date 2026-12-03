@@ -27,6 +27,7 @@ import { applyVisionPersistence } from '../src/vision-persistence.mjs';
 import { reviewLimitsFromEnv } from '../src/review-limits.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
+import { searchPolyPizza, getPolyPizzaModel } from '../src/polypizza-registry.mjs';
 import { auditCoverage } from '../src/shot-coverage.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
 import { normalizeDialogueSpans } from '../src/facial-driver.js';
@@ -231,6 +232,32 @@ const TOOLS = [
         freeOnly: { type: 'boolean', description: 'Only return free assets (default true).' },
         limit: { type: 'integer', description: 'Max results (default 25).' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_search_polypizza',
+    description:
+      'Search Poly Pizza (low-poly CC0/CC-BY GLB models) for a story object that Polyfork and the built-in props lack (a mug, a letter, a toy, a lamp). Returns title, category, triangles, licence, thumbnail URL. Real size is NOT in the search: call studio3d_get_polypizza on the best candidates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'English keyword, e.g. "coffee mug", "envelope", "teddy bear".' },
+        category: { type: 'string', description: 'Optional category name filter, e.g. "Furniture", "Food", "Objects".' },
+        limit: { type: 'integer', description: 'Max results (default 12, max 32).' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio3d_get_polypizza',
+    description:
+      'Download a Poly Pizza model (once, cached) and MEASURE it. Returns its native size (x, y, z), licence, attribution and the exact piece to paste into cut.pieces: { id, kind: "glb", model, height | length, pos }. Models come in arbitrary units, so always set height (metres, vertical) or length (metres, longest horizontal) to the real-world size of the object (mug 0.10, phone 0.15, chair 0.9).',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Poly Pizza model id from studio3d_search_polypizza.' } },
+      required: ['id'],
       additionalProperties: false,
     },
   },
@@ -762,6 +789,21 @@ async function handleTool(name, args = {}, requestId) {
       ok: true,
       ...live,
       availableRooms: availRooms,
+    };
+  }
+
+  if (name === 'studio3d_search_polypizza') {
+    const res = await searchPolyPizza({ query: args.query, category: args.category, limit: args.limit });
+    return { ok: true, ...res };
+  }
+
+  if (name === 'studio3d_get_polypizza') {
+    const m = await getPolyPizzaModel(String(args.id || '').trim());
+    return {
+      ok: true,
+      ...m,
+      usage: `{ "id": "<piece id>", "kind": "glb", "model": "${m.id}", "height": <real height in m>, "pos": [x, <surface y>, z], "yaw": 0 }`,
+      note: 'Native size is in arbitrary model units; set height OR length to the real-world size. pos is the centre of the base (put y on the table top).',
     };
   }
 

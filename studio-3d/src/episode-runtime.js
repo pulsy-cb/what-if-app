@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createOutlineComposer } from './stylize-25d.js';
 import { buildRoomInstance, applyRoomLighting, applyCutPracticalLights, setRigPartAdditive } from './room-builder.js';
 import { createSetPiece } from './episode-set-pieces.js';
+import { glbPieceIds, loadGlbProps } from './glb-props.js';
 import { handoverTrack } from './handover-track.js';
 import { actionElapsed, actionEvidence } from './action-evidence.js';
 import { auditLimbCollisions, readCollisionBones } from './limb-collision.js';
@@ -1655,7 +1656,17 @@ function evaluateEpisodeAtFrame(frameIdx) {
     const group = new THREE.Group();
     for (const spec of cut.pieces || []) {
       const piece = createSetPiece(spec);
-      if (!piece) continue;
+      if (!piece) {
+        if (spec.kind === 'glb') {
+          window.__RUNTIME_DIAGNOSTICS__.push({
+            code: 'MISSING_PROP_ASSET',
+            severity: 'error',
+            propId: spec.id,
+            detail: `GLB piece "${spec.id}" (model "${spec.model}") could not be built: model not loaded or no height/length given`,
+          });
+        }
+        continue;
+      }
       piece.name = spec.id;
       group.add(piece);
     }
@@ -3564,6 +3575,7 @@ async function init() {
       )
     ),
     gestureSet.size ? loadVrmaGestureLibrary([...gestureSet]) : Promise.resolve({}),
+    loadGlbProps(glbPieceIds(EPISODE.cuts || [])),
   ]);
   GESTURES = loadedGestures;
 

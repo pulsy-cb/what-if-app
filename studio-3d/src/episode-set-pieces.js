@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createPropFromRecipe } from './prop-recipe.js';
+import { createGlbPiece } from './glb-props.js';
 
 const material = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
 
@@ -124,6 +125,12 @@ export function createSetPiece(spec) {
         crown.position.set(x, y, z);
         group.add(crown);
       }
+      break;
+    }
+    case 'glb': {
+      const model = createGlbPiece(spec);
+      if (!model) return null;
+      group.add(model);
       break;
     }
     case 'recipe': {

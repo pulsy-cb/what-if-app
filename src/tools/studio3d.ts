@@ -384,6 +384,32 @@ export const studio3dTools: Tool[] = [
     { timeoutMs: 30_000, mutating: false },
   ),
   makeTool(
+    'studio3d_search_polypizza',
+    'Search Poly Pizza (low-poly CC0/CC-BY GLB models) for a story object that Polyfork and the built-in props lack (a mug, a letter, a toy, a lamp). Returns title, category, triangles, licence, thumbnail URL. Real size is NOT in the search: call studio3d_get_polypizza on the best candidates.',
+    {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'English keyword, e.g. "coffee mug", "envelope", "teddy bear".' },
+        category: { type: 'string', description: 'Optional category name filter, e.g. "Furniture", "Food", "Objects".' },
+        limit: { type: 'integer', description: 'Max results (default 12, max 32).' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 30_000, mutating: false },
+  ),
+  makeTool(
+    'studio3d_get_polypizza',
+    'Download a Poly Pizza model (once, cached) and MEASURE it. Returns its native size, licence, attribution and the exact piece to paste into cut.pieces: { id, kind: "glb", model, height | length, pos }. Models come in arbitrary units: always set height (metres, vertical) or length (metres, longest horizontal) to the real-world size of the object.',
+    {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Poly Pizza model id from studio3d_search_polypizza.' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    { timeoutMs: 90_000 },
+  ),
+  makeTool(
     'studio3d_list_rooms',
     'List all ready-to-use audited 3D rooms in data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + custom rooms).',
     { type: 'object', properties: {}, additionalProperties: false },
@@ -751,6 +777,9 @@ export const studio3dTools: Tool[] = [
                   color: { type: 'string' },
                   lines: { type: 'array', items: { type: 'string' }, description: 'Text lines for sign/card' },
                   recipe: { type: 'object' },
+                  model: { type: 'string', description: 'kind "glb": Poly Pizza model id (studio3d_get_polypizza downloads it first).' },
+                  height: { type: 'number', description: 'kind "glb": real-world height in metres (give height OR length: model units are arbitrary).' },
+                  length: { type: 'number', description: 'kind "glb": real-world longest horizontal size in metres.' },
                 },
               },
             },

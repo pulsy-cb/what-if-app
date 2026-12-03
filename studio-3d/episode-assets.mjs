@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { localModelPath } from './src/polypizza-registry.mjs';
 import { charactersDir, gesturesDir, resolveInside, studioDir } from './paths.mjs';
 
 export function episodeActorLists(cut) {
@@ -50,6 +51,12 @@ export function episodeRenderFiles(epDir) {
     }
   };
   for (const cut of ep.cuts || []) {
+    for (const piece of cut.pieces || []) {
+      if (piece?.kind !== 'glb') continue;
+      const model = localModelPath(piece.model);
+      if (!model) throw new Error(`GLB model not downloaded: ${piece.model} (call studio3d_get_polypizza first)`);
+      files.set(`props3d/${piece.model}.glb`, model);
+    }
     for (const actors of episodeActorLists(cut)) {
       for (const actor of actors) {
         if (actor.gesture) addGesture(actor.gesture);
