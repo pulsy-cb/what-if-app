@@ -17,6 +17,8 @@ const SAME_SCALE_RUN_MAX = 2; // 3 identical scales in a row
 const FACE_CUTS_MIN = 6; // from this many cuts with actors, at least one face must be close
 const FACELESS_RUN_MAX = 2; // 3 shots in a row without a readable face lose the audience
 const TEXT_SIMILARITY_MIN = 0.6; // token similarity from which two texts say the same thing
+import { withoutActorAimFocus } from './camera-focus.js';
+
 const TEXT_TOKENS_MIN = 2; // "OK", "Lol" are not worth flagging
 
 const camOf = (cut) => cut?.camera?.cam || cut?.cam || 'medium';
@@ -158,7 +160,9 @@ function runs(cuts, pred, min) {
  * @param {{ cards?: object[], words?: { w: string, s: number, e: number }[] }} [o] staging cards (id, cam, angle, subject) and the subtitled words
  * @returns {{ code: string, severity: 'error'|'warning', cutId: string, cause: object, detail: string, hint: string }[]}
  */
-export function auditCoverage(cuts = [], { cards = [], words = [] } = {}) {
+export function auditCoverage(rawCuts = [], { cards = [], words = [] } = {}) {
+  // Same camera semantics as the runtime: a point focus on the framed actor is not an insert.
+  const cuts = (rawCuts || []).map(withoutActorAimFocus);
   const issues = [];
   const cardById = new Map((cards || []).map((c) => [c.id, c]));
 

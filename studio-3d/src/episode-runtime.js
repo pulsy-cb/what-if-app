@@ -463,6 +463,7 @@ import {
 import { collectCutFixHints, buildQaFixHint } from './qa-hints.js';
 import { suggestFix } from './qa-fixes.js';
 import { evalSpeedEnvelope } from './speed-envelope.js';
+import { withoutActorAimFocus } from './camera-focus.js';
 import { buildBlockingRoomLayouts, renderBlockingDiagramToCanvas } from './blocking-diagram.js';
 
 const outCanvas = document.getElementById('out');
@@ -2862,6 +2863,13 @@ window.renderEpisodeBoard = function () {
       ? null
       : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
     qa._ctx.subjectId = subjectId;
+    if (cut.camera?.aimFocus) {
+      pushUniqueIssue(qa, {
+        code: 'FOCUS_POINT_ON_ACTOR',
+        severity: 'warning',
+        detail: `camera.focus point ${JSON.stringify(cut.camera.aimFocus.point)} sits on "${subjectId}": ignored, the ${cut.camera.cam || 'medium'} actor camera frames the shot`,
+      }, cut.id, midSec);
+    }
 
     // Multi-frame geometric QA across [10%, 50%, 90%] + beat times (catches start jumps, progressive occlusion, desk clipping)
     const beatOffsets = [];
@@ -3516,6 +3524,8 @@ async function init() {
   ]);
   if (!epResp.ok || !scResp.ok) throw new Error('Episode JSON or compiled rooms not found');
   EPISODE = await epResp.json();
+  // A point focus that only re-states the framed actor's spot is an aim, not an insert.
+  EPISODE.cuts = (EPISODE.cuts || []).map(withoutActorAimFocus);
   SCENES_DATA = await scResp.json();
   WORDS = (wResp && wResp.ok) ? await wResp.json() : [];
 

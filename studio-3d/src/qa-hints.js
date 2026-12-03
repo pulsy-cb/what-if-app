@@ -73,6 +73,9 @@ export function buildQaFixHint(issue, context = {}) {
     case 'UNSUPPORTED_POSTURE':
       hint = `The body${actorRef} does not rest on anything real: give a seated/lying actor a seatItem naming a real seat, bed or sofa${propRef ? ` (nearest:${propRef})` : ''}, or put pos on it (for "lie", pos is the feet and the body extends ~1.6 m along yaw); match seatHeight/lieHeight to the surface top, or switch the action to "stand"/"floor".`;
       break;
+    case 'FOCUS_POINT_ON_ACTOR':
+      hint = 'camera.focus is for object inserts (a ~0.75 m high-angle shot that ignores cam/side/angle). To frame a character, remove camera.focus and use camera { cam, on, side, angle }; for a hand or object near the actor, use focus { type: "prop", id } or a point with an explicit offset.';
+      break;
     case 'EMPTY_FRAME':
       hint = 'The frame is a featureless surface: the camera is against a wall, inside a large prop, or looking at nothing. For a big focus prop (house, car) use cam "wide"/"establishing" without focus or set camera.focus.offset further back; for pov, turn the actor toward the scene; otherwise frame an actor with camera.on.';
       break;

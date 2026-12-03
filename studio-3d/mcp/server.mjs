@@ -638,7 +638,7 @@ const TOOLS = [
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
         id: { type: 'string', description: 'Cut ID (e.g. "C01").' },
-        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
+        cut: { type: 'object', description: 'Cut definition. For inserts use camera.focus: {type: "prop", id}, {type: "point", point: [x,y,z]}, or {type: "handover"} to follow the transferred object. Optional focus.offset sets the camera position relative to the target in metres. focus is only for object inserts: never put a point focus on the framed actor (it is ignored); frame people with cam/on/side/angle. Use contact: {intention, atLocalSec} (or atSec/atWord) to request before/contact/after review frames. Handover contact is sampled automatically.' },
       },
       required: ['slug', 'id', 'cut'],
       additionalProperties: false,

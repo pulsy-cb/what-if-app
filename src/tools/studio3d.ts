@@ -710,7 +710,7 @@ export const studio3dTools: Tool[] = [
                 angle: { type: 'string', enum: ['low', 'level', 'high'] },
                 move: { type: 'string', enum: ['push', 'pull', 'pan', 'whip', 'snap', 'still'] },
                 lensMm: { type: 'number' },
-                focus: { type: 'object', description: '{ type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
+                focus: { type: 'object', description: 'Object inserts only (frame people with cam/on/side/angle): { type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
                 group: {
                   description:
                     'Group framing. wide/establishing/deep frame EVERY actor of the cut automatically; true forces it on medium (two-shot); an array of actor ids frames only those people; false keeps a single framing on camera.on. QA fails a group shot that cuts a head off (ACTOR_CUT_OFF).',
