@@ -707,7 +707,7 @@ export const studio3dTools: Tool[] = [
                   listening: { type: 'boolean' },
                   ik: {
                     type: 'object',
-                    description: '{ rightArm?: { target: string|[x,y,z], carryProp?: string }, leftArm?: { target, carryProp? }, reachInSec?: number }',
+                    description: '{ rightArm?: { target: string|[x,y,z], carryProp?: string, carryGrip?: "pinch"|"palm" }, leftArm?: { target, carryProp?, carryGrip? }, reachInSec?: number }. carryGrip places the held object correctly in the hand: "pinch" = flat card/ticket/key/banknote between thumb and index; "palm" = phone/mug/bottle in a closed hand. Prefer carryGrip over raw carryOffset/carryRot.',
                   },
                   beats: { type: 'array', items: { type: 'object' } },
                 },

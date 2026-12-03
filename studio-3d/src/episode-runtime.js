@@ -76,6 +76,7 @@ import {
   solveVrmLimbIk,
   groundVrmFeet,
   lockPropToVrmHand,
+  resolveCarryGrip,
 } from './vrm-ik.js';
 import {
   auditReachError,
@@ -1677,8 +1678,10 @@ function evaluateEpisodeAtFrame(frameIdx) {
           const propObj = resolveHoldPropMesh(limbSpec.carryProp);
           if (propObj) {
             const cSide = limb === 'leftArm' ? 'left' : 'right';
-            const cOff = limbSpec.carryOffset || [0, 0.02, 0.04];
-            const cRot = limbSpec.carryRot || [0, 0, 0];
+            const grip = limbSpec.carryGrip ? resolveCarryGrip(limbSpec.carryGrip, cSide) : null;
+            if (grip) applyHandPreset(actor, cSide, grip.hand);
+            const cOff = limbSpec.carryOffset || grip?.offset || [0, 0.02, 0.04];
+            const cRot = limbSpec.carryRot || grip?.rot || [0, 0, 0];
             lockPropToVrmHand(THREE, actor, cSide, propObj, { offset: cOff, rotOffset: cRot });
             pendingHeldPropSyncs.push({ kind: 'lock', actor, pm: propObj, hand: cSide, offset: cOff, rotOffset: cRot });
           }

@@ -5,6 +5,9 @@ import { validateSpeedEnvelope } from './src/speed-envelope.js';
 import { LIGHTING_PRESETS } from './src/cinema-lighting.js';
 import { validatePropRecipe } from './src/prop-recipe.js';
 
+/** Mirrors Object.keys(CARRY_GRIPS) in src/vrm-ik.js (kept literal to avoid loading the runtime here; tested). */
+export const CARRY_GRIP_NAMES = ['pinch', 'palm'];
+
 const VALID_LIGHTING = new Set(Object.keys(LIGHTING_PRESETS));
 const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
@@ -186,6 +189,12 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
           }
           if (ls.carryProp && !roomProps.has(ls.carryProp) && !pieces.has(ls.carryProp)) {
             throw new Error(`${context}: unknown ik.${limb}.carryProp "${ls.carryProp}"`);
+          }
+          if (ls.carryGrip !== undefined) {
+            if (!CARRY_GRIP_NAMES.includes(ls.carryGrip)) {
+              throw new Error(`${context}: ik.${limb}.carryGrip must be one of ${CARRY_GRIP_NAMES.join(', ')} (pinch: card/ticket/key/banknote; palm: phone/mug/bottle)`);
+            }
+            if (!ls.carryProp) throw new Error(`${context}: ik.${limb}.carryGrip needs carryProp (the held object id)`);
           }
         }
       }

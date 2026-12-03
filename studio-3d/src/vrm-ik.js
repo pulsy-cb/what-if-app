@@ -205,6 +205,29 @@ export function groundVrmFeet(THREE, actor, { floorY = 0, soleHeight = 0.085, we
 /**
  * Lock a 3D prop mesh onto a VRM actor's left or right hand in world space.
  */
+/**
+ * Named carry grips for ik.<arm>.carryProp, expressed for the RIGHT hand in the VRM
+ * normalized hand-bone frame (fingers -X, palm normal -Y, thumb +Z) relative to the
+ * middle-finger base. Before these existed the model had to guess carryOffset/carryRot
+ * in that invisible frame: a bank card ended up standing upright next to a fist and the
+ * Vision review rejected the "card on terminal" cut more than ten times.
+ *   pinch: flat small object (card, ticket, key, banknote, note) pinched between thumb
+ *          and index, sticking out past the fingertips, its flat face across the thumb.
+ *   palm:  phone / mug / bottle resting in a closed palm, long axis along the fingers.
+ */
+export const CARRY_GRIPS = Object.freeze({
+  pinch: { hand: 'pinch', offset: [-0.085, -0.012, 0.03], rot: [Math.PI / 2, 0, 0] },
+  palm: { hand: 'grip', offset: [-0.035, -0.05, 0.0], rot: [0, 0, 0] },
+});
+
+/** Resolve a named grip for a side; mirrors X offset and Y/Z rotation for the left hand. */
+export function resolveCarryGrip(name, side = 'right') {
+  const g = CARRY_GRIPS[name];
+  if (!g) return null;
+  if (side !== 'left') return { hand: g.hand, offset: [...g.offset], rot: [...g.rot] };
+  return { hand: g.hand, offset: [-g.offset[0], g.offset[1], g.offset[2]], rot: [g.rot[0], -g.rot[1], -g.rot[2]] };
+}
+
 export function lockPropToVrmHand(
   THREE,
   actor,

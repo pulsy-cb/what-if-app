@@ -388,7 +388,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
      * Toute coupe > 2.2s avec acteurs DOIT avoir actors[].beats, camera.beats ou walk_to.
      * Moins de 40% de "stand" statique sans geste/beat par personnage.
      * Téléphone : action "phone" sans seatItem garde debout ; JAMAIS holdPropId avec action "phone".
-     * Contact main→objet exact (ex: carte sur terminal) : utilise ik: { rightArm: { target: "<propId>", carryProp: "<heldPropId>" } } et retarde l'overlay de réaction avec atSec après le contact.
+     * Contact main→objet exact (ex: carte sur terminal) : utilise ik: { rightArm: { target: "<propId>", carryProp: "<heldPropId>", carryGrip: "pinch" } } (pinch = carte/ticket/clé/billet ; palm = téléphone/tasse/bouteille ; ne devine JAMAIS carryOffset/carryRot), dimensionne l'objet à l'échelle réelle (carte bancaire = 0.086 × 0.054 m), cadre la main ET l'objet cible ensemble (camera.focus sur la cible, cam "close"), et retarde l'overlay de réaction avec atSec après le contact.
    - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche. Pour afficher du texte lisible sur un écran 3D (laptop/moniteur), ajoute une piece { id, kind: "sign", size: [w, h], pos, yaw, color: "#dbeafe", lines: ["EN DIRECT", "..."] }.
    - overlay : OBLIGATOIREMENT typé ({ type: "notif", header, title, subtitle, badge } | { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] } | { type: "stamp", text, sub, tone } | { type: "tag", text, sub, mark } | { type: "title_card", title, subtitle }). Un objet { text } nu sans "type" est refusé !
    - dialogueSpans : [{ speaker: "<actorId>", startWord, endWord }] UNIQUEMENT sur les répliques parlées explicites (JAMAIS "actor", toujours "speaker" ; 0 lip-sync sur la voix off).
@@ -1255,6 +1255,8 @@ export async function runStudio3DCrew(opts: {
       blocking?: string[];
       warnings?: string[];
       shotFeedback?: string[];
+      acceptedWithLimitations?: Array<{ cuts: string[]; attempts: number; issue: string }>;
+      persistentCuts?: Record<string, number>;
     } | null>(path.join(revDir, `${slug}.verdict.json`), null);
 
     if (revRes.ok && verdict?.pass) {
@@ -1282,8 +1284,14 @@ export async function runStudio3DCrew(opts: {
       });
 
       const finalMp4 = path.join(epDir, 'out', `${slug}-final.mp4`);
+      const accepted = verdict.acceptedWithLimitations ?? [];
+      const acceptedNote = accepted.length
+        ? `\n- Plans acceptés avec réserve après plusieurs corrections infructueuses (à revoir à la main si besoin) :\n${accepted
+            .map((a) => `  • ${a.cuts.join(', ')} (${a.attempts} tentatives) : ${a.issue.slice(0, 220)}`)
+            .join('\n')}`
+        : '';
       const finalMsg = rndRes.ok
-        ? `[Superviseur] Épisode "${slug}" validé et rendu avec succès !\n- Preview : http://127.0.0.1:3105/preview/${slug}/\n- MP4 final : ${finalMp4}`
+        ? `[Superviseur] Épisode "${slug}" validé et rendu avec succès !\n- Preview : http://127.0.0.1:3105/preview/${slug}/\n- MP4 final : ${finalMp4}${acceptedNote}`
         : `[Superviseur] Audit validé mais le rendu final a échoué : ${rndRes.summary}`;
       const id = db.addMessage(threadId, 'assistant', finalMsg, { specialist: 'supervisor' });
       bus.emit(threadId, 'assistant_message', { id, text: finalMsg });
@@ -1326,6 +1334,11 @@ export async function runStudio3DCrew(opts: {
         `Bloquants :\n- ${(verdict?.blocking ?? [revRes.summary]).join('\n- ')}`,
         verdict?.shotFeedback?.length ? `Retours plans :\n- ${verdict.shotFeedback.join('\n- ')}` : '',
         qaSummary?.fixHints?.length ? `Hints QA :\n- ${qaSummary.fixHints.slice(0, 8).join('\n- ')}` : '',
+        Object.keys(verdict?.persistentCuts ?? {}).length
+          ? `PLANS REFUSÉS À RÉPÉTITION : ${Object.entries(verdict!.persistentCuts!)
+              .map(([cut, n]) => `${cut} (${n} fois)`)
+              .join(', ')}. Ta correction précédente n'a pas suffi : NE REFAIS PAS la même retouche. Change d'approche sur ces plans (insert serré main + objet avec ik.carryGrip, objet à l'échelle réelle, caméra close focalisée sur la cible, ou overlay 2D typé pour l'information). Au 3e refus, le plan sera accepté avec réserve et signalé à l'utilisateur.`
+          : '',
         targetRole === 'casting'
           ? `Corrige ou ajoute uniquement le(s) personnage(s) manquant(s)/défectueux via studio3d_update_cast (les rôles existants sont préservés par défaut).`
           : targetRole !== 'sound_designer'

@@ -23,6 +23,7 @@ import { validatePropRecipe } from '../src/prop-recipe.js';
 import { ROOM_RECIPE_SCHEMA, PROP_RECIPE_SCHEMA } from '../src/recipe-schemas.mjs';
 import { withCleanExecErrors } from '../src/exec-errors.mjs';
 import { checkRoomRecipe, formatRoomRecipeIssues } from '../src/room-recipe-check.mjs';
+import { applyVisionPersistence } from '../src/vision-persistence.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
@@ -2432,12 +2433,35 @@ async function handleTool(name, args = {}, requestId) {
     if (inputHash !== hashRenderFiles(episodeRenderFiles(epDir)) || artifactHash !== computeEpisodeArtifactHash(epDir)) {
       throw new Error('Episode or board changed during review; run the board and review again');
     }
+    let acceptedWithLimitations = [];
+    let persistentCuts = {};
+    if (visionReviewUsed) {
+      const historyPath = path.join(REVIEWS_3D_DIR, `${slug}.vision-history.json`);
+      const limitRaw = process.env.WHATIF_3D_VISION_PERSIST_LIMIT;
+      const persisted = applyVisionPersistence({
+        blocking,
+        warnings,
+        history: readJsonSafe(historyPath, {}),
+        inputHash,
+        cutHashes: Object.fromEntries(cuts.map((c) => [c.id, crypto.createHash('sha256').update(JSON.stringify(c)).digest('hex').slice(0, 16)])),
+        qaCuts: qa.cuts || [],
+        limit: limitRaw === undefined || limitRaw === '' ? 3 : Number(limitRaw),
+      });
+      blocking.splice(0, blocking.length, ...persisted.blocking);
+      warnings.splice(0, warnings.length, ...persisted.warnings);
+      acceptedWithLimitations = persisted.accepted;
+      persistentCuts = persisted.persistentCuts;
+      fs.mkdirSync(REVIEWS_3D_DIR, { recursive: true });
+      fs.writeFileSync(historyPath, JSON.stringify(persisted.history, null, 2));
+    }
     const pass = blocking.length === 0;
     const payload = {
       slug,
       pass,
       blocking,
       warnings,
+      acceptedWithLimitations,
+      persistentCuts,
       shotFeedback,
       visionReviewUsed,
       ...(reviewerUsed ? { reviewer: reviewerUsed } : {}),
