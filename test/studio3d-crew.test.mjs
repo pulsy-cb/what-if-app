@@ -514,6 +514,47 @@ test('Pre-GPU Audit: auditEpisodePreRender catches static cuts, monotonous actin
   assert.ok(audit.blocking.some((b) => b.includes('CARD_OVERLAY_MISSING (C01)')));
 });
 
+test('editEpisodeShot clears stale camera.focus and empty camera.beats on full reframe', async () => {
+  const { editEpisodeShot } = await import('../studio-3d/src/workflow-2d-parity.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-shot-test-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'shots'), { recursive: true });
+    const baseCut = {
+      id: 'C08',
+      room: 'magasin',
+      startSec: 12.35,
+      endSec: 13.46,
+      camera: {
+        cam: 'close',
+        on: 'mathis',
+        side: 'right',
+        angle: 'high',
+        move: 'still',
+        focus: { type: 'prop', id: 'terminal' },
+        beats: [{ atWord: 1, angle: 'low' }],
+      },
+      actors: [{ id: 'mathis', pos: [0, 0, -0.6] }],
+      pieces: [{ id: 'terminal', kind: 'box', size: [0.2, 0.1, 0.2], pos: [0, 1.1, 0] }],
+    };
+    fs.writeFileSync(path.join(tmpDir, 'shots', 'C08.json'), JSON.stringify(baseCut, null, 2));
+    fs.writeFileSync(path.join(tmpDir, 'episode_3d.json'), JSON.stringify({ slug: 't', cuts: [baseCut] }, null, 2));
+
+    editEpisodeShot(tmpDir, {
+      id: 'C08',
+      cut: {
+        camera: { cam: 'medium', on: 'mathis', side: 'right', angle: 'high', move: 'still', beats: [] },
+      },
+      requireDirector: false,
+    });
+    const updated = JSON.parse(fs.readFileSync(path.join(tmpDir, 'shots', 'C08.json'), 'utf8'));
+    assert.equal(updated.camera.cam, 'medium');
+    assert.equal('focus' in updated.camera, false);
+    assert.equal('beats' in updated.camera, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('Crew 3D: runSpecialist deduplicates view_image artifacts and breaks read-only streak', async () => {
   const { root, dataRoot, projRoot } = setupTempEnv();
   try {
@@ -687,4 +728,45 @@ test('Pre-GPU Audit: auditEpisodePreRender catches static cuts, monotonous actin
   assert.ok(audit.blocking.some((b) => b.includes('MONOTONOUS_ACTING (mathis)')));
   assert.ok(audit.blocking.some((b) => b.includes('CARD_SUBJECT_UNFRAMED (C01)')));
   assert.ok(audit.blocking.some((b) => b.includes('CARD_OVERLAY_MISSING (C01)')));
+});
+
+test('editEpisodeShot clears stale camera.focus and empty camera.beats on full reframe', async () => {
+  const { editEpisodeShot } = await import('../studio-3d/src/workflow-2d-parity.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-shot-test-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'shots'), { recursive: true });
+    const baseCut = {
+      id: 'C08',
+      room: 'magasin',
+      startSec: 12.35,
+      endSec: 13.46,
+      camera: {
+        cam: 'close',
+        on: 'mathis',
+        side: 'right',
+        angle: 'high',
+        move: 'still',
+        focus: { type: 'prop', id: 'terminal' },
+        beats: [{ atWord: 1, angle: 'low' }],
+      },
+      actors: [{ id: 'mathis', pos: [0, 0, -0.6] }],
+      pieces: [{ id: 'terminal', kind: 'box', size: [0.2, 0.1, 0.2], pos: [0, 1.1, 0] }],
+    };
+    fs.writeFileSync(path.join(tmpDir, 'shots', 'C08.json'), JSON.stringify(baseCut, null, 2));
+    fs.writeFileSync(path.join(tmpDir, 'episode_3d.json'), JSON.stringify({ slug: 't', cuts: [baseCut] }, null, 2));
+
+    editEpisodeShot(tmpDir, {
+      id: 'C08',
+      cut: {
+        camera: { cam: 'medium', on: 'mathis', side: 'right', angle: 'high', move: 'still', beats: [] },
+      },
+      requireDirector: false,
+    });
+    const updated = JSON.parse(fs.readFileSync(path.join(tmpDir, 'shots', 'C08.json'), 'utf8'));
+    assert.equal(updated.camera.cam, 'medium');
+    assert.equal('focus' in updated.camera, false);
+    assert.equal('beats' in updated.camera, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

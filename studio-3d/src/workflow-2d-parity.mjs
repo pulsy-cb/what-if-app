@@ -490,11 +490,22 @@ export function editEpisodeShot(epDir, { id, cut, scenes = null, words = [], cas
   const prevShot = readJsonSafe(shotPath, null);
   const baseShot = prevShot || existingFromEp || {};
 
-  const mergedCamera = cut.camera
-    ? (!cut.camera.from && !cut.camera.focus && baseShot.camera && !baseShot.camera.from && !baseShot.camera.focus
+  let mergedCamera = cut.camera
+    ? (!cut.camera.from && !cut.camera.focus && baseShot.camera && !baseShot.camera.from
         ? { ...baseShot.camera, ...cut.camera }
-        : cut.camera)
+        : { ...cut.camera })
     : baseShot.camera;
+  if (mergedCamera && typeof mergedCamera === 'object') {
+    for (const k of Object.keys(mergedCamera)) {
+      if (mergedCamera[k] === null) delete mergedCamera[k];
+    }
+    if (cut.camera && cut.camera.cam && cut.camera.on && cut.camera.side && !('focus' in cut.camera)) {
+      delete mergedCamera.focus;
+    }
+    if (Array.isArray(mergedCamera.beats) && mergedCamera.beats.length === 0) {
+      delete mergedCamera.beats;
+    }
+  }
 
   const mergedShot = {
     ...baseShot,
