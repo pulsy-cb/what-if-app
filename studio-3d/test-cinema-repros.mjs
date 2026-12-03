@@ -321,7 +321,8 @@ test('Repro 9 (MCP): list_gestures exposes one-shot policies and stage_shots/req
       slug: 'synth-review',
       issues: [],
       cards: [
-        { id: 'C01', props: ['missing_melon'] },
+        // requiredProps block; plain `props` are only hints (MISSING_CARD_PROP warning).
+        { id: 'C01', requiredProps: ['missing_melon'], props: ['missing_hint'] },
       ],
     }));
     const scenesObj = { bedroom: { items: [{ id: 'desk' }], collisions: [], audit: { ok: true } } };
@@ -379,6 +380,8 @@ test('Repro 9 (MCP): list_gestures exposes one-shot policies and stage_shots/req
     assert.match(blockingStr, /CAMERA_IN_GEOMETRY/);
     assert.match(blockingStr, /FOOT_SLIDING/);
     assert.match(blockingStr, /MISSING_REQUIRED_PROP/);
+    assert.ok(!/missing_hint/.test(blockingStr), 'card props hints never block');
+    assert.ok((rev.parsed.warnings || []).some((w) => /MISSING_CARD_PROP.*missing_hint/.test(w)), 'card prop hints surface as warnings');
     assert.match(blockingStr, /DIALOGUE_SPEAKER_MISSING/);
   } finally {
     proc.kill();
