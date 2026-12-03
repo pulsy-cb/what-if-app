@@ -15,6 +15,9 @@ export const SCALE = Object.freeze({ establishing: 0, wide: 1, deep: 1, medium: 
 const STILL_RUN_MAX = 3; // 4 fixed cameras in a row is a slideshow
 const SAME_SCALE_RUN_MAX = 2; // 3 identical scales in a row
 const FACE_CUTS_MIN = 6; // from this many cuts with actors, at least one face must be close
+const FACELESS_RUN_MAX = 2; // 3 shots in a row without a readable face lose the audience
+const TEXT_SIMILARITY_MIN = 0.6; // token similarity from which two texts say the same thing
+const TEXT_TOKENS_MIN = 2; // "OK", "Lol" are not worth flagging
 
 const camOf = (cut) => cut?.camera?.cam || cut?.cam || 'medium';
 const moveOf = (cut) => cut?.camera?.move || 'still';
@@ -28,6 +31,106 @@ const isFaceShot = (cut) => {
   const cam = camOf(cut);
   return (cam === 'close' || cam === 'ots' || cam === 'pov') && !cut?.camera?.focus && Boolean(cut?.camera?.on);
 };
+
+/** Floor direction an actor faces, from faceActor or yaw (null when unknown). */
+function actorForward(actor, actors) {
+  if (actor?.faceActor) {
+    const t = (actors || []).find((a) => a.id === actor.faceActor);
+    if (Array.isArray(t?.pos) && Array.isArray(actor.pos)) {
+      const dx = t.pos[0] - actor.pos[0];
+      const dz = t.pos[2] - actor.pos[2];
+      const n = Math.hypot(dx, dz);
+      if (n > 1e-3) return [dx / n, dz / n];
+    }
+  }
+  if (Number.isFinite(actor?.yaw)) return [Math.sin(actor.yaw), Math.cos(actor.yaw)];
+  return null;
+}
+
+/**
+ * Why no face reads in this cut ('insert' | 'pov' | 'back'), or null when one can.
+ * Only what the JSON proves: an object/handover insert, a POV with nobody else in the cut, or an
+ * explicit camera.from placed behind every actor whose facing is known.
+ */
+export function facelessReason(cut) {
+  const c = cut?.camera || {};
+  const actors = (cut?.actors || []).filter((a) => a?.id);
+  if (c.focus) return 'insert';
+  if (camOf(cut) === 'pov' && actors.filter((a) => a.id !== c.on).length === 0) return 'pov';
+  const camPos = c.from?.pos;
+  if (Array.isArray(camPos) && actors.length) {
+    const behind = actors.map((a) => {
+      const fwd = actorForward(a, actors);
+      if (!fwd || !Array.isArray(a.pos)) return null;
+      const dx = camPos[0] - a.pos[0];
+      const dz = camPos[2] - a.pos[2];
+      const n = Math.hypot(dx, dz) || 1;
+      return (fwd[0] * dx + fwd[1] * dz) / n < -0.3; // camera more than ~107° off the face
+    });
+    if (behind.every((b) => b === true)) return 'back';
+  }
+  return null;
+}
+
+/** Lowercase, no accents, no punctuation, no short or function words. */
+const STOP = new Set(['les', 'des', 'une', 'est', 'pas', 'que', 'qui', 'dans', 'pour', 'sur', 'avec', 'son', 'ses', 'mon', 'mes', 'ton', 'tes', 'leur', 'and', 'the', 'you', 'are', 'for', 'was', 'his', 'her', 'its', 'with', 'this', 'that']);
+export function textTokens(text) {
+  return String(text || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((w) => w.length >= 3 && !STOP.has(w));
+}
+
+/** Token Jaccard, or full inclusion of the shorter text (>= 2 tokens) in the longer one. */
+export function textSimilarity(a, b) {
+  const A = new Set(textTokens(a));
+  const B = new Set(textTokens(b));
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const t of A) if (B.has(t)) inter++;
+  const jaccard = inter / (A.size + B.size - inter);
+  const inclusion = Math.min(A.size, B.size) >= TEXT_TOKENS_MIN ? inter / Math.min(A.size, B.size) : 0;
+  return Math.max(jaccard, inclusion);
+}
+
+const OVERLAY_TEXT_FIELDS = ['header', 'title', 'subtitle', 'text', 'sub', 'banner', 'badge', 'groupTitle'];
+/** Visible texts of a cut: 2D overlays (from when they appear) and pieces with lines (signs, cards). */
+function cutTexts(cut) {
+  const out = [];
+  const list = [
+    ...(cut?.overlay && typeof cut.overlay === 'object' ? [['overlay', cut.overlay]] : []),
+    ...(Array.isArray(cut?.overlays) ? cut.overlays.map((o, i) => [`overlays[${i}]`, o]) : []),
+  ].filter(([, o]) => o && typeof o === 'object');
+  for (const [where, ov] of list) {
+    const fromSec = Number.isFinite(ov.atSec) ? ov.atSec : cut.startSec;
+    const own = OVERLAY_TEXT_FIELDS.map((k) => (typeof ov[k] === 'string' ? ov[k] : '')).filter(Boolean).join(' ');
+    if (own) out.push({ where, type: ov.type || 'overlay', text: own, fromSec });
+    (Array.isArray(ov.messages) ? ov.messages : []).forEach((m, mi) => {
+      if (typeof m?.text === 'string' && m.text) {
+        out.push({ where: `${where}.messages[${mi}]`, type: ov.type || 'chat', text: m.text, fromSec: Number.isFinite(m.at) ? m.at : fromSec });
+      }
+    });
+  }
+  for (const p of cut?.pieces || []) {
+    if (Array.isArray(p?.lines) && p.lines.length) out.push({ where: `piece "${p.id}"`, type: p.kind || 'sign', text: p.lines.join(' '), fromSec: cut.startSec });
+  }
+  return out;
+}
+
+/** Words subtitled between two times (every narration and dialogue word is subtitled). */
+function spokenBetween(words, fromSec, toSec) {
+  return (words || [])
+    .filter((w) => {
+      const mid = (Number(w.s) + Number(w.e)) / 2;
+      return mid >= fromSec - 0.25 && mid <= toSec + 0.25;
+    })
+    .map((w) => w.w)
+    .join(' ');
+}
+
+const clip = (t, n = 70) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 /** Everything that makes two consecutive shots look the same. */
 export function framingSignature(cut) {
@@ -52,10 +155,10 @@ function runs(cuts, pred, min) {
 
 /**
  * @param {object[]} cuts episode_3d cuts
- * @param {{ cards?: object[] }} [o] staging cards (id, cam, angle, subject)
+ * @param {{ cards?: object[], words?: { w: string, s: number, e: number }[] }} [o] staging cards (id, cam, angle, subject) and the subtitled words
  * @returns {{ code: string, severity: 'error'|'warning', cutId: string, cause: object, detail: string, hint: string }[]}
  */
-export function auditCoverage(cuts = [], { cards = [] } = {}) {
+export function auditCoverage(cuts = [], { cards = [], words = [] } = {}) {
   const issues = [];
   const cardById = new Map((cards || []).map((c) => [c.id, c]));
 
@@ -145,6 +248,74 @@ export function auditCoverage(cuts = [], { cards = [] } = {}) {
       hint: `Frame the key reactions on faces: e.g. ${candidate.id} camera { cam: "${(candidate.actors || []).length >= 2 ? 'ots' : 'close'}", on: "${candidate.camera?.on || candidate.actors[0].id}"${(candidate.actors || []).length >= 2 ? `, over: "${candidate.actors.find((a) => a.id !== (candidate.camera?.on || candidate.actors[0].id))?.id}"` : ''} } without focus.`,
     });
   }
+  // 6. A run of shots where no face reads (object inserts, solo POV, backs to the camera).
+  const tagged = cuts.map((c) => ({ c, why: facelessReason(c) }));
+  for (const run of runs(tagged, (x) => Boolean(x.why), FACELESS_RUN_MAX + 1)) {
+    const middle = run[Math.floor(run.length / 2)].c;
+    const inCut = (middle.actors || []).map((a) => a.id);
+    const person = (middle.camera?.on && inCut.includes(middle.camera.on) ? middle.camera.on : inCut[0])
+      || run.flatMap((x) => (x.c.actors || []).map((a) => a.id))[0]
+      || null;
+    issues.push({
+      code: 'FACELESS_RUN',
+      severity: 'warning',
+      cutId: run[0].c.id,
+      cause: { cuts: run.map((x) => `${x.c.id}:${x.why}`), length: run.length },
+      detail: `${run.length} consecutive shots without a readable face (${run.map((x) => `${x.c.id} ${x.why}`).join(', ')})`,
+      hint: person
+        ? `Turn ${middle.id} into a reaction on a face: camera { cam: "close", on: "${person}" } without focus${middle.camera?.from ? ' and without camera.from' : ''}${inCut.includes(person) ? '' : ` (add "${person}" to ${middle.id}.actors)`}; keep the shots around it.`
+        : `Put a reaction shot on a face between ${run[0].c.id} and ${run[run.length - 1].c.id}, or keep at most ${FACELESS_RUN_MAX} shots without a face in a row.`,
+    });
+  }
+
+  // 7. Text on screen that repeats the subtitles at that moment, or the text of the cut before.
+  let prevTexts = [];
+  for (const cut of cuts) {
+    const texts = cutTexts(cut);
+    const seen = [...prevTexts];
+    for (const t of texts) {
+      const earlier = [...seen];
+      seen.push({ ...t, cutId: cut.id });
+      if (textTokens(t.text).length < TEXT_TOKENS_MIN) continue;
+      const spoken = spokenBetween(words, t.fromSec, cut.endSec);
+      const sim = spoken ? textSimilarity(t.text, spoken) : 0;
+      if (sim >= TEXT_SIMILARITY_MIN) {
+        const isPiece = t.where.startsWith('piece');
+        // The voice reading a written page/sign in the set is fine: the 2D overlay on top of it is
+        // the redundant one, so a piece is only reported when no overlay already is.
+        const writtenTwin = isPiece ? null : texts.find((o) => o.where.startsWith('piece') && textSimilarity(o.text, t.text) >= TEXT_SIMILARITY_MIN);
+        const overlayFlagged = isPiece && issues.some((i) => i.code === 'DUPLICATED_TEXT' && i.cutId === cut.id && !i.cause.where.startsWith('piece') && i.cause.subtitles);
+        if (!overlayFlagged) {
+          issues.push({
+            code: 'DUPLICATED_TEXT',
+            severity: 'warning',
+            cutId: cut.id,
+            cause: { where: t.where, onScreen: clip(t.text), subtitles: clip(spoken), similarity: Number(sim.toFixed(2)) },
+            detail: `${cut.id} ${t.where} shows "${clip(t.text)}" while the subtitles say "${clip(spoken)}" (${Math.round(sim * 100)} % the same words)`,
+            hint: writtenTwin
+              ? `Drop the ${t.where} text: ${writtenTwin.where} already shows these words in the set and the subtitles say them; the overlay is a third copy.`
+              : isPiece
+                ? `The voice reads ${t.where} word for word: keep it only if seeing the writing matters (then frame it close), otherwise write something the voice does not say on it.`
+                : `Keep only one: drop the ${t.where} text, or make it carry what the voice does not say (a name, a time, a number, the sender, a reaction) — the subtitles already show every spoken word.`,
+          });
+        }
+        continue;
+      }
+      // A chat that continues across cuts legitimately shows its earlier messages again.
+      const twin = earlier.find((p) => !(p.type === 'chat' && t.type === 'chat') && textSimilarity(p.text, t.text) >= TEXT_SIMILARITY_MIN);
+      if (twin) {
+        issues.push({
+          code: 'DUPLICATED_TEXT',
+          severity: 'warning',
+          cutId: cut.id,
+          cause: { where: t.where, onScreen: clip(t.text), repeats: `${twin.cutId} ${twin.where}`, previous: clip(twin.text) },
+          detail: `${cut.id} ${t.where} repeats "${clip(twin.text)}" already shown in ${twin.cutId === cut.id ? 'the same cut,' : twin.cutId} ${twin.where}`,
+          hint: `Show it once: remove the ${t.where} text in ${cut.id}, or make it say something ${twin.cutId === cut.id ? `${twin.where} does not` : `that changed since ${twin.cutId}`}.`,
+        });
+      }
+    }
+    prevTexts = texts.map((t) => ({ ...t, cutId: cut.id }));
+  }
   return issues;
 }
 
@@ -159,6 +330,10 @@ export function planCoverage(shots = []) {
   let prev = null;
   let stillRun = 0;
   let sceneIdx = 0;
+  let sceneCount = -1;
+  let facelessRun = 0;
+  let sideByPerson = new Map();
+  let sceneSide = 'right';
   for (let i = 0; i < shots.length; i++) {
     const s = shots[i];
     const card = s.card || {};
@@ -168,6 +343,12 @@ export function planCoverage(shots = []) {
     const other = people.find((p) => p !== subject) || null;
     const newScene = !prev || prev.room !== s.room;
     sceneIdx = newScene ? 0 : sceneIdx + 1;
+    if (newScene) {
+      // A new place is a new action line: the side may change from one scene to the next.
+      sceneCount++;
+      sceneSide = sceneCount % 2 === 0 ? 'right' : 'left';
+      sideByPerson = new Map();
+    }
 
     let cam;
     let why;
@@ -209,6 +390,24 @@ export function planCoverage(shots = []) {
       why = 'avoid a jump cut';
     }
 
+    // Never more than two shots in a row without a readable face.
+    if ((focusProp || (cam === 'pov' && people.length < 2)) && facelessRun >= FACELESS_RUN_MAX && people.length) {
+      focusProp = null;
+      cam = 'close';
+      over = null;
+      on = subject;
+      why = 'a face between object inserts';
+    }
+    facelessRun = focusProp || (cam === 'pov' && people.length < 2) ? facelessRun + 1 : 0;
+
+    // 180° rule within a scene: each person keeps the side given the first time the camera is on
+    // them, and the next person filmed gets the opposite one, so a shot and its reverse shot look
+    // at each other. With 2+ actors in a cut the engine's axis lock (CUT_AXIS_LOCK) still has the
+    // last word on the world side; this mainly stops singles of one person flipping around.
+    if (on && people.includes(on) && !sideByPerson.has(on)) {
+      sideByPerson.set(on, sideByPerson.size % 2 === 0 ? sceneSide : (sceneSide === 'right' ? 'left' : 'right'));
+    }
+
     let move = 'still';
     if (focusProp) move = prev?.move === 'push' ? 'still' : 'push';
     else if (newScene && (cam === 'wide' || cam === 'establishing')) move = 'pull';
@@ -226,6 +425,7 @@ export function planCoverage(shots = []) {
       ...(over ? { over } : {}),
       ...(focusProp ? { focus: { type: 'prop', id: focusProp } } : {}),
       angle: card.angle || (cam === 'establishing' ? 'high' : 'level'),
+      side: sideByPerson.get(on) || sceneSide,
       move,
       why,
       ...(Number(s.durSec) > 2.2 && people.length >= 2 && !focusProp
