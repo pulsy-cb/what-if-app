@@ -1,6 +1,7 @@
 // Render a few exact frames of one cut locally (headless Chrome + SwiftShader), to check
 // framing/contact without a Modal round-trip.
-//   node render-frames-local.mjs <slug> --cut C08 [--at 0.2,0.5,0.9] [--chrome /usr/bin/google-chrome]
+//   node render-frames-local.mjs <slug> --cut C08 [--at 0.2,0.5,0.9] [--qa] [--chrome /usr/bin/google-chrome]
+// --qa also runs the board QA of the whole episode and prints every cut's verdict and issues.
 // --at are fractions of the cut duration. PNGs go to <episode>/out/frames-<cut>-<fraction>.png
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -67,6 +68,15 @@ try {
     const held = await page.evaluate(() => window.__HELD_DRIFT__ || []).catch(() => []);
     const diagnostics = await page.evaluate(() => (window.__RUNTIME_DIAGNOSTICS__ || []).map((d) => ({ code: d.code, severity: d.severity, detail: d.detail }))).catch(() => []);
     console.log(JSON.stringify({ file, frame, cam, held, diagnostics }));
+  }
+  if (args.includes('--qa')) {
+    await page.evaluate(() => window.renderEpisodeBoard());
+    const cuts = await page.evaluate(() => (window.__QA_SUMMARY__?.cuts || []).map((c) => ({ id: c.id, ok: c.ok, issues: c.issues })));
+    const posture = await page.evaluate(() => window.__POSTURE_SUPPORT__ || []);
+    for (const c of cuts) console.log(JSON.stringify({ qa: c }));
+    console.log(JSON.stringify({ postureSupport: posture }));
+    const fgDebug = await page.evaluate((id) => (window.__FOREGROUND_DEBUG__ || []).filter((d) => d.cutId === id), cutId);
+    console.log(JSON.stringify({ foreground: fgDebug }));
   }
 } finally {
   browser?.process()?.kill();
