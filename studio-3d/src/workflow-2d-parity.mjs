@@ -3,6 +3,7 @@ import path from 'node:path';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { normalizeDialogueSpans } from './facial-driver.js';
 import { planCoverage, auditCoverage } from './shot-coverage.js';
+import { checkDirectorWardrobeWishes, checkEpisodeWardrobe, extractCastSubstitutions, STATIC_FALLBACK_CATALOG } from './vroid-wardrobe.mjs';
 
 const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
@@ -339,7 +340,7 @@ export function planEpisodeShots(epDir, args = {}) {
  * Mirrors 2D `whatif_episode_pin`: returns language/POV/gender locks, readiness flags,
  * cast metadata, and word-indexed timings per planned/authored cut.
  */
-export function buildEpisodePin(epDir, { charsDir = null } = {}) {
+export function buildEpisodePin(epDir, { charsDir = null, catalog = null } = {}) {
   const meta = readJsonSafe(path.join(epDir, 'meta.json'), {}) || {};
   const epMeta = readJsonSafe(path.join(epDir, 'episode_meta.json'), null);
   const plan = readJsonSafe(path.join(epDir, 'plan.json'), null);
@@ -360,12 +361,20 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
 
   const resolvedCast = castList.map((c) => {
     const entry = byFile.get(c.vrmFile);
+    const substitutions = extractCastSubstitutions(c, entry);
     return {
       ...c,
+      ...(substitutions.length ? { substitutions } : {}),
       resolvedOutfit: entry?.resolvedState?.outfit?.activeSlots || null,
       previewPortraitPath: entry?.previewPortraitPath || null,
     };
   });
+  const wardrobeCheck = charsDir
+    ? checkEpisodeWardrobe(epDir, {
+        charsDir,
+        catalog: catalog || { source: 'fallback', categories: STATIC_FALLBACK_CATALOG },
+      })
+    : { warnings: [] };
 
   const cardById = new Map((staging?.cards || []).map((c) => [c.id, c]));
   const cutsSource = ep?.cuts?.length ? ep.cuts : plan?.cuts || [];
@@ -412,6 +421,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
       rName,
       {
         size: rData?.size || null,
+        wallColor: rData?.shell?.wallColor || null,
         items: (rData?.items || []).map((it) => ({
           id: it.id,
           role: it.role || '',
@@ -448,6 +458,7 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     stagingCards: staging?.cards || [],
     compiledRooms: Object.keys(scenes || {}),
     cast: resolvedCast,
+    ...(wardrobeCheck.warnings.length ? { wardrobeWarnings: wardrobeCheck.warnings } : {}),
     shots,
     // Proposed coverage (staging card intent first, then editing grammar) and what already repeats.
     coverage: planCoverage(shots),
@@ -466,7 +477,13 @@ export function writeDirectorDoc(epDir, content) {
   const dest = path.join(epDir, 'DIRECTOR.md');
   fs.mkdirSync(epDir, { recursive: true });
   fs.writeFileSync(dest, text, 'utf8');
-  return { ok: true, path: dest, chars: text.trim().length };
+  const wardrobeWarnings = checkDirectorWardrobeWishes(text);
+  return {
+    ok: true,
+    path: dest,
+    chars: text.trim().length,
+    ...(wardrobeWarnings.length ? { wardrobeWarnings } : {}),
+  };
 }
 
 /**
@@ -666,7 +683,7 @@ export function isCardPropSatisfied(pid, cut, roomItems = [], card = null) {
  * catches static long cuts, monotonous acting, framing monotony, missing props,
  * missing dialogue speakers, and staging-card subject/overlay/focus parity BEFORE Modal GPU render.
  */
-export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = []) {
+export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = [], { epDir = null, charsDir = null, catalog = null } = {}) {
   const blocking = [];
   const warnings = [];
   const cuts = Array.isArray(ep?.cuts) ? ep.cuts : [];
@@ -775,6 +792,14 @@ export function auditEpisodePreRender(ep, scenes = {}, staging = null, words = [
     if (overlapping.length > 0 && !overlapping.some((c) => (c.actors || []).some((a) => a.id === sp.speaker))) {
       blocking.push(`DIALOGUE_SPEAKER_MISSING (${overlapping[0].id}): dialogueSpan speaker "${sp.speaker}" is not staged in any overlapping cut`);
     }
+  }
+
+  if (epDir && charsDir) {
+    const wardrobe = checkEpisodeWardrobe(epDir, {
+      charsDir,
+      catalog: catalog || { source: 'fallback', categories: STATIC_FALLBACK_CATALOG },
+    });
+    for (const w of wardrobe.warnings) warnings.push(`WARDROBE_CONTRAST: ${w}`);
   }
 
   return { ok: blocking.length === 0, blocking, warnings };

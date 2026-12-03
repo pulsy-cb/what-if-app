@@ -206,7 +206,7 @@ export function classifyReviewSpecialists(verdict: {
   const roles: Array<Exclude<SpecialistRole, 'showrunner' | 'supervisor'>> = [];
 
   if (
-    /\b(cloned_outfit|cloned_faces|empty_cast|unknown actor|sailor|uniform|marin|outfit|costume|tenue|habit|vêtement|vetement|visage|beard|barbe|age|âge)\b/.test(
+    /\b(cloned_outfit|cloned_faces|wardrobe_contrast|empty_cast|unknown actor|sailor|uniform|marin|outfit|costume|tenue|habit|vêtement|vetement|visage|beard|barbe|age|âge)\b/.test(
       fullText,
     ) ||
     /add .* to the cast/.test(blockingText)
@@ -286,6 +286,7 @@ export const SPECIALISTS: Record<SpecialistRole, SpecialistConfig> = {
     maxSteps: 14,
     allowedTools: [
       'studio3d_status',
+      'studio3d_wardrobe_brief',
       'studio3d_create_episode',
       'studio3d_shot_words',
       'studio3d_plan_shots',
@@ -294,16 +295,17 @@ export const SPECIALISTS: Record<SpecialistRole, SpecialistConfig> = {
       'studio3d_stage_shots',
     ],
     systemPrompt: `Tu es le SHOWRUNNER / RÉALISATEUR 3D. Ton unique mission :
-1. Créer ou vérifier l'épisode (studio3d_create_episode si besoin) et lire les timings mots (studio3d_shot_words).
+1. Créer ou vérifier l'épisode (studio3d_create_episode si besoin), lire les timings mots (studio3d_shot_words), et consulter studio3d_wardrobe_brief AVANT d'écrire les tenues dans DIRECTOR.md.
 2. Découper l'histoire sur le sens (studio3d_plan_shots, >= 12 coupes/min en 9:16, <= 3.5s/coupe), puis appeler studio3d_episode_pin.
    - IMPORTANT : utilise UNIQUEMENT les valeurs valides du moteur 3D :
      * cam : establishing | wide | medium | close | deep | ots | pov (JAMAIS "insert" : pour un insert objet/écran, mets cam: "close" et précise focusProp ou overlayType dans la fiche).
      * angle : low | level | high (JAMAIS "eye" ou "side").
      * lighting : renseigne le bon éclairage PAR SCÈNE (ex: "night" pour chambre la nuit, "interior" ou "day" pour magasin, "golden" pour salon chaleureux).
 3. Écrire DIRECTOR.md (>= 200 car.) via studio3d_write_director et les fiches visuelles détaillées via studio3d_stage_shots :
+   - TENUES RÉALISTES VROID (d'après studio3d_wardrobe_brief) : UNE SEULE couche par emplacement (JAMAIS de cardigan sur t-shirt ni de surchemise ouverte sur chemise), décris chaque costume comme une silhouette + une couleur dominante PRISES DANS LE CATALOGUE (couleurs fixes non recolorables, pas de motif/rayures/logo/imprimé inventé ; la barbe se règle côté visage face.facialHair). Choisis des couleurs de hauts CONTRASTÉES entre personnages ET contre les murs du décor (évite blanc/beige/gris partout).
    - Chaque fiche DOIT avoir un "see" concret >= 25 car. décrivant ce qu'on VOIT (pas la phrase de voix off), un "subject", "people: [{ who, does }]" avec des IDs snake_case cohérents et stables (ex: mathis, pere, mere), et les props physiques ("props: [...]") ou inserts ("overlayType" / "focusProp").
 4. Produire en réponse finale un BRIEF STRUCTURÉ pour l'équipe avec :
-   - [CAST] : chaque rôle (id exact identique aux fiches, âge exact, barbe/rides éventuelles, coupe, tenue claire).
+   - [CAST] : chaque rôle (id exact identique aux fiches, âge exact, barbe/rides éventuelles, coupe, tenue faisable du catalogue VRoid en silhouette + couleur dominante contrastée).
    - [DÉCORS & PROPS] : salles nécessaires, props 3D physiques vs écrans/UI à faire en overlay 2D (notif|chat|story|title_card|stamp|tag).
    - [SFX] : 3 à 5 moments sonores précis (ex: bip refusé, raccrochage, notification).
 N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
@@ -314,6 +316,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     maxSteps: 18,
     allowedTools: [
       'studio3d_episode_pin',
+      'studio3d_wardrobe_brief',
       'studio3d_vroid_catalog',
       'studio3d_list_characters',
       'studio3d_create_character',
@@ -322,12 +325,12 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
       'view_image',
     ],
     systemPrompt: `Tu es le DIRECTEUR CASTING & LOOKDEV 3D. Ton unique mission :
-1. Appelle studio3d_episode_pin({ slug }) si tu as besoin de revoir DIRECTOR.md ou les rôles exacts de staging_cards.json.
+1. Appelle studio3d_episode_pin({ slug }) pour revoir DIRECTOR.md, les rôles exacts de staging_cards.json et la couleur des murs (roomsSummary[].wallColor), puis appelle studio3d_wardrobe_brief (avec wish: "<tenue souhaitée>" si une tenue de DIRECTOR.md doit être traduite vers le vrai catalogue VRoid).
 2. Consulter studio3d_vroid_catalog et studio3d_list_characters pour créer ou affiner des personnages distincts via :8787 (CharacterRecipe v2).
 3. Pour tout ADULTE / PARENT : utilise OBLIGATOIREMENT schemaVersion: 2 avec face.sculpt (preset: "adult"|"mature_adult"|"elder"), face.aging (foreheadLines, nasolabialFolds, crowsFeet, browGraying), face.facialHair (pour les hommes : stubble, short_beard, mustache...) et proportions.humanProportions (70-90).
 4. Les aperçus (previewFullPath, previewFacePath) sont automatiquement joints après studio3d_create_character / studio3d_create_character_variant — pas besoin d'appeler view_image en boucle sur les mêmes fichiers. Si une tenue ou un visage ne colle pas au rôle (uniforme marin, visage trop jeune), corrige-le via create_character_variant.
-5. Aucun doublon de haut/tenue entre personnages (sauf uniforme imposé).
-6. Dès que les personnages sont satisfaisants, lie obligatoirement TOUS les rôles récurrents de l'épisode avec studio3d_update_cast({ slug, cast: [{ id, label, vrmFile }] }) en utilisant les IDs exacts de staging_cards.json.`,
+5. Contraste visuel obligatoire : aucun doublon de haut/tenue ni de famille de couleur dominante de haut entre personnages (sauf uniforme imposé), ET choisis des hauts qui contrastent avec wallColor des décors (évite blanc/beige/gris partout). Corrige tout wardrobeWarnings renvoyé par studio3d_update_cast.
+6. Dès que les personnages sont satisfaisants, lie obligatoirement TOUS les rôles récurrents de l'épisode avec studio3d_update_cast({ slug, cast: [{ id, label, vrmFile, substitutions?: ["<souhait> -> <pièce catalogue> (<raison>)"] }] }) en utilisant les IDs exacts de staging_cards.json et en déclarant dans substitutions toute adaptation au catalogue VRoid afin que le Superviseur l'accepte.`,
   },
   art_dept: {
     role: 'art_dept',
@@ -419,7 +422,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     badge: 'Superviseur',
     maxSteps: 6,
     allowedTools: ['studio3d_render_board', 'studio3d_request_review', 'studio3d_render_video', 'view_image'],
-    systemPrompt: `Tu es le SUPERVISEUR FINAL. Appelle studio3d_request_review({ slug }) puis si pass=true appelle studio3d_render_video({ slug, preview: false, frames: 0 }).`,
+    systemPrompt: `Tu es le SUPERVISEUR FINAL. Appelle studio3d_request_review({ slug }) puis si pass=true appelle studio3d_render_video({ slug, preview: false, frames: 0 }). Juge les costumes d'après ce qui est réellement faisable dans le catalogue VRoid (une seule couche par emplacement, couleurs fixes non recolorables, sans motif inventé) et respecte les substitutions déclarées dans cast[].substitutions.`,
   },
 };
 
@@ -455,6 +458,7 @@ const CACHEABLE_READS = new Set([
   'studio3d_get_kit',
   'studio3d_search_polyfork',
   'studio3d_search_polypizza',
+  'studio3d_wardrobe_brief',
   'studio3d_vroid_catalog',
   'studio3d_list_characters',
   'studio3d_list_gestures',
@@ -1021,7 +1025,7 @@ export async function runStudio3DCrew(opts: {
         : '';
       const r2 = await runSpecialist({
         spec: SPECIALISTS.casting,
-        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin pour lire DIRECTOR.md et staging_cards.json)'}${roleHint}\n\nCrée ou réutilise les personnages avec CharacterRecipe v2, vérifie les aperçus auto-joints, puis lie OBLIGATOIREMENT tous les rôles récurrents avec studio3d_update_cast({ slug: "${slug}", cast: [...] }).`,
+        brief: `Épisode "${slug}".\nBrief Showrunner :\n${showrunnerBrief || '(appelle studio3d_episode_pin pour lire DIRECTOR.md et staging_cards.json)'}${roleHint}\n\nAppelle studio3d_wardrobe_brief pour vérifier le catalogue VRoid réel, crée ou réutilise des personnages aux hauts contrastés entre eux et contre les murs (CharacterRecipe v2), vérifie les aperçus auto-joints, puis lie OBLIGATOIREMENT tous les rôles récurrents avec studio3d_update_cast({ slug: "${slug}", cast: [{ id, label, vrmFile, substitutions?: [...] }] }) en déclarant toute substitution au catalogue VRoid.`,
         deps,
         threadId,
         ctx,
@@ -1330,11 +1334,13 @@ export async function runStudio3DCrew(opts: {
     }
     prevRoundCasting = targetRoles.includes('casting');
 
-    const epMetaNow = readJsonSafe<{ cast?: Array<{ id?: string; vrmFile?: string }> } | null>(
+    const epMetaNow = readJsonSafe<{ cast?: Array<{ id?: string; vrmFile?: string; substitutions?: string[] }> } | null>(
       path.join(epDir, 'episode_meta.json'),
       null,
     );
-    const castSummary = (epMetaNow?.cast ?? []).map((c) => `${c.id} (${c.vrmFile})`).join(', ');
+    const castSummary = (epMetaNow?.cast ?? [])
+      .map((c) => `${c.id} (${c.vrmFile}${c.substitutions?.length ? `; substitutions: ${c.substitutions.join('; ')}` : ''})`)
+      .join(', ');
     const qaSummary = readJsonSafe<{ fixHints?: string[] } | null>(path.join(epDir, 'out', 'qa_summary.json'), null);
 
     let needsBoardRerender = false;
