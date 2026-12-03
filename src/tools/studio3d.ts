@@ -685,6 +685,11 @@ export const studio3dTools: Tool[] = [
                 move: { type: 'string', enum: ['push', 'pull', 'pan', 'whip', 'snap', 'still'] },
                 lensMm: { type: 'number' },
                 focus: { type: 'object', description: '{ type: "prop", id, offset? } | { type: "point", point: [x,y,z], offset? } | { type: "handover", offset? }' },
+                group: {
+                  description:
+                    'Group framing. wide/establishing/deep frame EVERY actor of the cut automatically; true forces it on medium (two-shot); an array of actor ids frames only those people; false keeps a single framing on camera.on. QA fails a group shot that cuts a head off (ACTOR_CUT_OFF).',
+                },
+                subjects: { type: 'array', items: { type: 'string' }, description: 'Explicit actor/prop ids the camera must hold together (overrides group).' },
                 beats: { type: 'array', items: { type: 'object' } },
               },
             },

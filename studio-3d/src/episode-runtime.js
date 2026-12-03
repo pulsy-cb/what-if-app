@@ -91,6 +91,7 @@ import {
   stepCriticalSpringVec3,
   sampleCatmullRomRail,
   computeMultiSubjectFraming,
+  pickGroupSubjectIds,
   clampCameraToRoom,
   avoidCameraFurnitureCollision,
   resolveAxisSafeSide,
@@ -636,10 +637,15 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
   const baseDir = fwd.clone().multiplyScalar(dist).add(right.clone().multiplyScalar(dist * lateralFrac * sideSign));
   let basePos = camRefAnchor.clone().add(baseDir).add(new THREE.Vector3(0, yOff, 0));
 
-  // Multi-subject framing when camSpec.subjects names >= 2 actors/props
-  if (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) {
+  let isGroupShot = false;
+  // Multi-subject framing: explicit camera.subjects, camera.group, or automatic on wide presets
+  const activeVisibleIds = activeSpecs
+    .map((s) => s.id)
+    .filter((id) => ACTORS[id]?.vrm?.scene && ACTORS[id].vrm.scene.visible !== false);
+  const groupIds = pickGroupSubjectIds(camSpec, preset, activeVisibleIds);
+  if (groupIds) {
     const subjEntries = [];
-    for (const sid of camSpec.subjects) {
+    for (const sid of groupIds) {
       if (ACTORS[sid]) {
         ACTORS[sid].vrm.scene.updateMatrixWorld(true);
         const h = getHeadWorld(ACTORS[sid]);
@@ -662,9 +668,12 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
         aspect: RW / RH,
         angle,
         side: sideSign < 0 ? 'left' : 'right',
+        roomData: inst?.data,
       });
       basePos.set(framed.pos[0], framed.pos[1], framed.pos[2]);
       anchor.set(framed.target[0], framed.target[1], framed.target[2]);
+      camRefAnchor.copy(anchor);
+      isGroupShot = true;
       dist = framed.dist;
       baseDir.copy(basePos).sub(anchor);
     }
@@ -711,7 +720,10 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
   const camRefArr = [camRefAnchor.x, camRefAnchor.y, camRefAnchor.z];
   let safeBase = avoidCameraFurnitureCollision([basePos.x, basePos.y, basePos.z], camRefArr, inst?.data).pos;
   const occActors = isOtsBehindOver ? otherActors.filter((a) => a.id !== otsOverId) : otherActors;
-  if (preset !== 'establishing') {
+  // A group shot already chose its angle against walls, tall furniture and bodies hiding each
+  // other (computeMultiSubjectFraming). This single-subject pass treated the other subjects as
+  // obstacles and refused any view behind camera.on, swinging zeqhrkq02lg3d C11 into the wall.
+  if (preset !== 'establishing' && !isGroupShot) {
     safeBase = avoidForegroundActorOcclusion(safeBase, camRefArr, occActors, {
       sideSign,
       roomData: inst?.data,
@@ -735,16 +747,16 @@ function resolvePresetCameraEndpoints(camSpec, inst, activeSpecs, cut = null) {
       toPos.set(safeTo[0], safeTo[1], safeTo[2]);
       toFov = fov - 5;
     } else {
-      const safeTo = computeSafePushTarget(safeBase, anchorArr, 0.24, { otherActors, roomData: inst?.data, minDist: preset === 'close' ? 0.80 : 1.15 });
+      const safeTo = computeSafePushTarget(safeBase, anchorArr, isGroupShot ? 0.08 : 0.24, { otherActors, roomData: inst?.data, minDist: preset === 'close' ? 0.80 : 1.15 });
       toPos.set(safeTo[0], safeTo[1], safeTo[2]);
-      toFov = fov - 4;
+      toFov = isGroupShot ? fov - 1 : fov - 4;
     }
   } else if (move === 'pull') {
     toPos.add(baseDir.clone().multiplyScalar(0.38));
     toFov = fov + 4;
   } else if (move === 'pan') {
     toPos.add(right.clone().multiplyScalar(0.55 * sideSign));
-  } else if (move === 'whip') {
+  } else if (move === 'whip' && !isGroupShot) {
     basePos.add(right.clone().multiplyScalar(1.10 * sideSign));
     moveCurve = 'whip';
   } else if (move === 'snap') {
@@ -2114,7 +2126,34 @@ function probeOutCanvasLighting(cut, cam) {
       diag.ok = false;
     }
   }
+  // A group shot must show every member's head. A box clipped to the frame edge still had area,
+  // so zeqhrkq02lg3d C06 (the mother reduced to one arm) passed: test the head itself.
+  const preset = camSpec.cam || camSpec.preset || cut?.cam || 'medium';
+  const groupIds = pickGroupSubjectIds(
+    camSpec,
+    preset,
+    (cut?.actors || []).map((a) => a.id).filter((id) => ACTORS[id]?.vrm?.scene?.visible !== false && ACTORS[id]),
+  ) || [];
+  const cutOff = groupIds.filter((id) => ACTORS[id] && !isHeadInFrame(ACTORS[id], cam));
+  if (cutOff.length) {
+    diag.issues.push({
+      code: 'ACTOR_CUT_OFF',
+      severity: 'error',
+      detail: `group shot (${preset}) leaves ${cutOff.map((id) => `"${id}"`).join(', ')} with the head out of frame`,
+    });
+    diag.ok = false;
+  }
   return { stats, diag };
+}
+
+function isHeadInFrame(actor, cam, margin = 0.97) {
+  actor.vrm.scene.updateMatrixWorld(true);
+  const head = getHeadWorld(actor);
+  for (const p of [head.clone().add(new THREE.Vector3(0, 0.1, 0)), head]) {
+    const ndc = p.clone().project(cam);
+    if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > margin || Math.abs(ndc.y) > margin) return false;
+  }
+  return true;
 }
 
 window.renderEpisodeBoard = function () {

@@ -70,6 +70,9 @@ export function buildQaFixHint(issue, context = {}) {
     case 'FRAMED_ACTOR_MISSING':
       hint = 'camera.on names an actor who is not visible: move the actor into the shot (pos), drop camera.focus or switch to cam "medium"/"wide" so both the actor and the object read; use cam "close" + focus only for a true object insert.';
       break;
+    case 'ACTOR_CUT_OFF':
+      hint = 'A wide/establishing/deep shot frames every actor of the cut: move the cut-off actor closer to the others (pos), set camera.group to the people who must read (e.g. ["mere","pere"]), or use camera.group: false with cam "medium" for a deliberate single.';
+      break;
     case 'HEAD_CROPPED':
       hint = 'Lower camera.lensMm (wider angle), step camera.from back, or set camera.holdBody: true to keep full headroom inside frame.';
       break;

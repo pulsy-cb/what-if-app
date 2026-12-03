@@ -188,12 +188,35 @@ function dot3(a, b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/** Presets that frame the whole group by default: a wide shot that cuts people off reads as a mistake. */
+export const GROUP_FRAMING_PRESETS = Object.freeze(['wide', 'establishing', 'deep']);
+
+/**
+ * Which subjects a preset camera must hold together, or null for a single-subject framing.
+ * Explicit camera.subjects wins; camera.group: false opts out, an array picks the people, true
+ * forces it on any preset (e.g. a medium two-shot). Wide/establishing/deep frame every active
+ * actor by default. Focus inserts and pov never group. (zeqhrkq02lg3d C01/C06/C11: wide shots
+ * centred on one actor cut the others off; camera.subjects existed but no agent ever used it.)
+ */
+export function pickGroupSubjectIds(camSpec = {}, preset = 'medium', activeIds = []) {
+  if (Array.isArray(camSpec.subjects) && camSpec.subjects.length >= 2) return camSpec.subjects;
+  if (camSpec.group === false || camSpec.focus || preset === 'pov' || preset === 'ots' || camSpec.from || camSpec.rail) return null;
+  if (Array.isArray(camSpec.group)) {
+    const ids = camSpec.group.filter((id) => activeIds.includes(id));
+    return ids.length >= 2 ? ids : null;
+  }
+  if (camSpec.group === true || GROUP_FRAMING_PRESETS.includes(preset)) {
+    return activeIds.length >= 2 ? [...activeIds] : null;
+  }
+  return null;
+}
+
 /**
  * Compute camera position & target that cleanly frames 2+ subjects inside the frustum.
  */
 export function computeMultiSubjectFraming(
   subjects = [],
-  { fovDeg = 40, aspect = 9 / 16, angle = 'level', side = 'right', margin = 0.78 } = {}
+  { fovDeg = 40, aspect = 9 / 16, angle = 'level', side = 'right', margin = 0.78, roomData = null } = {}
 ) {
   if (!subjects.length) {
     return { pos: [0, 1.45, 2.8], target: [0, 1.3, 0], dist: 2.8 };
@@ -221,38 +244,151 @@ export function computeMultiSubjectFraming(
   const n = subjects.length;
   const target = [cx / n, cy / n, cz / n];
   const fwdLen = Math.hypot(fx, fz);
-  const forward = fwdLen > 1e-4 ? [fx / fwdLen, 0, fz / fwdLen] : [0, 0, 1];
-  const right = [-forward[2], 0, forward[0]];
   const sideSign = side === 'left' ? -1 : 1;
 
-  // Camera sits roughly in front of the group (+forward) with slight side offset
-  const camDir = norm3([forward[0] + right[0] * 0.22 * sideSign, 0, forward[2] + right[2] * 0.22 * sideSign]);
-  const camRight = norm3(cross3([0, 1, 0], camDir));
-  const camUp = norm3(cross3(camDir, camRight));
+  // Two people facing each other cancel their forwards, and the old fallback (+z) could put the
+  // camera ON their line of action, one body hiding the other. When the subjects are spread out,
+  // look across the line through the two farthest of them (a real two-shot); their mean forward
+  // only picks which side of that line, and `side` breaks the tie.
+  let far = null;
+  for (let i = 0; i < subjects.length; i++) {
+    for (let j = i + 1; j < subjects.length; j++) {
+      const a = subjects[i].feet || subjects[i].head || [0, 0, 0];
+      const b = subjects[j].feet || subjects[j].head || [0, 0, 0];
+      const d = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (!far || d > far.d) far = { d, dir: [(b[0] - a[0]) / (d || 1), 0, (b[2] - a[2]) / (d || 1)] };
+    }
+  }
+  let forward;
+  let lateral;
+  if (far && far.d > 0.35) {
+    const perp = [-far.dir[2], 0, far.dir[0]];
+    const towardFaces = fwdLen > 0.3 * n ? Math.sign(perp[0] * fx + perp[2] * fz) || sideSign : sideSign;
+    forward = [perp[0] * towardFaces, 0, perp[2] * towardFaces];
+    lateral = 0.3;
+  } else {
+    forward = fwdLen > 1e-4 ? [fx / fwdLen, 0, fz / fwdLen] : [0, 0, 1];
+    lateral = 0.22;
+  }
+  const right = [-forward[2], 0, forward[0]];
 
+  // Camera sits in front of the group with a slight three-quarter offset
+  const preferred = norm3([forward[0] + right[0] * lateral * sideSign, 0, forward[2] + right[2] * lateral * sideSign]);
   const tanV = Math.tan((clamp(fovDeg, 12, 95) * DEG) / 2);
   const tanH = tanV * Math.max(0.25, aspect);
+  const centers = subjects.map((s) => s.feet || s.head || [0, 0, 0]);
 
-  let reqDist = 1.45;
-  for (const p of pts) {
-    const rel = [p[0] - target[0], p[1] - target[1], p[2] - target[2]];
-    const rx = Math.abs(dot3(rel, camRight)) + 0.28;
-    const ry = Math.abs(dot3(rel, camUp)) + 0.12;
-    const rz = dot3(rel, camDir);
-    const dH = rx / (tanH * margin);
-    const dV = ry / (tanV * margin);
-    reqDist = Math.max(reqDist, rz + Math.max(dH, dV));
+  // One candidate direction: the distance that holds every point, the room left behind the
+  // target in that direction, and whether one body hides another (too close across the frame).
+  const evaluate = (camDir) => {
+    const camRight = norm3(cross3([0, 1, 0], camDir));
+    const camUp = norm3(cross3(camDir, camRight));
+    let reqDist = 1.45;
+    for (const p of pts) {
+      const rel = [p[0] - target[0], p[1] - target[1], p[2] - target[2]];
+      const rx = Math.abs(dot3(rel, camRight)) + 0.28;
+      const ry = Math.abs(dot3(rel, camUp)) + 0.12;
+      const rz = dot3(rel, camDir);
+      reqDist = Math.max(reqDist, rz + Math.max(rx / (tanH * margin), ry / (tanV * margin)));
+    }
+    let occluded = false;
+    for (let i = 0; i < centers.length && !occluded; i++) {
+      for (let j = i + 1; j < centers.length; j++) {
+        const d = [centers[j][0] - centers[i][0], 0, centers[j][2] - centers[i][2]];
+        if (Math.abs(dot3(d, camRight)) < MIN_SCREEN_SEPARATION_M && Math.abs(dot3(d, camDir)) > 0.2) { occluded = true; break; }
+      }
+    }
+    const avail = roomRayExit(target, camDir, roomData);
+    if (!occluded && furniture.length) {
+      // A wardrobe between the camera and someone's chest hides them (zeqhrkq02lg3d C11).
+      const d = Math.min(Math.max(reqDist, 1.2), avail);
+      const eye = [target[0] + camDir[0] * d, Math.max(0.25, target[1] + 0.04), target[2] + camDir[2] * d];
+      occluded = subjects.some((sub) => {
+        const h = sub.head || [0, 1.6, 0];
+        const f = sub.feet || [h[0], 0, h[2]];
+        const chest = [h[0], f[1] + (h[1] - f[1]) * 0.7, h[2]];
+        return furniture.some((b) => segmentHitsBox(eye, chest, b));
+      });
+    }
+    return { camDir, reqDist, avail, occluded };
+  };
+  const furniture = getSolidFurnitureBoxes(roomData, 0.02).filter((b) => b.rawMaxY > 1.0);
+
+  // In 9:16 two people side by side need ~5 m of throw, more than most rooms have: a wall then
+  // cut the framing (zeqhrkq02lg3d C06/C11 pressed the camera against it). Turn around the group,
+  // like an operator would, so the bodies stagger in depth: first the nearest angle that fits
+  // without one body hiding another, else the one that comes closest.
+  // Among the angles that fit, prefer faces over backs (zeqhrkq02lg3d C11 showed two backs),
+  // then the angle nearest the asked one; past the profile costs extra (180° rule).
+  const backs = (camDir) => subjects.filter((sub) => {
+    const f = sub.forward;
+    return f && Math.hypot(f[0], f[2]) > 1e-3 && (f[0] * camDir[0] + f[2] * camDir[2]) / Math.hypot(f[0], f[2]) < -0.25;
+  }).length;
+  let best = null;
+  let bestFallback = null;
+  for (const offDeg of AZIMUTH_SEARCH_DEG) {
+    const a = offDeg * DEG;
+    const c = Math.cos(a), sn = Math.sin(a);
+    const cand = evaluate(norm3([preferred[0] * c - preferred[2] * sn, 0, preferred[0] * sn + preferred[2] * c]));
+    cand.offDeg = offDeg;
+    cand.fits = cand.reqDist <= cand.avail && !cand.occluded;
+    cand.ratio = cand.occluded ? 0 : Math.min(1, cand.avail / cand.reqDist);
+    cand.cost = backs(cand.camDir) + Math.abs(offDeg) / 60 + (Math.abs(offDeg) > 90 ? 3 : 0);
+    if (cand.fits && (!best || cand.cost < best.cost - 1e-6)) best = cand;
+    // No angle fits: the one that comes closest, a little against backs and the far side.
+    cand.fallbackScore = cand.ratio - 0.03 * cand.cost;
+    if (!bestFallback || cand.fallbackScore > bestFallback.fallbackScore + 1e-6) bestFallback = cand;
   }
+  best = best || bestFallback;
 
-  const dist = clamp(reqDist, 1.2, 6.5);
+  const dist = clamp(Math.min(best.reqDist, best.avail), 1.2, 6.5);
   const yOff = angle === 'low' ? -0.45 : angle === 'high' ? 0.72 : 0.04;
   const pos = [
-    target[0] + camDir[0] * dist,
+    target[0] + best.camDir[0] * dist,
     Math.max(0.25, target[1] + yOff),
-    target[2] + camDir[2] * dist,
+    target[2] + best.camDir[2] * dist,
   ];
 
-  return { pos, target, dist: round(dist, 3) };
+  return { pos, target, dist: round(dist, 3), fits: best.fits, azimuthOffsetDeg: best.offDeg };
+}
+
+/** Subjects closer than this across the frame overlap: the nearer one hides the other. */
+const MIN_SCREEN_SEPARATION_M = 0.42;
+/** Tried in order: the preferred side first, alternating, never past the profile (180° rule stays on the same side). */
+const AZIMUTH_SEARCH_DEG = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75,
+  // Last resort, past the profile: breaks the 180° rule, still better than an empty frame.
+  105, -105, 135, -135, 165, -165];
+
+/** Slab test: does the segment a→b cross the axis-aligned box? */
+function segmentHitsBox(a, b, box) {
+  let t0 = 0, t1 = 1;
+  for (const [k, lo, hi] of [[0, box.minX, box.maxX], [1, box.minY, box.maxY], [2, box.minZ, box.maxZ]]) {
+    const d = b[k] - a[k];
+    if (Math.abs(d) < 1e-9) {
+      if (a[k] < lo || a[k] > hi) return false;
+      continue;
+    }
+    let ta = (lo - a[k]) / d, tb = (hi - a[k]) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta);
+    t1 = Math.min(t1, tb);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** How far a camera can back away from `from` along `dir` before the room's wall (padding included). */
+export function roomRayExit(from, dir, roomData, pad = 0.22) {
+  if (!roomData || roomData.shell?.type === 'exterior') return Infinity;
+  const [W = 6, D = 5] = roomData.size || [6, 5];
+  const half = [Math.max(0.4, W * 0.5 - pad), Math.max(0.4, D * 0.5 - pad)];
+  let t = Infinity;
+  for (const [k, h] of [[0, half[0]], [2, half[1]]]) {
+    if (Math.abs(dir[k]) < 1e-6) continue;
+    const bound = dir[k] > 0 ? h : -h;
+    t = Math.min(t, (bound - from[k]) / dir[k]);
+  }
+  return Math.max(0, t);
 }
 
 /**
