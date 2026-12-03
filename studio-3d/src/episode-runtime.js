@@ -56,24 +56,74 @@ import {
   STANDARD_TIMING_WINDOW,
 } from '../vendor/kimodo-interaction.js';
 import { interactionFrameAt, continuesInteraction } from './interaction-timing.js';
+import { graspSocketFor, pointBoxDistance, heldDriftSeverity, interactionHolds } from './grasp.js';
 
 // Where a scene prop rests before anyone touches it. The interaction solver moves the very mesh it
 // is given, so the rest pose is captured the first time the mesh is seen (pieces and room refs are
 // placed from their specs at build time and are untouched until then).
 const PROP_REST = new WeakMap();
-const PROP_HALF_LENGTH = new WeakMap();
-/** Half of the longest horizontal extent of a prop, measured unrotated (cached per mesh). */
-function propHalfLength(mesh) {
-  if (!PROP_HALF_LENGTH.has(mesh)) {
+const PROP_SIZE = new WeakMap();
+/** Bounding-box extents [x, y, z] of a prop, measured unrotated (cached per mesh). */
+function propSize(mesh) {
+  if (!PROP_SIZE.has(mesh)) {
     const saved = mesh.rotation.clone();
     mesh.rotation.set(0, 0, 0);
     mesh.updateMatrixWorld(true);
     const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
     mesh.rotation.copy(saved);
     mesh.updateMatrixWorld(true);
-    PROP_HALF_LENGTH.set(mesh, Math.max(0.02, Math.max(size.x, size.z) / 2));
+    PROP_SIZE.set(mesh, [size.x, size.y, size.z]);
   }
-  return PROP_HALF_LENGTH.get(mesh);
+  return PROP_SIZE.get(mesh);
+}
+/** Half of the longest horizontal extent of a prop. */
+function propHalfLength(mesh) {
+  const [x, , z] = propSize(mesh);
+  return Math.max(0.02, Math.max(x, z) / 2);
+}
+
+/** Where the fingers actually close: thumb/index tips for a pinch, middle-finger base for a palm grip. */
+function graspPoint(actor, side, preset) {
+  const h = actor.vrm.humanoid;
+  const bone = (name) => h.getRawBoneNode?.(`${side}${name}`) || h.getNormalizedBoneNode(`${side}${name}`);
+  if (preset === 'pinch') {
+    const index = bone('IndexDistal');
+    const thumb = bone('ThumbDistal');
+    if (index && thumb) return index.getWorldPosition(new THREE.Vector3()).lerp(thumb.getWorldPosition(new THREE.Vector3()), 0.5);
+  }
+  const palm = bone('MiddleProximal') || bone('Hand');
+  return palm ? palm.getWorldPosition(new THREE.Vector3()) : null;
+}
+
+/** HELD_OBJECT_DRIFT: an object said to be in a hand must touch that hand on the final pose. */
+function auditHeldObjects(checks) {
+  window.__HELD_DRIFT__ = [];
+  for (const c of checks) {
+    if (!c.pm?.visible) continue;
+    const p = graspPoint(c.actor, c.hand, c.preset);
+    if (!p) continue;
+    c.pm.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(c.pm);
+    if (box.isEmpty()) continue;
+    const drift = pointBoxDistance([p.x, p.y, p.z], { min: box.min.toArray(), max: box.max.toArray() });
+    window.__HELD_DRIFT__.push({ actorId: c.actor.id, propId: c.propId, source: c.source, driftM: drift, grasp: p.toArray(), propCenter: box.getCenter(new THREE.Vector3()).toArray() });
+    const severity = heldDriftSeverity(drift);
+    if (!severity) continue;
+    // Still where it was set down: the hand never reached it. Elsewhere: it floats beside the hand.
+    const rest = PROP_REST.get(c.pm);
+    const missed = Boolean(rest && rest.distanceTo(c.pm.getWorldPosition(new THREE.Vector3())) < 0.03);
+    window.__RUNTIME_DIAGNOSTICS__.push({
+      code: 'HELD_OBJECT_DRIFT',
+      severity,
+      actorId: c.actor.id,
+      propId: c.propId || null,
+      driftM: Number(drift.toFixed(3)),
+      missedGrasp: missed,
+      detail: missed
+        ? `${c.actor.id}'s ${c.hand} hand never reaches "${c.propId}" (${c.source}): ${(drift * 100).toFixed(0)} cm short, the object stays where it was`
+        : `"${c.propId || 'held object'}" floats ${(drift * 100).toFixed(0)} cm from ${c.actor.id}'s ${c.hand} hand (${c.source}) instead of being held`,
+    });
+  }
 }
 function propRestPosition(mesh) {
   if (!PROP_REST.has(mesh)) {
@@ -1305,6 +1355,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
   // 5. Pose each active actor + morphology + calibrated interaction + beats + micro-motions
   const lipStats = {};
   const pendingHeldPropSyncs = [];
+  const heldChecks = [];
   const INTERACTION_ACTIONS = new Set([
     'phone', 'phone_stand', 'film_camera', 'call_ear', 'text_view',
     'drink_handle', 'carry_body', 'pick_thin_pinch', 'type_discrete_keys',
@@ -1342,6 +1393,8 @@ function evaluateEpisodeAtFrame(frameIdx) {
     const hasHeldProp = Boolean(sp.holdPropId && !INTERACTION_ACTIONS.has(action));
     let rightArmBusy = !!(sp.report || sp.heldPiece || (hasHeldProp && holdHand === 'right'));
     let leftArmBusy = !!(hasHeldProp && holdHand === 'left');
+    // Hand shape for a busy hand, from the held object's size (grasp socket); default fist grip.
+    let busyHandPreset = 'grip';
     let isSeated = false;
     let isWalking = false;
 
@@ -1571,6 +1624,12 @@ function evaluateEpisodeAtFrame(frameIdx) {
             frame,
             ...(restPos ? { restPos } : {}),
           });
+          if (resolvedProp) {
+            busyHandPreset = graspSocketFor(propSize(resolvedProp)).handPreset;
+            if (resInt?.feasible !== false && interactionHolds(frame, STANDARD_TIMING_WINDOW)) {
+              heldChecks.push({ actor, pm: resolvedProp, hand: sp.hand === 'left' ? 'left' : 'right', preset: busyHandPreset, propId: sp.holdPropId, source: intAction });
+            }
+          }
           if (resInt && resInt.feasible === false) {
             const reach = restPos ? Math.hypot(restPos.x - pos[0], restPos.z - pos[2]) : null;
             window.__RUNTIME_DIAGNOSTICS__.push({
@@ -1646,10 +1705,14 @@ function evaluateEpisodeAtFrame(frameIdx) {
       });
     }
 
+    if (hasHeldProp) {
+      const heldMesh = resolveHoldPropMesh(sp.holdPropId);
+      if (heldMesh) busyHandPreset = graspSocketFor(propSize(heldMesh)).handPreset;
+    }
     if (sp.handL) applyHandPreset(actor, 'left', sp.handL);
-    else if (leftArmBusy) applyHandPreset(actor, 'left', 'grip');
+    else if (leftArmBusy) applyHandPreset(actor, 'left', busyHandPreset);
     if (sp.handR) applyHandPreset(actor, 'right', sp.handR);
-    else if (rightArmBusy) applyHandPreset(actor, 'right', 'grip');
+    else if (rightArmBusy) applyHandPreset(actor, 'right', busyHandPreset);
 
     // Facial acting + STRICT dialogue-only lip-sync + controlled talking gestures composition
     const ft = FACIALS[actor.id];
@@ -1733,6 +1796,9 @@ function evaluateEpisodeAtFrame(frameIdx) {
         const holdOff = sp.holdOffset || [0, -0.028, 0.015];
         attachHeldPropToHand(actor, pm, holdHand, holdOff);
         pendingHeldPropSyncs.push({ kind: 'attach', actor, pm, hand: holdHand, offset: holdOff, release: sp.release || null });
+        if (!sp.release || tSec < resolveBeatTime(sp.release, cut.startSec)) {
+          heldChecks.push({ actor, pm, hand: holdHand, preset: 'grip', propId: sp.holdPropId, source: `hold ${holdPose}` });
+        }
         if (sp.release) {
           evaluatePropRelease(pm, pm.position.clone(), sp.release, tSec);
         }
@@ -1782,6 +1848,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
             const cRot = limbSpec.carryRot || grip?.rot || [0, 0, 0];
             lockPropToVrmHand(THREE, actor, cSide, propObj, { offset: cOff, rotOffset: cRot });
             pendingHeldPropSyncs.push({ kind: 'lock', actor, pm: propObj, hand: cSide, offset: cOff, rotOffset: cRot });
+            heldChecks.push({ actor, pm: propObj, hand: cSide, preset: grip?.hand === 'pinch' ? 'pinch' : 'grip', propId: limbSpec.carryProp, source: `ik.${limb}.carryProp` });
           }
         }
       }
@@ -1826,7 +1893,9 @@ function evaluateEpisodeAtFrame(frameIdx) {
       ? ((cut.pieces || []).find((piece) => piece.id === transfer.propId)?.size?.[1] / 2 || propHalfLength(handoverObject))
       : undefined;
     const startSec = resolveBeatTime(transfer, sourceCut.startSec);
-    solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], handoverObject, {
+    const handoverPreset = graspSocketFor(propSize(handoverObject)).handPreset;
+    const handoverRes = solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], handoverObject, {
+      handPreset: handoverPreset,
       gripHalfLength: gripHalfLength || undefined,
       localT: warpedElapsedSince(startSec),
       durationSec: transfer.durSec ?? sourceCut.endSec - startSec,
@@ -1835,6 +1904,9 @@ function evaluateEpisodeAtFrame(frameIdx) {
       staged: transfer.atWord !== undefined || transfer.atLocalSec !== undefined || transfer.atSec !== undefined ||
         EPISODE.cuts.some((candidate) => candidate.handover?.continueFrom === sourceCut.id),
     });
+    if (handoverRes?.owner) {
+      heldChecks.push({ actor: ACTORS[handoverRes.owner], pm: handoverObject, hand: 'right', preset: handoverPreset, propId: transfer.propId || 'envelope', source: 'handover' });
+    }
   }
   if (cut.duo && ACTORS[cut.duo.a] && ACTORS[cut.duo.b]) {
     const duoStart = resolveBeatTime(cut.duo, cut.startSec);
@@ -1937,6 +2009,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
     }
   }
   inst.scene.updateMatrixWorld(true);
+  auditHeldObjects(heldChecks);
 
   if (activeCamSpec.focus) applyFocusedCamera(activeCamSpec, resolveHoldPropMesh, handoverObject);
   return { inst, cut, tSec, lipStats, activeActors, activeCamSpec };

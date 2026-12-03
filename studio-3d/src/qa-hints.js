@@ -73,6 +73,10 @@ export function buildQaFixHint(issue, context = {}) {
     case 'GROUP_SPLIT_SUGGESTED':
       hint = 'Too many people for one 9:16 frame in this room: cover the scene instead of squeezing it. Keep this framing on the speaker and add camera.beats cuts to the others, e.g. beats: [{ atWord: 4, cut: true, cam: "medium", on: "<other>", group: false }, { atWord: 9, cut: true, cam: "close", on: "<listener>" }], or split the cut into separate shots. Alternatively bring the actors closer together (pos).';
       break;
+    case 'INTERACTION_INFEASIBLE':
+    case 'HELD_OBJECT_DRIFT':
+      hint = `The object${propRef} is not in the hand${actorRef}. If the hand never reached it, stand the actor within arm's reach (feet 0.3-0.45 m from the object, facing it) or start the cut with the object already held: action "stand" + holdPropId + holdPose "carry"/"inspect". If it floats, drop the manual ik/holdOffset and let holdPropId attach it to the palm (or ik.rightArm.carryProp with carryGrip "pinch" for thin objects, "palm" for phones and mugs).`;
+      break;
     case 'ACTOR_CUT_OFF':
       hint = 'A wide/establishing/deep shot frames every actor of the cut: move the cut-off actor closer to the others (pos), set camera.group to the people who must read (e.g. ["mere","pere"]), or use camera.group: false with cam "medium" for a deliberate single.';
       break;

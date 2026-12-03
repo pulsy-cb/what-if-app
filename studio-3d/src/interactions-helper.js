@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { aimBoneAt } from './vrm-actor.js';
+import { aimBoneAt, applyHandPreset } from './vrm-actor.js';
 import {
   BUILTIN_OBJECT_PROFILES,
   SLOP_SMARTPHONE_PROFILE,
@@ -287,6 +287,14 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
     ? new THREE.Euler(0, yaw, 0, 'YXZ')
     : new THREE.Euler(-0.22, yaw, -0.68, 'YXZ');
   const paperHalfLength = new THREE.Vector3(0, 0, opts.gripHalfLength ?? 0.14).applyEuler(paperRotation);
+  // Close the fingers on the object before reaching: the grip point (thumb/index tips) moves when
+  // the hand closes, so it must be shaped first. The hand that holds it closes with the object's
+  // socket; the other one opens into a pinch, ready to take it.
+  const holdPreset = opts.handPreset || 'pinch';
+  if (opts.handPreset) {
+    applyHandPreset(donor, 'right', u < 0.55 ? holdPreset : 'palm');
+    applyHandPreset(receiver, 'right', u > 0.45 ? holdPreset : (u > 0.2 ? 'pinch' : 'relaxed'));
+  }
   if (opts.staged) {
     const donorCarry = donor.vrm.scene.localToWorld(new THREE.Vector3(-0.21, 0.94, 0.24));
     const receiverRest = receiver.vrm.scene.localToWorld(new THREE.Vector3(-0.19, 0.74, 0.12));
@@ -335,7 +343,8 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
       mesh.rotation.set(0.12, 0, 0);
     }
   }
-  return { feasible: true, state: opts.staged || res?.feasible ? 'calibrated_handover' : 'fallback_handover' };
+  const owner = u < 0.5 ? donor : receiver;
+  return { feasible: true, state: opts.staged || res?.feasible ? 'calibrated_handover' : 'fallback_handover', owner: owner.id };
 }
 
 /**

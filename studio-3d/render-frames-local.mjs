@@ -64,7 +64,8 @@ try {
     const file = path.join(outDir, `frames-${cutId}-${f}.jpg`);
     await fs.writeFile(file, Buffer.from(jpeg.split(',')[1], 'base64'));
     const cam = await page.evaluate(() => window.__LAST_CAM__ || null).catch(() => null);
-    console.log(JSON.stringify({ file, frame, cam }));
+    const held = await page.evaluate(() => window.__HELD_DRIFT__ || []).catch(() => []);
+    console.log(JSON.stringify({ file, frame, cam, held }));
   }
 } finally {
   browser?.process()?.kill();
