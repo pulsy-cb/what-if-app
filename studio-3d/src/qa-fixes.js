@@ -197,6 +197,30 @@ const FIXES = {
     const factor = r2(clamp(15 / Math.max(1, m.clippedPct), 0.3, 0.9));
     return { text: `${Math.round(m.clippedPct)} % of pixels clipped: scale cut.lights intensities by ×${factor} or pick a softer cut.lighting`, edits: [] };
   },
+  MONOCHROME_FRAME(m, c) {
+    if (!finite(m.satMean)) return null;
+    const roomRef = c?.current?.room ? ` on room "${c.current.room}"` : '';
+    const lookCur = c?.current?.look;
+    const lookEdit = lookCur && lookCur !== 'vibrant' && lookCur !== 'drama'
+      ? [{ path: 'look', from: lookCur, to: 'vibrant' }]
+      : [];
+    return {
+      text: `frame saturation is flat (satMean=${r2(m.satMean)}, satP90=${r2(m.satP90 ?? 0)}, hueDiversity=${r2(m.hueDiversity ?? 0)}): assign a distinct room.palette${roomRef} (e.g. "petrol_ochre", "nordic_slate", "mediterranean_terracotta")${lookEdit.length ? ` or switch cut.look "${lookCur}" → "vibrant"` : ''}`,
+      edits: lookEdit,
+    };
+  },
+  LOW_COLOR_SATURATION(m, c) {
+    return FIXES.MONOCHROME_FRAME(m, c);
+  },
+  SUBJECT_BG_BLEND(m, c) {
+    if (!finite(m.subjectBgLumaDelta, m.subjectBgChromaDelta)) return null;
+    const who = c?.actorId || 'the subject';
+    const roomRef = c?.current?.room ? ` of "${c.current.room}"` : '';
+    return {
+      text: `${who} blends into the background (lumaDelta=${r2(m.subjectBgLumaDelta)}, chromaDelta=${r2(m.subjectBgChromaDelta)}): switch the room palette/wallColor${roomRef} to contrast with ${who}'s outfit, or add a contrasting rim light in cut.lights`,
+      edits: [],
+    };
+  },
   FOOT_FLOATING(m, c) {
     const pos = c?.current;
     if (!Array.isArray(pos) || !finite(m.gapM)) return null;

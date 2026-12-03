@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { LOOK_GRADE_MAP, resolveLookGrade } from './color-grade.js';
 
 /**
  * Smooths low-poly curved surfaces (< 52 deg) while keeping crisp 90-deg edges,
@@ -684,11 +685,13 @@ export function createOutlineComposer(rw, rh, renderer = null) {
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
 
-  const LOOK_MAP = { vibrant: 0, drama: 1, memory: 2, tension: 3, revelation: 4, nightmare: 5, rewind: 6 };
-
   return {
     render(renderer, scene, camera, thickness = 1.85, celStrength = 0.16, opts = {}) {
-      if (thickness <= 0.01 && celStrength <= 0.001 && !(opts?.dofStrength > 0) && !opts?.look) {
+      const resolvedLook = resolveLookGrade(opts?.look ?? opts?.grade) || 'vibrant';
+      const lookModeId = LOOK_GRADE_MAP[resolvedLook] ?? 0;
+      postMat.uniforms.uLookMode.value = lookModeId;
+
+      if (thickness <= 0.01 && celStrength <= 0.001 && !(opts?.dofStrength > 0) && lookModeId === 0) {
         renderer.setRenderTarget(null);
         renderer.render(scene, camera);
         return;
@@ -697,7 +700,6 @@ export function createOutlineComposer(rw, rh, renderer = null) {
       postMat.uniforms.uCelStrength.value = celStrength;
       postMat.uniforms.uDofStrength.value = opts?.dofStrength ?? 0.0;
       postMat.uniforms.uFocusDepth.value = opts?.focusDepth ?? 0.92;
-      postMat.uniforms.uLookMode.value = LOOK_MAP[opts?.look] ?? 0;
 
       renderer.setRenderTarget(colorRT);
       renderer.clear(true, true, true);

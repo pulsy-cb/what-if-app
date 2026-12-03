@@ -1,4 +1,13 @@
 // Pure Cinema Lighting Presets, Moving Sun/Moon, Atmospheric Fog & Deterministic Practical Flicker (browser/Node-safe)
+export {
+  LOOK_GRADES,
+  LOOK_GRADE_NAMES,
+  LOOK_GRADE_MAP,
+  isValidLookGrade,
+  isLowSaturationLook,
+  resolveLookGrade,
+  resolveCutLook,
+} from './color-grade.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;

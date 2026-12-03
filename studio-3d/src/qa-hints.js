@@ -134,6 +134,16 @@ export function buildQaFixHint(issue, context = {}) {
     case 'LIGHTING_WARN':
       hint = 'Add a contrasting rim or key light in cut.lights aimed at the subject, or shift the camera angle against a darker/lighter background wall.';
       break;
+    case 'MONOCHROME_FRAME':
+    case 'LOW_COLOR_SATURATION':
+      hint = 'Give the room a richer location palette (room.palette: e.g. "nordic_slate", "petrol_ochre", "mediterranean_terracotta", "bistro_forest") or wallColor/accentColor, or switch cut.look ("vibrant" | "drama" | "revelation") to eliminate flat washed-out beige/grey frames.';
+      break;
+    case 'SUBJECT_BG_BLEND':
+      hint = `Subject${actorRef} blends into the wall/background: change the room palette/wallColor (or frame against the accentWall), adjust the character's outfit contrast, or add a warm/cool rim light in cut.lights.`;
+      break;
+    case 'FLAT_COLOR_GRADING':
+      hint = 'Vary cut.look across narrative beats ("tension" on counter-examples/conflict, "memory" on flashbacks, "drama" on emotional peaks, "revelation" on payoffs) instead of keeping every cut in one flat look.';
+      break;
     case 'IK_REACH_GAP':
       hint = `Move the actor${actorRef} closer to the IK target (<= 0.65m) or place the graspable prop nearer the table edge in interactions.graspables.`;
       break;

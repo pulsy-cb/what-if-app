@@ -411,13 +411,13 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_list_rooms',
-    'List all ready-to-use audited 3D rooms in data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + custom rooms).',
+    'List all ready-to-use audited 3D rooms in data/rooms-3d/ (classroom, bedroom, living_room, office, corridor, cafe, street + custom rooms) AND all curated location colour palettes (room.palette).',
     { type: 'object', properties: {}, additionalProperties: false },
     { timeoutMs: 30_000, mutating: false },
   ),
   makeTool(
     'studio3d_save_room',
-    'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions), and save a custom room recipe into data/rooms-3d/<name>.json. Every item needs a unique id and an asset, and exactly one placement mode (againstWall | nextTo | inFrontOf | onSurfaceOf | free x/z); rotY is in radians. Start from studio3d_list_rooms / studio3d_get_kit recipes rather than from scratch.',
+    'Validate, auto-download any new Polyfork .mjs assets, audit (0 collisions), and save a custom room recipe into data/rooms-3d/<name>.json. Supports room.palette (named preset from studio3d_list_rooms or { wallColor, floorColor, accentColor, fabricColor, trimColor }). Every item needs a unique id and an asset, and exactly one placement mode (againstWall | nextTo | inFrontOf | onSurfaceOf | free x/z); rotY is in radians. Start from studio3d_list_rooms / studio3d_get_kit recipes rather than from scratch.',
     {
       type: 'object',
       properties: {
@@ -573,7 +573,7 @@ export const studio3dTools: Tool[] = [
         title: { type: 'string', description: 'Optional episode title.' },
         cast: { type: 'array', description: 'Optional cast list [{ id, label, vrmFile }].', items: { type: 'object' } },
         dialogueSpans: { type: 'array', description: 'Optional dialogue spans [{ speaker, startWord, endWord }].', items: { type: 'object' } },
-        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle?: "low"|"level"|"high", side?, move?, look?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
+        shots: { type: 'array', description: 'Array of planned cuts: [{ id?, fromWord, room?, cam?: "establishing"|"wide"|"medium"|"close"|"deep"|"ots"|"pov", angle?: "low"|"level"|"high", side?, move?, look?: "vibrant"|"drama"|"memory"|"tension"|"revelation"|"nightmare"|"rewind", grade?, lighting?, foreground?, vfx?, label? }].', items: { type: 'object' } },
         roomInteractions: { type: 'object', description: 'Optional per-room interaction contracts ({ [roomName]: { walkCorridors, handovers, graspables, seating, cameraZones } }).' },
         append: { type: 'boolean', description: 'Append window to existing plan.json.' },
         finalize: { type: 'boolean', description: 'Assemble episode_3d.json immediately (default true).' },
@@ -698,6 +698,8 @@ export const studio3dTools: Tool[] = [
           properties: {
             room: { type: 'string' },
             lighting: { type: 'string', enum: ['day', 'afternoon', 'overcast', 'golden', 'dusk', 'night', 'interior', 'stage', 'storm'] },
+            look: { type: 'string', enum: ['vibrant', 'drama', 'memory', 'tension', 'revelation', 'nightmare', 'rewind'], description: 'Per-cut colour grade overriding episode default (vibrant | drama | memory | tension | revelation | nightmare | rewind).' },
+            grade: { type: 'string', enum: ['vibrant', 'drama', 'memory', 'tension', 'revelation', 'nightmare', 'rewind'], description: 'Alias of cut.look for per-cut colour grading.' },
             subject: { type: 'string' },
             requiredProps: { type: 'array', items: { type: 'string' } },
             camera: {
@@ -822,12 +824,12 @@ export const studio3dTools: Tool[] = [
   ),
   makeTool(
     'studio3d_write_episode',
-    'Validate and save a complete episode_3d.json (also syncs modular shots/*.json and episode_meta.json).',
+    'Validate and save a complete episode_3d.json (also syncs modular shots/*.json and episode_meta.json). Episode default look and per-cut cut.look/cut.grade accept: vibrant | drama | memory | tension | revelation | nightmare | rewind.',
     {
       type: 'object',
       properties: {
         slug: { type: 'string', description: 'Episode slug.' },
-        episode: { type: 'object', description: 'Complete declarative episode_3d.json object.' },
+        episode: { type: 'object', description: 'Complete declarative episode_3d.json object (supports episode.look and per-cut cut.look / cut.grade).' },
       },
       required: ['slug', 'episode'],
       additionalProperties: false,

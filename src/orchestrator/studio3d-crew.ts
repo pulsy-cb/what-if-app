@@ -214,7 +214,7 @@ export function classifyReviewSpecialists(verdict: {
     roles.push('casting');
   }
   if (
-    /\b(missing_required_prop|missing_prop_asset|unknown room|terminal|groceries|courses|checkout|caisse|belt|tapis|furniture|meuble)\b/.test(
+    /\b(missing_required_prop|missing_prop_asset|unknown room|terminal|groceries|courses|checkout|caisse|belt|tapis|furniture|meuble|palette|monochrome_frame|subject_bg_blend)\b/.test(
       fullText,
     ) ||
     /missing .* prop|looks like a caf|décor|decor\b/.test(fullText)
@@ -223,7 +223,7 @@ export function classifyReviewSpecialists(verdict: {
   }
   if (
     /\bc\d{2}\b/.test(fullText) ||
-    /\b(static_long_cut|monotonous_acting|sightline_blocked|subject_occluded|head_occluded|actor_prop_penetration|axis_jump_180|duplicate_framing|subject_at_edge|camera|framing|cadrage|insert|chat|terminal|badge|groceries|courses|frame|shot|absent)\b/.test(
+    /\b(static_long_cut|monotonous_acting|sightline_blocked|subject_occluded|head_occluded|actor_prop_penetration|axis_jump_180|duplicate_framing|subject_at_edge|camera|framing|cadrage|insert|chat|terminal|badge|groceries|courses|frame|shot|absent|color_warn|low_color_saturation|flat_color_grading|étalonnage|etalonnage)\b/.test(
       fullText,
     )
   ) {
@@ -352,6 +352,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
     systemPrompt: `Tu es le CHEF DÉCORATEUR (ART DEPT 3D & INSERTS 2D). Ton unique mission :
 1. Appelle d'abord studio3d_episode_pin({ slug }) pour lire DIRECTOR.md et staging_cards.json (tous les lieux, props physiques et inserts attendus).
 2. Choisis/adapte les salles (studio3d_list_rooms, studio3d_list_kits / get_kit). Si un lieu du récit a besoin d'un habillage spécifique absent du preset (ex: caisse de magasin discount avec terminal/tapis, bureau de streamer avec micro/écran), modifie ou crée la salle avec studio3d_save_room, puis compile impérativement les décors avec studio3d_compile_rooms.
+   - PALETTE COULEUR PAR LIEU : évite les décors beige-sur-marron génériques ! Assigne une palette délibérée et adaptée à l'histoire à chaque lieu via recipe.palette (ou { preset: "<preset>", palette: "<nom>" } dans studio3d_compile_rooms). Choisis parmi les palettes listées par studio3d_list_rooms ("mediterranean_terracotta", "nordic_slate", "sage_walnut", "petrol_ochre", "burgundy_charcoal", "lavender_cream", "urban_concrete_mustard", "coastal_indigo", "bistro_forest", "sunrise_apricot") ou un objet explicite { wallColor, floorColor, accentColor, fabricColor, trimColor } qui teinte murs, sol et tissus/canapés/tapis tout en créant un contraste franc avec les tenues du cast (évite MONOCHROME_FRAME et SUBJECT_BG_BLEND).
 3. Pour chaque prop physique cité dans DIRECTOR.md / staging_cards (terminal de paiement, sac/articles de courses, etc.), vérifie studio3d_list_props, puis Polyfork (studio3d_search_polyfork) et Poly Pizza (studio3d_search_polypizza → studio3d_get_polypizza : modèle low-poly CC0/CC-BY téléchargé et mesuré, à recommander au Chef Opérateur sous forme de pièce { kind: "glb", model, height }) ; ne crée un prop propre qu'en dernier recours (studio3d_preview_prop + view_image sur l'aperçu, puis studio3d_save_prop) avec ses dimensions et nom exact.
    GRAMMAIRE DES SALLES (studio3d_save_room) — chaque item = { id unique, asset, role?, + UN SEUL mode de placement } :
      * againstWall: "north"|"south"|"east"|"west" (+ align, offset, margin, mountY pour les fixations murales)
@@ -399,6 +400,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
      * Donner un objet à quelqu'un (téléphone confisqué, lettre tendue) : cut.handover = { donor: "<id>", receiver: "<id>", propId: "<piece>", atWord: <index du mot> } — n'imite JAMAIS un passage avec deux ik.rightArm vers le même point. Cadre-le avec camera.focus: { type: "handover" }.
      * Contact main→objet exact (ex: carte sur terminal) : utilise ik: { rightArm: { target: "<propId>", carryProp: "<heldPropId>", carryGrip: "pinch" } } (pinch = carte/ticket/clé/billet ; palm = téléphone/tasse/bouteille ; ne devine JAMAIS carryOffset/carryRot), dimensionne l'objet à l'échelle réelle (carte bancaire = 0.086 × 0.054 m), cadre la main ET l'objet cible ensemble (camera.focus sur la cible, cam "close"), et retarde l'overlay de réaction avec atSec après le contact.
    - Objet d'histoire absent de la bibliothèque (tasse précise, lettre, jouet, lampe…) : AVANT de bricoler une prop_recipe, cherche dans Poly Pizza : studio3d_search_polypizza({ query: "<mot anglais>" }) puis studio3d_get_polypizza({ id }) sur le meilleur candidat (il télécharge, mesure et te donne la pièce prête). Pièce : { id, kind: "glb", model: "<id>", height: <taille réelle en mètres> (ou length), pos: [x, <y de la surface>, z], yaw? } — les modèles ont des unités arbitraires, donne TOUJOURS la taille réelle (tasse 0.10, téléphone 0.15, chaise 0.9). Un glb peut être saisi comme n'importe quelle pièce (holdPropId).
+   - Étalonnage / look PAR PLAN (cut.look ou alias cut.grade) : ne laisse pas tout l'épisode dans un seul look plat ! Utilise les 7 étalonnages réels du moteur selon les temps narratifs : "vibrant" (défaut lumineux), "tension" (contre-exemples "À éviter", conflit, suspense), "memory" (flashbacks, souvenirs, "avant"), "drama" (pics émotionnels, confrontations), "revelation" (solutions, déclics, payoffs), "nightmare" (angoisse/cauchemar), "rewind" (récap/retour). Chaque coupe s'étalonne indépendamment sans contaminer la suivante ; corrige tout avertissement QA couleur (MONOCHROME_FRAME, LOW_COLOR_SATURATION, SUBJECT_BG_BLEND) via cut.look, l'angle contre le mur d'accent ou un rim light coloré dans cut.lights.
    - pieces : [{ id, kind: "recipe", preset: "<nom>", pos: [x, y, z], yaw?: 0 }] (JAMAIS "position" !). Place les props sur les vraies surfaces (ex: pos du counter [x, topY, z]) et cadre-les avec camera.focus: { type: "prop", id } ou caméra proche. Pour afficher du texte lisible sur un écran 3D (laptop/moniteur), ajoute une piece { id, kind: "sign", size: [w, h], pos, yaw, color: "#dbeafe", lines: ["EN DIRECT", "..."] }.
    - overlay : OBLIGATOIREMENT typé ({ type: "notif", header, title, subtitle, badge } | { type: "chat", groupTitle, members, messages: [{ at, sender, text, tone }] } | { type: "stamp", text, sub, tone } | { type: "tag", text, sub, mark } | { type: "title_card", title, subtitle }). Un objet { text } nu sans "type" est refusé !
    - dialogueSpans : [{ speaker: "<actorId>", startWord, endWord }] UNIQUEMENT sur les répliques parlées explicites (JAMAIS "actor", toujours "speaker" ; 0 lip-sync sur la voix off).
