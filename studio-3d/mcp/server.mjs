@@ -26,6 +26,7 @@ import { checkRoomRecipe, formatRoomRecipeIssues } from '../src/room-recipe-chec
 import { applyVisionPersistence } from '../src/vision-persistence.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
+import { auditCoverage } from '../src/shot-coverage.js';
 import { getGesturePolicy } from '../src/vrma-gestures.js';
 import { normalizeDialogueSpans } from '../src/facial-driver.js';
 import { createRenderSnapshot, episodeRenderFiles, hashRenderFiles } from '../episode-assets.mjs';
@@ -1835,6 +1836,16 @@ async function handleTool(name, args = {}, requestId) {
       if (mix?.out) fs.copyFileSync(mix.out, reviewedAudio);
       else fs.rmSync(reviewedAudio, { force: true });
       if (mix) qa.audioMix = { ...mix, out: reviewedAudio };
+      // Coverage audit (spec-only): jump cuts, ignored staging-card framings, runs of fixed cameras.
+      const coverageEp = readJsonSafe(path.join(epDir, 'episode_3d.json'), null);
+      const coverageCards = readJsonSafe(path.join(epDir, 'staging_cards.json'), null)?.cards || [];
+      qa.coverage = auditCoverage(coverageEp?.cuts || [], { cards: coverageCards });
+      const coverageHint = (i) => `[${i.cutId}] ${i.code}: ${i.detail}. ${i.hint}`;
+      qa.fixHints = [
+        ...qa.coverage.filter((i) => i.severity === 'error').map(coverageHint),
+        ...(qa.fixHints || []),
+        ...qa.coverage.filter((i) => i.severity !== 'error').map(coverageHint),
+      ];
       fs.writeFileSync(path.join(out, 'qa_summary.json'), JSON.stringify(qa, null, 2));
       return {
         ok: true,
@@ -2095,6 +2106,11 @@ async function handleTool(name, args = {}, requestId) {
     }
     if (totalActorSlots >= 4 && flatFrontYawSlots / totalActorSlots > 0.60) {
       warnings.push(`FLAT_FRONT_YAW: ${flatFrontYawSlots}/${totalActorSlots} actor slots (>60%) stand straight front-facing (yaw~0) — use 3/4 or faceActor`);
+    }
+
+    // Shot coverage: a jump cut blocks, the rest of the repetition is reported with the fix.
+    for (const issue of auditCoverage(cuts, { cards: staging?.cards || [] })) {
+      (issue.severity === 'error' ? blocking : warnings).push(`${issue.code} (${issue.cutId}): ${issue.detail} — ${issue.hint}`);
     }
 
     // Episode-wide framing variety check (catches e.g. 9/13 establishing overuse)

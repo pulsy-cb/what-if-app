@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { normalizeDialogueSpans } from './facial-driver.js';
+import { planCoverage, auditCoverage } from './shot-coverage.js';
 
 const VALID_CAMS = new Set(['establishing', 'wide', 'medium', 'close', 'deep', 'ots', 'pov']);
 const VALID_ANGLES = new Set(['low', 'level', 'high']);
@@ -393,6 +394,8 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
             card: {
               see: card.see,
               subject: card.subject,
+              cam: card.cam,
+              angle: card.angle,
               people: card.people,
               props: card.props,
               overlayType: card.overlayType,
@@ -446,6 +449,9 @@ export function buildEpisodePin(epDir, { charsDir = null } = {}) {
     compiledRooms: Object.keys(scenes || {}),
     cast: resolvedCast,
     shots,
+    // Proposed coverage (staging card intent first, then editing grammar) and what already repeats.
+    coverage: planCoverage(shots),
+    coverageIssues: ep?.cuts?.length ? auditCoverage(ep.cuts, { cards: staging?.cards || [] }) : [],
   };
 }
 
