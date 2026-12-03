@@ -396,6 +396,7 @@ export const studio3dTools: Tool[] = [
       type: 'object',
       properties: {
         recipe: ROOM_RECIPE_SCHEMA,
+        overwrite: { type: 'boolean', description: 'Replace an existing custom room of the same name (previous version is backed up). Built-in presets can never be overwritten.' },
       },
       required: ['recipe'],
       additionalProperties: false,

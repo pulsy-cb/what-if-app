@@ -312,6 +312,7 @@ N'édite PAS les coupes et ne crée PAS les personnages toi-même.`,
      * Il n'existe PAS de clé pos / center / position / at pour les items de salle. rotY est en RADIANS (1.5708 = 90°).
      * Les références (nextTo/inFrontOf/onSurfaceOf) doivent pointer vers un item placé AVANT dans items[].
      * Pars d'une recette existante (studio3d_get_kit ou studio3d_list_rooms) plutôt que d'une salle vide.
+     * Les presets intégrés (bedroom, corridor, cafe…) sont en LECTURE SEULE : pour les adapter, sauvegarde sous un NOUVEAU nom. Ne réutilise que les salles marquées usable: true dans studio3d_list_rooms. Ne sauvegarde jamais une salle de test : minimum 3 objets placés.
    GRAMMAIRE DES PROPS (preview_prop / save_prop) — parts: [{ shape, size: [x, y, z] en mètres, pos, rot en DEGRÉS, color "#rrggbb" }]. Pas de radius / height / scale : une sphère de rayon r = size [2r, 2r, 2r].
 4. RÈGLE D'OR : ne bricole JAMAIS un écran, un chat, une notif ou un texte en 3 cubes prop_recipe ! Pour tout écran/chat/badge/texte lisible, recommande explicitement un overlay 2D typé (overlay: { type: "notif"|"chat"|"story"|"title_card"|"stamp"|"tag", ... }).
 5. Termine en résumant : salles compilées + IDs d'ancres/sièges/items + props validés + specs d'overlays 2D pour le Chef Opérateur.`,

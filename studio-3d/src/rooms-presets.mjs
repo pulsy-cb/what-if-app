@@ -188,19 +188,51 @@ export const ROOM_PRESETS = {
   street: STREET_RECIPE,
 };
 
+/** Minimum number of placed items for a room to be saved/reused as a set. */
+export const MIN_ROOM_ITEMS = 3;
+
+export function isPresetRoom(name) {
+  return Object.hasOwn(ROOM_PRESETS, String(name || ''));
+}
+
+/**
+ * Seed the shared library and REPAIR built-in presets. Presets are owned by this
+ * file: agents used to overwrite them through studio3d_save_room (bedroom went from
+ * 16 items to 2, corridor from 8 to 0) and every later episode inherited an empty
+ * set. A preset file that differs from the code is moved to .backup/ and rewritten.
+ * Returns the names of repaired presets.
+ */
 export function seedRoomsLibrary(roomsLibDir) {
   fs.mkdirSync(roomsLibDir, { recursive: true });
+  const repaired = [];
   for (const [name, recipe] of Object.entries(ROOM_PRESETS)) {
     const fp = path.join(roomsLibDir, `${name}.json`);
+    const canonical = JSON.stringify(recipe, null, 2);
     if (!fs.existsSync(fp)) {
-      fs.writeFileSync(fp, JSON.stringify(recipe, null, 2), 'utf8');
+      fs.writeFileSync(fp, canonical, 'utf8');
+      continue;
     }
+    let current = null;
+    try {
+      current = JSON.stringify(JSON.parse(fs.readFileSync(fp, 'utf8')), null, 2);
+    } catch {
+      /* unreadable → repair */
+    }
+    if (current === canonical) continue;
+    const backupDir = path.join(roomsLibDir, '.backup');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.copyFileSync(fp, path.join(backupDir, `${name}.${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
+    fs.writeFileSync(fp, canonical, 'utf8');
+    repaired.push(name);
   }
+  return repaired;
 }
 
 export function loadRoomRecipe(nameOrObj, roomsLibDir) {
   if (nameOrObj && typeof nameOrObj === 'object') return nameOrObj;
   const name = String(nameOrObj || '').trim();
+  // Built-in presets always come from code, never from a (possibly corrupted) file.
+  if (ROOM_PRESETS[name]) return ROOM_PRESETS[name];
   if (roomsLibDir) {
     const fp = path.join(roomsLibDir, `${name}.json`);
     if (fs.existsSync(fp)) return JSON.parse(fs.readFileSync(fp, 'utf8'));

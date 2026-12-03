@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { searchPolyforkLive, listPolyforkKits, getPolyforkKit } from '../src/polyfork-registry.mjs';
-import { seedRoomsLibrary, loadRoomRecipe } from '../src/rooms-presets.mjs';
+import { seedRoomsLibrary, loadRoomRecipe, isPresetRoom, MIN_ROOM_ITEMS } from '../src/rooms-presets.mjs';
 import { buildEpisode } from '../build-episode.mjs';
 import { validateEpisodeTimeline } from '../validate-episode.mjs';
 import { planEpisodeShots, buildEpisodePin, writeDirectorDoc, editEpisodeShot, undoEpisodeEdit, auditEpisodePreRender, isCardPropSatisfied } from '../src/workflow-2d-parity.mjs';
@@ -271,6 +271,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         recipe: ROOM_RECIPE_SCHEMA,
+        overwrite: { type: 'boolean', description: 'Replace an existing custom room of the same name (previous version is backed up). Built-in presets can never be overwritten.' },
       },
       required: ['recipe'],
       additionalProperties: false,
@@ -771,19 +772,34 @@ async function handleTool(name, args = {}, requestId) {
   }
 
   if (name === 'studio3d_list_rooms') {
-    seedRoomsLibrary(ROOMS_LIB_DIR);
+    const repairedPresets = seedRoomsLibrary(ROOMS_LIB_DIR);
     const files = fs.readdirSync(ROOMS_LIB_DIR).filter((f) => f.endsWith('.json')).sort();
     const rooms = files.map((f) => {
       const r = readJsonSafe(path.join(ROOMS_LIB_DIR, f), {});
+      const roomName = r.name || f.replace(/\.json$/, '');
+      const itemCount = (r.items || []).length;
+      const issues = checkRoomRecipe(r);
+      if (itemCount < MIN_ROOM_ITEMS) issues.push(`only ${itemCount} item(s) — not a usable set`);
       return {
-        name: r.name || f.replace(/\.json$/, ''),
+        name: roomName,
+        builtin: isPresetRoom(roomName),
+        usable: issues.length === 0,
+        ...(issues.length ? { issues: issues.slice(0, 4) } : {}),
         type: r.shell?.type || 'interior',
         size: r.size || null,
-        itemCount: (r.items || []).length,
+        itemCount,
         description: r.description || '',
       };
     });
-    return { ok: true, roomsLibDir: ROOMS_LIB_DIR, count: rooms.length, rooms };
+    rooms.sort((a, b) => Number(b.usable) - Number(a.usable) || a.name.localeCompare(b.name));
+    return {
+      ok: true,
+      roomsLibDir: ROOMS_LIB_DIR,
+      count: rooms.length,
+      note: 'Only reuse rooms with usable: true. Built-in presets are read-only: adapt one by saving it under a NEW name.',
+      ...(repairedPresets.length ? { repairedPresets } : {}),
+      rooms,
+    };
   }
 
   if (name === 'studio3d_save_room') {
@@ -791,19 +807,40 @@ async function handleTool(name, args = {}, requestId) {
     if (!recipe || typeof recipe !== 'object' || !CLEAN_SLUG_RE.test(String(recipe.name || ''))) {
       throw new Error('recipe.name must be a valid lowercase slug');
     }
+    if (isPresetRoom(recipe.name)) {
+      throw new Error(`"${recipe.name}" is a read-only built-in preset. Save your adapted version under a new name (e.g. "${recipe.name}_<episode>") and use that name in plan.json.`);
+    }
     const recipeIssues = checkRoomRecipe(recipe);
+    const itemCount = Array.isArray(recipe.items) ? recipe.items.length : 0;
+    if (itemCount < MIN_ROOM_ITEMS) {
+      recipeIssues.push(`only ${itemCount} item(s): a reusable set needs at least ${MIN_ROOM_ITEMS} placed objects — start from studio3d_get_kit or a usable studio3d_list_rooms recipe instead of probing with a near-empty room`);
+    }
     if (recipeIssues.length) throw new Error(formatRoomRecipeIssues(recipe.name, recipeIssues));
-    const tmpDir = path.join(EPISODES_DIR, `_validate_${recipe.name}`);
-    fs.mkdirSync(tmpDir, { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
-    const { stdout } = await execFileAsync(
-      'node',
-      [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', tmpDir, '--frames', '10'],
-      { cwd: STUDIO_DIR, timeout: 120000 }
-    );
-    const compiled = JSON.parse(stdout.trim());
     fs.mkdirSync(ROOMS_LIB_DIR, { recursive: true });
     const dest = path.join(ROOMS_LIB_DIR, `${recipe.name}.json`);
+    const prev = fs.existsSync(dest) ? readJsonSafe(dest, {}) : null;
+    const prevUsable = prev && checkRoomRecipe(prev).length === 0 && (prev.items || []).length >= MIN_ROOM_ITEMS;
+    if (prevUsable && args.overwrite !== true) {
+      throw new Error(`Room "${recipe.name}" already exists (${(prev.items || []).length} items: ${String(prev.description || '').slice(0, 80)}). Rooms are shared across episodes: pick a new name, or pass overwrite: true only to replace YOUR OWN room from this episode.`);
+    }
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `studio3d-validate-${recipe.name}-`));
+    let compiled;
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'rooms.json'), JSON.stringify([recipe], null, 2));
+      const { stdout } = await execFileAsync(
+        'node',
+        [path.join(STUDIO_DIR, 'src', 'compile-episode-rooms.mjs'), '--episode-dir', tmpDir, '--frames', '10'],
+        { cwd: STUDIO_DIR, timeout: 120000 }
+      );
+      compiled = JSON.parse(stdout.trim());
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    if (fs.existsSync(dest)) {
+      const backupDir = path.join(ROOMS_LIB_DIR, '.backup');
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.copyFileSync(dest, path.join(backupDir, `${recipe.name}.${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
+    }
     fs.writeFileSync(dest, JSON.stringify(recipe, null, 2));
     return { ok: true, savedPath: dest, audit: compiled };
   }
