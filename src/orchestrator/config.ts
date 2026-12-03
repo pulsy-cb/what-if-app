@@ -60,6 +60,28 @@ function detectSkillDir(): string | null {
   return null;
 }
 
+/**
+ * 3D crew review limits. Mirror of studio-3d/src/review-limits.mjs (the 3D MCP server is a child
+ * process reading the same env); test/studio3d-review-limits.test.mjs checks both agree.
+ * The Vision persistence limit stays strictly below the round limit whenever rounds >= 3, so a
+ * cut the reviewer keeps rejecting is accepted with limitations before the crew gives up.
+ */
+export const REVIEW_LIMITS = Object.freeze({ defaultRounds: 3, maxRounds: 12, defaultPersist: 3, minPersist: 2 });
+
+export function resolveReviewLimits(raw: { maxRounds?: unknown; persistLimit?: unknown } = {}): { maxRounds: number; persistLimit: number } {
+  const intOr = (v: unknown, fallback: number): number => {
+    if (v === undefined || v === null || String(v).trim() === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+  const roundsAsked = intOr(raw.maxRounds, REVIEW_LIMITS.defaultRounds);
+  const rounds = Math.min(REVIEW_LIMITS.maxRounds, Math.max(1, roundsAsked || REVIEW_LIMITS.defaultRounds));
+  const asked = intOr(raw.persistLimit, REVIEW_LIMITS.defaultPersist);
+  if (asked <= 0 || rounds < REVIEW_LIMITS.minPersist) return { maxRounds: rounds, persistLimit: 0 };
+  const ceiling = Math.max(REVIEW_LIMITS.minPersist, rounds - 1);
+  return { maxRounds: rounds, persistLimit: Math.min(Math.max(REVIEW_LIMITS.minPersist, asked), ceiling) };
+}
+
 function intEnv(raw: string | undefined, fallback: number, min = 0): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number(raw);

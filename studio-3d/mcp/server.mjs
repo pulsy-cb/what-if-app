@@ -24,6 +24,7 @@ import { ROOM_RECIPE_SCHEMA, PROP_RECIPE_SCHEMA } from '../src/recipe-schemas.mj
 import { withCleanExecErrors } from '../src/exec-errors.mjs';
 import { checkRoomRecipe, formatRoomRecipeIssues } from '../src/room-recipe-check.mjs';
 import { applyVisionPersistence } from '../src/vision-persistence.mjs';
+import { reviewLimitsFromEnv } from '../src/review-limits.mjs';
 import { listPropsLibrary, loadPropRecipe, savePropRecipe, inlineCustomPropsInCut } from '../src/prop-library.mjs';
 import { buildQaFixHint } from '../src/qa-hints.js';
 import { auditCoverage } from '../src/shot-coverage.js';
@@ -2230,7 +2231,8 @@ async function handleTool(name, args = {}, requestId) {
       }
     };
     const roundsPath = path.join(REVIEWS_3D_DIR, `${slug}.rounds.json`);
-    const maxReviewRounds = Math.max(1, Number(process.env.WHATIF_REVIEW_MAX_ROUNDS || 4) || 4);
+    // Re-reviews of an UNCHANGED board: never fewer than the crew's own round cap.
+    const maxReviewRounds = Math.max(4, reviewLimitsFromEnv().maxRounds);
     const prevRounds = readJsonSafe(roundsPath, { inputHash: '', count: 0 });
     const roundCount = prevRounds.inputHash === inputHash ? (Number(prevRounds.count || 0) + 1) : 1;
     if (roundCount > maxReviewRounds) {
@@ -2455,7 +2457,6 @@ async function handleTool(name, args = {}, requestId) {
     let persistentCuts = {};
     if (visionReviewUsed) {
       const historyPath = path.join(REVIEWS_3D_DIR, `${slug}.vision-history.json`);
-      const limitRaw = process.env.WHATIF_3D_VISION_PERSIST_LIMIT;
       const persisted = applyVisionPersistence({
         blocking,
         warnings,
@@ -2463,7 +2464,8 @@ async function handleTool(name, args = {}, requestId) {
         inputHash,
         cutHashes: Object.fromEntries(cuts.map((c) => [c.id, crypto.createHash('sha256').update(JSON.stringify(c)).digest('hex').slice(0, 16)])),
         qaCuts: qa.cuts || [],
-        limit: limitRaw === undefined || limitRaw === '' ? 3 : Number(limitRaw),
+        // Derived from the round cap so a cut is accepted with limitations before the crew stops.
+        limit: reviewLimitsFromEnv().persistLimit,
       });
       blocking.splice(0, blocking.length, ...persisted.blocking);
       warnings.splice(0, warnings.length, ...persisted.warnings);

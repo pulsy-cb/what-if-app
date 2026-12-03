@@ -90,18 +90,21 @@ export function evaluateSightlineHits(points, pointHits, { ignorePropIds = [] } 
       code: 'HEAD_OCCLUDED',
       severity: 'error',
       detail: `head blocked by ${headBlockerId}`,
+      measure: { occludedShare, blockerId: headBlockerId },
     });
   } else if (occludedShare >= 0.5 && blockers.length > 0) {
     issues.push({
       code: 'SUBJECT_OCCLUDED',
       severity: 'error',
       detail: `${Math.round(occludedShare * 100)}% blocked by ${blockers[0].propId}`,
+      measure: { occludedShare, blockerId: blockers[0].propId },
     });
   } else if (occludedShare >= 0.25 && blockers.length > 0) {
     issues.push({
       code: 'SUBJECT_OCCLUDED',
       severity: 'warning',
       detail: `${Math.round(occludedShare * 100)}% blocked by ${blockers[0].propId}`,
+      measure: { occludedShare, blockerId: blockers[0].propId },
     });
   }
 

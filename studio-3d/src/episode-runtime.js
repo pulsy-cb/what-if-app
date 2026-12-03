@@ -292,6 +292,71 @@ function syncGraspOffsetProp(sync) {
   sync.pm.updateMatrixWorld(true);
 }
 
+// --- Numeric QA: measures + cause on every issue, so qa-fixes can say which value to set. ---
+const QA_ACTOR_POS_CODES = new Set(['IK_REACH_GAP', 'FOOT_FLOATING', 'ACTOR_PROP_PENETRATION', 'INTERACTION_INFEASIBLE', 'HELD_OBJECT_DRIFT']);
+const QA_CAMERA_CODES = new Set(['SUBJECT_TOO_SMALL', 'SUBJECT_AT_EDGE', 'SUBJECT_NOT_IN_FRAME', 'HEAD_CROPPED', 'SUBJECT_OCCLUDED', 'HEAD_OCCLUDED', 'SEEN_FROM_BEHIND']);
+const QA_LIGHT_CODES = new Set(['TOO_DARK', 'SUBJECT_DARK', 'CLIPPED_HIGHLIGHTS', 'LOW_SUBJECT_CONTRAST']);
+const r3 = (v) => Math.round(Number(v) * 1000) / 1000;
+const QA_INTERACTION_ACTIONS = new Set(['phone_stand', 'film_camera', 'call_ear', 'text_view', 'drink_handle', 'carry_body', 'pick_thin_pinch', 'type_discrete_keys', 'play_two_hands', 'press_button']);
+/** Seconds after an interaction starts at which the hand should hold the object (contact + settle). */
+const QA_GRASP_CHECK_SEC = (STANDARD_TIMING_WINDOW.contactFrame + 6 - STANDARD_TIMING_WINDOW.prepStartFrame) / 30;
+
+/** Where the subject sits on the current frame (NDC), its height share, lens and distance. */
+function measureSubjectFraming(actor) {
+  const pts = extractActorSamplePoints(THREE, actor).map((p) => new THREE.Vector3(...p.pos));
+  const base = actor.vrm.scene.position;
+  pts.push(base.clone(), getHeadWorld(actor).add(new THREE.Vector3(0, 0.18, 0)));
+  const ndc = pts.map((p) => p.clone().project(camera));
+  const xs = ndc.map((p) => p.x);
+  const ys = ndc.map((p) => p.y);
+  const edgeX = xs.reduce((m, x) => (Math.abs(x) > Math.abs(m) ? x : m), 0);
+  const chest = pts[1] || base;
+  const depth = chest.clone().sub(camera.position).dot(camera.getWorldDirection(new THREE.Vector3()));
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  return {
+    heightFrac: r3((Math.max(...ys) - Math.min(...ys)) / 2),
+    centerX: r3(xs.reduce((a, b) => a + b, 0) / xs.length),
+    edgeX: r3(edgeX),
+    headTopY: r3(ndc[ndc.length - 1].y),
+    lensMm: Math.round(fovDegToFocalMm(camera.fov, camera.aspect)),
+    camDistM: r3(camera.position.distanceTo(chest)),
+    halfWidthAtSubjectM: r3(Math.max(0, depth) * tanV * camera.aspect),
+    camPos: camera.position.toArray().map(r3),
+    subjectPos: base.toArray().map(r3),
+  };
+}
+
+/** Attach cause (spec element + current value), measures and the numeric fix to a QA issue. */
+function enrichQaIssue(iss, ctx) {
+  if (!iss || typeof iss !== 'object' || !ctx?.cut) return iss;
+  const cut = ctx.cut;
+  const out = { ...iss };
+  const specPos = (id) => {
+    const p = (cut.actors || []).find((a) => a.id === id)?.pos;
+    if (Array.isArray(p)) return p.map(r3);
+    const w = ACTORS[id]?.vrm?.scene?.position;
+    return w ? [r3(w.x), r3(w.y), r3(w.z)] : null;
+  };
+  const cam = cut.camera || {};
+  if (QA_ACTOR_POS_CODES.has(out.code)) {
+    const id = out.actorId;
+    if (id && !out.cause) out.cause = { cutId: cut.id, actorId: id, field: `actors[${id}].pos`, current: specPos(id) };
+  } else if (QA_CAMERA_CODES.has(out.code)) {
+    const id = out.subject || ctx.subjectId || null;
+    if (!out.cause) {
+      out.cause = { cutId: cut.id, actorId: id, field: 'camera', current: { cam: cam.cam || 'medium', side: cam.side || 'right', angle: cam.angle || 'level', lensMm: cam.lensMm ?? null } };
+    }
+    if (ctx.camMeasure && !['SUBJECT_OCCLUDED', 'HEAD_OCCLUDED'].includes(out.code)) out.measure = { ...ctx.camMeasure, ...(out.measure || {}) };
+  } else if (QA_LIGHT_CODES.has(out.code)) {
+    if (!out.cause) out.cause = { cutId: cut.id, actorId: out.actorId || ctx.subjectId || null, field: 'lights', current: { lighting: cut.lighting || 'day' } };
+  }
+  if (out.measure) {
+    const fix = suggestFix(out);
+    if (fix) out.fix = fix;
+  }
+  return out;
+}
+
 /** HELD_OBJECT_DRIFT: an object said to be in a hand must touch that hand on the final pose. */
 function auditHeldObjects(checks) {
   window.__HELD_DRIFT__ = [];
@@ -316,6 +381,7 @@ function auditHeldObjects(checks) {
       propId: c.propId || null,
       driftM: Number(drift.toFixed(3)),
       missedGrasp: missed,
+      measure: { driftM: Number(drift.toFixed(3)), missedGrasp: missed, propPos: (rest || c.pm.getWorldPosition(new THREE.Vector3())).toArray().map(r3) },
       detail: missed
         ? `${c.actor.id}'s ${c.hand} hand never reaches "${c.propId}" (${c.source}): ${(drift * 100).toFixed(0)} cm short, the object stays where it was`
         : `"${c.propId || 'held object'}" floats ${(drift * 100).toFixed(0)} cm from ${c.actor.id}'s ${c.hand} hand (${c.source}) instead of being held`,
@@ -376,6 +442,7 @@ import {
 } from './motion-qa.js';
 import {
   parseLensMm,
+  fovDegToFocalMm,
   focalMmToFovDeg,
   stepCriticalSpringVec3,
   sampleCatmullRomRail,
@@ -391,6 +458,7 @@ import {
   solveHoldBodyAdjustment,
 } from './cinema-camera.js';
 import { collectCutFixHints, buildQaFixHint } from './qa-hints.js';
+import { suggestFix } from './qa-fixes.js';
 import { evalSpeedEnvelope } from './speed-envelope.js';
 import { buildBlockingRoomLayouts, renderBlockingDiagramToCanvas } from './blocking-diagram.js';
 
@@ -1903,6 +1971,7 @@ function evaluateEpisodeAtFrame(frameIdx) {
               actorId: actor.id,
               propId: sp.holdPropId || null,
               detail: `${actor.id} cannot ${intAction}${sp.holdPropId ? ` "${sp.holdPropId}"` : ''}: ${resInt.failureCode || 'infeasible'}${reach !== null ? ` (prop ${reach.toFixed(2)} m from the actor's feet)` : ''}`,
+              ...(restPos ? { measure: { distM: Number(reach.toFixed(3)), propPos: restPos.toArray().map((v) => Number(v.toFixed(3))) } } : {}),
             });
           }
           if (isPhone) {
@@ -2623,8 +2692,9 @@ window.renderEpisodeBoard = function () {
   const blockingSnapshots = [];
   const structuredDiagnostics = [];
 
-  const pushUniqueIssue = (qaObj, iss, cutId, tSec) => {
-    if (!iss) return;
+  const pushUniqueIssue = (qaObj, rawIss, cutId, tSec) => {
+    if (!rawIss) return;
+    const iss = enrichQaIssue(rawIss, qaObj._ctx);
     const key = `${iss.code}|${iss.severity}|${iss.detail || ''}`;
     if (!qaObj._seen) qaObj._seen = new Set();
     if (qaObj._seen.has(key)) return;
@@ -2636,8 +2706,11 @@ window.renderEpisodeBoard = function () {
       severity: iss.severity || 'warning',
       cutId,
       tSec: Number((tSec ?? 0).toFixed(3)),
-      detail: iss.detail || '',
+      detail: iss.detail || iss.message || '',
       ...(iss.evidence ? { evidence: iss.evidence } : {}),
+      ...(iss.measure ? { measure: iss.measure } : {}),
+      ...(iss.cause ? { cause: iss.cause } : {}),
+      ...(iss.fix?.edits?.length ? { edits: iss.fix.edits } : {}),
     });
   };
 
@@ -2646,7 +2719,7 @@ window.renderEpisodeBoard = function () {
     const midSec = (cut.startSec + cut.endSec) * 0.5;
     const midFrame = Math.min(totalFrames - 1, Math.round(midSec * fps));
 
-    let qa = { ok: true, issues: [], _seen: new Set() };
+    let qa = { ok: true, issues: [], _seen: new Set(), _ctx: { cut } };
     for (const { issue, tSec } of collisionsByCut.get(cut.id).values()) {
       pushUniqueIssue(qa, {
         ...issue,
@@ -2661,6 +2734,7 @@ window.renderEpisodeBoard = function () {
     const subjectId = cut.camera?.focus || cut.subject === 'insert2d'
       ? null
       : (cut.subject || cut.camera?.on || cut.on || (cut.actors || [])[0]?.id || null);
+    qa._ctx.subjectId = subjectId;
 
     // Multi-frame geometric QA across [10%, 50%, 90%] + beat times (catches start jumps, progressive occlusion, desk clipping)
     const beatOffsets = [];
@@ -2668,7 +2742,14 @@ window.renderEpisodeBoard = function () {
       for (const b of (a.beats || [])) {
         const bt = resolveBeatTime(b, cut.startSec);
         if (bt > cut.startSec && bt < cut.endSec) beatOffsets.push(Math.min(cut.endSec - 0.04, bt + 0.12));
+        // A grasp started on a beat must be checked once the hand should hold the object.
+        const gt = bt + QA_GRASP_CHECK_SEC;
+        if (QA_INTERACTION_ACTIONS.has(b.action || b.phoneAction) && gt < cut.endSec) beatOffsets.push(gt);
       }
+      // Same for a grasp that starts with the cut: the fixed 8/25/50 % samples can miss the window
+      // between contact and the next beat entirely.
+      const gs = cut.startSec + QA_GRASP_CHECK_SEC;
+      if (QA_INTERACTION_ACTIONS.has(a.action || a.phoneAction) && gs < cut.endSec) beatOffsets.push(gs);
     }
     const sampleTimes = [...new Set([
       cut.startSec + cutDur * 0.08,
@@ -2793,6 +2874,8 @@ window.renderEpisodeBoard = function () {
     // Render visual board thumbnail at midpoint and run framing/lighting/mechanics checks
     const { inst } = renderFrameToOutCanvas(midFrame);
     if (subjectId && ACTORS[subjectId]) {
+      // Screen measures of the subject on the rendered frame: the numbers the framing fixes need.
+      qa._ctx.camMeasure = measureSubjectFraming(ACTORS[subjectId]);
       const kimodoQa = analyzeShot(camera, [buildQaSubjectForActor(ACTORS[subjectId], true)], {
         occluderRoots: inst.occluders,
         minCharacterHeightFrac: 0.14,
@@ -2802,7 +2885,7 @@ window.renderEpisodeBoard = function () {
       const headTop = getHeadWorld(ACTORS[subjectId]).add(new THREE.Vector3(0, 0.18, 0));
       const ndc = headTop.project(camera);
       if (ndc.y > 0.94 || ndc.y < -0.95) {
-        pushUniqueIssue(qa, { code: 'HEAD_CROPPED', severity: 'error', detail: `head ndc.y=${ndc.y.toFixed(2)}` }, cut.id, midSec);
+        pushUniqueIssue(qa, { code: 'HEAD_CROPPED', severity: 'error', detail: `head ndc.y=${ndc.y.toFixed(2)}`, measure: { headTopY: Number(ndc.y.toFixed(3)) } }, cut.id, midSec);
       }
       sightlineSummary = worstSightline
         ? {
@@ -2820,7 +2903,7 @@ window.renderEpisodeBoard = function () {
     for (const ikRep of (window.__LAST_IK_REPORTS__ || [])) {
       const rCheck = auditReachError(ikRep.endWorld, ikRep.targetPos, { label: `${ikRep.actorId}.${ikRep.limb}` });
       mechanics.ikGaps.push({ actorId: ikRep.actorId, limb: ikRep.limb, gapM: rCheck.gapM });
-      if (rCheck.issue) pushUniqueIssue(qa, rCheck.issue, cut.id, midSec);
+      if (rCheck.issue) pushUniqueIssue(qa, { ...rCheck.issue, actorId: ikRep.actorId, limb: ikRep.limb }, cut.id, midSec);
     }
     for (const aSpec of (cut.actors || [])) {
       const actor = ACTORS[aSpec.id];
@@ -2905,7 +2988,7 @@ window.renderEpisodeBoard = function () {
       label: cut.label || cut.id,
       ok: qa.ok,
       warningsCount,
-      issues: qa.issues.map((i) => i.detail ? `${i.code}:${i.severity} (${i.detail})` : `${i.code}:${i.severity}`),
+      issues: qa.issues.map((i) => (i.detail || i.message) ? `${i.code}:${i.severity} (${i.detail || i.message})` : `${i.code}:${i.severity}`),
       fixHints: cutFixHints,
       sightline: sightlineSummary,
       lighting: lightingStats,
@@ -2925,7 +3008,9 @@ window.renderEpisodeBoard = function () {
   for (const j of (axisReport.jumps || [])) {
     const cutQa = qaResults.find((r) => r.id === j.cutId);
     const detail = `${j.prevCutId}->${j.cutId} crossed 180° axis (${j.fromSide}->${j.toSide})`;
-    const builtHint = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId });
+    const axisCutSide = EPISODE.cuts.find((c) => c.id === j.cutId)?.camera?.side || 'right';
+    const axisIssue = { code: 'AXIS_JUMP_180', cutId: j.cutId, measure: { prevCutId: j.prevCutId, fromSide: j.fromSide, toSide: j.toSide, pair: j.pair }, cause: { cutId: j.cutId, field: 'camera.side', current: { side: axisCutSide } } };
+    const builtHint = buildQaFixHint(axisIssue);
     const hintLine = builtHint ? `[${j.cutId}] ${builtHint.code}: ${builtHint.hint}` : null;
     if (cutQa) {
       cutQa.issues.push(`AXIS_JUMP_180:error (${detail})`);
@@ -2938,6 +3023,7 @@ window.renderEpisodeBoard = function () {
       cutId: j.cutId,
       detail,
       evidence: j,
+      ...(builtHint?.edits?.length ? { edits: builtHint.edits } : {}),
     });
   }
 
@@ -2966,7 +3052,7 @@ window.renderEpisodeBoard = function () {
     ctx.fillText(badgeTxt, x + 16, y + lh + 26);
   }
   const axisHints = (axisReport.jumps || []).map((j) => {
-    const built = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId });
+    const built = buildQaFixHint({ code: 'AXIS_JUMP_180', cutId: j.cutId, measure: { prevCutId: j.prevCutId, fromSide: j.fromSide, toSide: j.toSide, pair: j.pair }, cause: { current: { side: EPISODE.cuts.find((c) => c.id === j.cutId)?.camera?.side || 'right' } } });
     return built ? `[${j.cutId}] ${built.code}: ${built.hint}` : null;
   }).filter(Boolean);
   const allFixHints = [...new Set([

@@ -186,12 +186,14 @@ export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2
       code: 'TOO_DARK',
       severity: 'error',
       detail: `meanLuma=${stats.meanLuma} crushed=${stats.crushedPct}%`,
+      measure: { meanLuma: stats.meanLuma, crushedPct: stats.crushedPct },
     });
   } else if (!isLowKeyLighting(lighting) && stats.meanLuma < 0.20) {
     issues.push({
       code: 'TOO_DARK',
       severity: 'warning',
       detail: `meanLuma=${stats.meanLuma} under ${lighting} lighting`,
+      measure: { meanLuma: stats.meanLuma },
     });
   }
 
@@ -200,12 +202,14 @@ export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2
       code: 'CLIPPED_HIGHLIGHTS',
       severity: 'error',
       detail: `${stats.clippedPct}% pixels clipped`,
+      measure: { clippedPct: stats.clippedPct },
     });
   } else if (stats.clippedPct > 18) {
     issues.push({
       code: 'CLIPPED_HIGHLIGHTS',
       severity: 'warning',
       detail: `${stats.clippedPct}% pixels clipped`,
+      measure: { clippedPct: stats.clippedPct },
     });
   }
 
@@ -217,6 +221,8 @@ export function evaluateLightingDiagnostics(stats, { lighting = 'day', isInsert2
           code: 'SUBJECT_DARK',
           severity: 'warning',
           detail: `${s.id} meanLuma=${s.meanLuma}`,
+          actorId: s.id,
+          measure: { meanLuma: s.meanLuma },
         });
       }
       if (s.separation < 0.06 && s.contrast < 0.14) {
