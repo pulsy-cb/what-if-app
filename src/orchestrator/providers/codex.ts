@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage, ChatRequest, ChatResult, Provider, ToolCall, ToolSchema } from './types.js';
-import { fetchWithRetry } from './retry.js';
+import { fetchWithRetry, sleepAbortable, TRANSIENT_SSE_RE } from './retry.js';
 import { safeJson, sseData } from './types.js';
 
 export const CODEX_DEFAULT_BASE_URL = 'https://chatgpt.com/backend-api/codex';
@@ -250,6 +250,8 @@ export function codexProvider(cfg: {
   authPath?: string;
   oauthTokenUrl?: string;
   label?: string;
+  /** Base backoff for in-stream transient errors (tests use a few ms). */
+  sseRetryBaseMs?: number;
 }): Provider {
   const rawBase = (cfg.baseURL || CODEX_DEFAULT_BASE_URL).replace(/\/+$/, '');
   const base = isAllowedCodexBase(rawBase) ? rawBase : CODEX_DEFAULT_BASE_URL;
@@ -291,76 +293,98 @@ export function codexProvider(cfg: {
           signal: req.signal,
         });
 
-      let res = await doFetch(auth.accessToken, auth.accountId);
-      if (res.status === 401 && auth.refreshToken) {
-        auth = await refreshCodexAuth(auth, cfg.oauthTokenUrl);
-        res = await doFetch(auth.accessToken, auth.accountId);
-      }
-
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        throw new Error(`${res.status} ${res.statusText} from ${base}/responses (${converted.model})\n${errBody.slice(0, 1200)}`);
-      }
-
-      let text = '';
-      let finishReason: string | undefined;
-      let usage: unknown;
-      let truncatedToolCall: string | undefined;
-      const toolCalls: ToolCall[] = [];
-      const seenCallIds = new Set<string>();
-
-      for await (const data of sseData(res.body)) {
-        if (data === '[DONE]') break;
-        const evt = safeJson(data);
-        if (!evt || typeof evt !== 'object') continue;
-
-        if (evt.type === 'error' || evt.type === 'response.failed') {
-          const msg = evt.error?.message || evt.response?.error?.message || JSON.stringify(evt.error ?? evt);
-          throw new Error(`Codex stream error (${converted.model}): ${msg}`);
+      // An "overloaded" error arrives inside a 200 stream, after fetchWithRetry has returned,
+      // and used to kill the whole specialist turn. Retry it, but only while nothing has been
+      // streamed to the caller yet (no duplicated text, no half-delivered tool calls).
+      const maxSseAttempts = 4;
+      for (let sseAttempt = 0; ; sseAttempt++) {
+        let res = await doFetch(auth.accessToken, auth.accountId);
+        if (res.status === 401 && auth.refreshToken) {
+          auth = await refreshCodexAuth(auth, cfg.oauthTokenUrl);
+          res = await doFetch(auth.accessToken, auth.accountId);
         }
 
-        if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string' && evt.delta) {
-          text += evt.delta;
-          req.onText?.(evt.delta);
-          continue;
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          throw new Error(`${res.status} ${res.statusText} from ${base}/responses (${converted.model})\n${errBody.slice(0, 1200)}`);
         }
 
-        if (evt.type === 'response.output_item.done' && evt.item) {
-          const item = evt.item;
-          if (item.type === 'function_call' && item.name) {
-            const callId = String(item.call_id || item.id || `call_${toolCalls.length}_${Date.now()}`);
-            if (seenCallIds.has(callId)) continue;
-            seenCallIds.add(callId);
-            const rawArgs = typeof item.arguments === 'string' ? item.arguments.trim() : '';
-            const parsed = rawArgs ? safeJson(rawArgs) : {};
-            if (parsed === null || typeof parsed !== 'object') {
-              truncatedToolCall = String(item.name);
+        let text = '';
+        let finishReason: string | undefined;
+        let usage: unknown;
+        let truncatedToolCall: string | undefined;
+        const toolCalls: ToolCall[] = [];
+        const seenCallIds = new Set<string>();
+
+        try {
+          for await (const data of sseData(res.body)) {
+            if (data === '[DONE]') break;
+            const evt = safeJson(data);
+            if (!evt || typeof evt !== 'object') continue;
+
+            if (evt.type === 'error' || evt.type === 'response.failed') {
+              const msg = evt.error?.message || evt.response?.error?.message || JSON.stringify(evt.error ?? evt);
+              const err = new Error(`Codex stream error (${converted.model}): ${msg}`);
+              (err as any).transientSse = TRANSIENT_SSE_RE.test(msg);
+              throw err;
+            }
+
+            if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string' && evt.delta) {
+              text += evt.delta;
+              req.onText?.(evt.delta);
               continue;
             }
-            toolCalls.push({
-              id: callId,
-              name: String(item.name),
-              args: parsed as Record<string, unknown>,
-            });
-          } else if (item.type === 'message' && !text && Array.isArray(item.content)) {
-            for (const part of item.content) {
-              if (part?.type === 'output_text' && typeof part.text === 'string' && part.text) {
-                text += part.text;
-                req.onText?.(part.text);
+
+            if (evt.type === 'response.output_item.done' && evt.item) {
+              const item = evt.item;
+              if (item.type === 'function_call' && item.name) {
+                const callId = String(item.call_id || item.id || `call_${toolCalls.length}_${Date.now()}`);
+                if (seenCallIds.has(callId)) continue;
+                seenCallIds.add(callId);
+                const rawArgs = typeof item.arguments === 'string' ? item.arguments.trim() : '';
+                const parsed = rawArgs ? safeJson(rawArgs) : {};
+                if (parsed === null || typeof parsed !== 'object') {
+                  truncatedToolCall = String(item.name);
+                  continue;
+                }
+                toolCalls.push({
+                  id: callId,
+                  name: String(item.name),
+                  args: parsed as Record<string, unknown>,
+                });
+              } else if (item.type === 'message' && !text && Array.isArray(item.content)) {
+                for (const part of item.content) {
+                  if (part?.type === 'output_text' && typeof part.text === 'string' && part.text) {
+                    text += part.text;
+                    req.onText?.(part.text);
+                  }
+                }
               }
+              continue;
+            }
+
+            if (evt.type === 'response.completed' || evt.type === 'response.incomplete') {
+              const status = evt.response?.status ?? (evt.type === 'response.incomplete' ? 'incomplete' : 'completed');
+              finishReason = status === 'incomplete' ? 'length' : toolCalls.length > 0 ? 'tool_calls' : 'stop';
+              usage = evt.response?.usage;
             }
           }
-          continue;
+
+        } catch (err) {
+          if (req.signal?.aborted) throw err;
+          const nothingEmitted = text.length === 0 && toolCalls.length === 0;
+          const transient = Boolean((err as any)?.transientSse) || TRANSIENT_SSE_RE.test(String((err as Error)?.message ?? err));
+          if (transient && nothingEmitted && sseAttempt < maxSseAttempts - 1) {
+            const waitMs = (cfg.sseRetryBaseMs ?? 5_000) * 2 ** sseAttempt;
+            console.error(`[provider] codex transient stream error (${(err as Error).message}) — retry ${sseAttempt + 1}/${maxSseAttempts - 1} in ${waitMs / 1000}s`);
+            await sleepAbortable(waitMs, req.signal);
+            continue;
+          }
+          throw err;
         }
 
-        if (evt.type === 'response.completed' || evt.type === 'response.incomplete') {
-          const status = evt.response?.status ?? (evt.type === 'response.incomplete' ? 'incomplete' : 'completed');
-          finishReason = status === 'incomplete' ? 'length' : toolCalls.length > 0 ? 'tool_calls' : 'stop';
-          usage = evt.response?.usage;
-        }
+        return { text, toolCalls, usage, finishReason, truncatedToolCall };
       }
-
-      return { text, toolCalls, usage, finishReason, truncatedToolCall };
     },
   };
 }

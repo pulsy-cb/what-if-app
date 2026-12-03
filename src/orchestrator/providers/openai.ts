@@ -1,24 +1,7 @@
 import type { ChatMessage, ChatRequest, ChatResult, Provider, ToolCall, ToolSchema } from './types.js';
-import { fetchWithRetry } from './retry.js';
+import { fetchWithRetry, sleepAbortable, TRANSIENT_SSE_RE } from './retry.js';
 import { safeJson, sseData } from './types.js';
 
-const TRANSIENT_SSE_RE =
-  /temporarily unavailable|please retry|overloaded|rate limit|too many requests|bad gateway|gateway timeout|service unavailable|internal error|server error|upstream|timed? out|connection reset|terminated|body timeout|econnreset|socket hang up|und_err_|premature close|\b(429|500|502|503|504)\b/i;
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error('aborted'));
-    const t = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(t);
-      reject(new Error('aborted'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 const NO_VISION_ERR_RE =
   /image_url|image input|support[s]?\s+image|vision|multimodal|modality|does not support images|no endpoints found that support image/i;

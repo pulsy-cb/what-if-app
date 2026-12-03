@@ -21,6 +21,12 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 
+/** Errors that arrive INSIDE a 200 SSE stream (provider overloaded, upstream reset) and are worth retrying. */
+export const TRANSIENT_SSE_RE =
+  /temporarily unavailable|please retry|overloaded|rate limit|too many requests|bad gateway|gateway timeout|service unavailable|internal error|server error|upstream|timed? out|connection reset|terminated|body timeout|econnreset|socket hang up|und_err_|premature close|\b(429|500|502|503|504)\b/i;
+
+export const sleepAbortable = sleep;
+
 const retryable = (status: number) => status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
 
 export async function fetchWithRetry(url: string, init: RequestInit): Promise<Response> {
