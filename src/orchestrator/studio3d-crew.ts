@@ -429,18 +429,66 @@ function loadImageParts(projectRoot: string, relPaths: string[]): ImagePart[] {
   return parts;
 }
 
-function trimLocalMessages(messages: ChatMessage[], maxChars: number): ChatMessage[] {
-  const totalLen = () =>
-    messages.reduce((acc, m) => acc + (typeof m.content === 'string' ? m.content.length : 0), 0);
-  if (totalLen() <= maxChars || messages.length <= 4) return messages;
+/**
+ * Reference reads whose LATEST result is never trimmed. Dropping them made specialists
+ * re-read the same 12k-char episode pin over and over (182 episode_pin calls across the
+ * recent runs): trim → re-read → context grows → trim.
+ */
+const PINNED_READS = new Set(['studio3d_episode_pin', 'studio3d_shot_words']);
+
+/** Read-only tools whose result is reused verbatim until any write succeeds in this crew run. */
+const CACHEABLE_READS = new Set([
+  'studio3d_episode_pin',
+  'studio3d_shot_words',
+  'studio3d_list_props',
+  'studio3d_list_kits',
+  'studio3d_get_kit',
+  'studio3d_search_polyfork',
+  'studio3d_vroid_catalog',
+  'studio3d_list_characters',
+  'studio3d_list_gestures',
+  'studio3d_list_rooms',
+  'studio3d_list_sfx',
+]);
+
+/** Failures of one tool (any arguments) without a success of that tool before the stage stops. */
+export const MAX_FAILS_PER_TOOL = 5;
+
+const readCaches = new Map<string, Map<string, string>>();
+function readCacheFor(threadId: string): Map<string, string> {
+  let cache = readCaches.get(threadId);
+  if (!cache) {
+    cache = new Map();
+    readCaches.set(threadId, cache);
+  }
+  return cache;
+}
+export function resetCrewReadCache(threadId: string): void {
+  readCaches.delete(threadId);
+}
+
+export function trimLocalMessages(messages: ChatMessage[], maxChars: number): ChatMessage[] {
+  const totalLen = (list: ChatMessage[]) =>
+    list.reduce((acc, m) => acc + (typeof m.content === 'string' ? m.content.length : 0), 0);
+  if (totalLen(messages) <= maxChars || messages.length <= 4) return messages;
   const out = [...messages];
+  const isLatestPinned = (msg: ChatMessage, at: number) =>
+    msg.role === 'tool' &&
+    Boolean(msg.name && PINNED_READS.has(msg.name)) &&
+    !out.slice(at + 1).some((later) => later.role === 'tool' && later.name === msg.name);
   // Keep system (0) and initial brief (1), drop oldest middle turns while keeping tool_call/tool pairs aligned
   let idx = 2;
-  while (totalLen() > maxChars && out.length > 4 && idx < out.length - 2) {
+  while (totalLen(out) > maxChars && out.length > 4 && idx < out.length - 2) {
     const cur = out[idx]!;
     if (cur.role === 'assistant' && cur.toolCalls?.length) {
       let end = idx + 1;
       while (end < out.length - 1 && out[end]!.role === 'tool') end++;
+      let keepsPinned = false;
+      for (let k = idx + 1; k < end; k++) if (isLatestPinned(out[k]!, k)) keepsPinned = true;
+      if (keepsPinned) {
+        idx = end;
+        continue;
+      }
       out.splice(idx, end - idx);
     } else {
       out.splice(idx, 1);
@@ -488,6 +536,9 @@ export async function runSpecialist(opts: {
   let consecutiveFails = 0;
   let readOnlyStreak = 0;
   let steps = 0;
+  const failsByTool = new Map<string, { count: number; last: string }>();
+  const readCache = readCacheFor(threadId);
+  const cacheHitsByKey = new Map<string, number>();
 
   for (let step = 0; step < spec.maxSteps; step++) {
     if (signal.aborted) {
@@ -537,13 +588,12 @@ export async function runSpecialist(opts: {
 
     const stepImages: string[] = [];
     let stepHadMutation = false;
+    let stepAttemptedMutation = false;
     for (const call of res.toolCalls) {
       if (typeof call.args?.slug === 'string' && call.args.slug.trim()) {
         slugDetected = call.args.slug.trim().toLowerCase();
       }
-      if (allowedSet.has(call.name) && registry.get(call.name)?.mutating) {
-        stepHadMutation = true;
-      }
+      const isMutating = allowedSet.has(call.name) && Boolean(registry.get(call.name)?.mutating);
       bus.emit(threadId, 'tool_call', {
         id: call.id,
         name: call.name,
@@ -555,13 +605,28 @@ export async function runSpecialist(opts: {
 
       const started = Date.now();
       let result: ToolResult;
+      const cacheKey = CACHEABLE_READS.has(call.name) ? `${call.name}:${JSON.stringify(call.args ?? {})}` : '';
+      const cached = cacheKey ? readCache.get(cacheKey) : undefined;
       if (!allowedSet.has(call.name)) {
         result = {
           ok: false,
           summary: `Outil "${call.name}" non autorisé pour le rôle ${spec.badge}. Utilise uniquement : ${spec.allowedTools.join(', ')}`,
         };
+      } else if (cached !== undefined) {
+        const hits = (cacheHitsByKey.get(cacheKey) ?? 0) + 1;
+        cacheHitsByKey.set(cacheKey, hits);
+        result = {
+          ok: true,
+          summary: `[Résultat déjà lu, inchangé depuis (aucune écriture réussie entre-temps) — ${hits === 1 ? 'réutilise-le' : 'ne le relis plus, passe à l\'action'}]\n${cached}`,
+        };
       } else {
         result = await registry.run(call.name, call.args, ctx);
+        if (cacheKey && result.ok && !(result.artifacts ?? []).length) readCache.set(cacheKey, result.summary);
+      }
+      if (isMutating) stepAttemptedMutation = true;
+      if (isMutating && result.ok) {
+        stepHadMutation = true;
+        readCache.clear();
       }
       const durationMs = Date.now() - started;
 
@@ -591,6 +656,12 @@ export async function runSpecialist(opts: {
         content,
       });
 
+      if (!result.ok) {
+        const prevFails = failsByTool.get(call.name)?.count ?? 0;
+        failsByTool.set(call.name, { count: prevFails + 1, last: result.summary.split('\n').slice(0, 4).join(' ').slice(0, 300) });
+      } else {
+        failsByTool.delete(call.name);
+      }
       if (!result.ok) {
         const sig = `${call.name}:${JSON.stringify(call.args)}:${result.summary.slice(0, 120)}`;
         if (sig === lastFailSig) consecutiveFails++;
@@ -626,8 +697,12 @@ export async function runSpecialist(opts: {
       }
     }
 
+    // A successful write is progress; a failed write is neutral (the per-tool breaker
+    // handles write loops), so a legitimate fix-and-retry cycle is not cut short.
     if (stepHadMutation) {
       readOnlyStreak = 0;
+    } else if (stepAttemptedMutation) {
+      /* neutral */
     } else {
       readOnlyStreak++;
       if (readOnlyStreak === 3) {
@@ -643,6 +718,16 @@ export async function runSpecialist(opts: {
         bus.emit(threadId, 'notice', { text: warnRo });
         return { text: lastText || warnRo, steps, producedImages: allProducedImages, slugDetected, aborted: false, loopBroken: true };
       }
+    }
+
+    const stuckTool = [...failsByTool.entries()].find(([, f]) => f.count >= MAX_FAILS_PER_TOOL);
+    if (stuckTool) {
+      const [toolName, info] = stuckTool;
+      const warn = `[${spec.badge}] Arrêt anticipé : ${toolName} a échoué ${info.count} fois sans aucun succès (dernière erreur : ${info.last}).`;
+      bus.emit(threadId, 'notice', { text: warn });
+      const id = db.addMessage(threadId, 'assistant', warn, { specialist: spec.role });
+      bus.emit(threadId, 'assistant_message', { id, text: warn });
+      return { text: lastText ? `${lastText}\n\n${warn}` : warn, steps, producedImages: allProducedImages, slugDetected, aborted: false, loopBroken: true };
     }
 
     if (consecutiveFails >= 3) {
@@ -765,6 +850,7 @@ export async function runStudio3DCrew(opts: {
   const { deps, threadId, ctx, provider, signal, finishTurn } = opts;
   const { db, bus, config, registry } = deps;
 
+  resetCrewReadCache(threadId);
   const history = db.listMessages(threadId);
   const lastUser = [...history].reverse().find((m) => m.role === 'user' && !m.content.startsWith('[orchestrateur]'));
   const userText = lastUser?.content ?? '';
