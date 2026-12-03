@@ -2242,21 +2242,45 @@ async function handleTool(name, args = {}, requestId) {
     };
 
     const prevVerdictForDelta = readJsonSafe(path.join(REVIEWS_3D_DIR, `${slug}.verdict.json`), null);
+    const deltaBlockingText = (prevVerdictForDelta?.blocking || []).join(' ');
     const deltaSection =
       prevVerdictForDelta && prevVerdictForDelta.pass === false && Array.isArray(prevVerdictForDelta.blocking) && prevVerdictForDelta.blocking.length > 0
         ? `\n\n[DELTA REVIEW — ROUND ${roundCount}] Prior blocking issues to verify:\n- ${prevVerdictForDelta.blocking.join('\n- ')}\nVerify whether these prior blocking issues are resolved and check ONLY for clear severe regressions on edited cuts. Do NOT invent new stylistic objections on cuts that already passed.`
         : '';
 
+    const outDirPath = path.join(epDir, 'out');
+    const boardMtimeMs = fs.statSync(boardPath).mtimeMs;
+    const contactSheetEntries = fs.existsSync(outDirPath)
+      ? fs.readdirSync(outDirPath)
+          .map((fname) => {
+            const m = /^contact_(C\d+)\.png$/i.exec(fname);
+            if (!m) return null;
+            const fullPath = path.join(outDirPath, fname);
+            const mtimeMs = fs.statSync(fullPath).mtimeMs;
+            if (mtimeMs < boardMtimeMs - 120_000) return null;
+            return { cutId: m[1].toUpperCase(), path: fullPath, mtimeMs, inBlocking: deltaBlockingText.includes(m[1].toUpperCase()) };
+          })
+          .filter(Boolean)
+          .sort((a, b) => (Number(b.inBlocking) - Number(a.inBlocking)) || (b.mtimeMs - a.mtimeMs))
+          .slice(0, 2)
+      : [];
+    const selectedContactCutIds = contactSheetEntries.map((e) => e.cutId);
+    if (selectedContactCutIds.length > 0) {
+      visionContext.contactSheetsProvided = selectedContactCutIds;
+    }
+
     const buildVisionPrompt = () =>
       `You are the Independent 3D Storytime Director Reviewer. Inspect the storyboard (board.png), motion contact sheets (if provided), 2D top-down blocking diagram (if provided), and deterministic QA telemetry. Deterministic QA already enforces cast presence, lip-sync, sightlines (including actor-occludes-actor), 180-degree axis continuity, camera-furniture clearance, foot sliding, collisions, and beat activity, and cast members are stylized anime VRoid avatars (adult/parent characters naturally have youthful anime faces and are distinguished by their outfit/hair in visionContext.cast). Set pass=false (and populate blocking[]) for clear, objective defects directly visible in the rendered pixels OR blocking telemetry: an empty room with zero visible characters when actors are listed, blank/corrupted/unreadable dark frames, severe geometry/desk clipping, camera under furniture, springBone hair explosion, missing narrative props required by the action, the primary speaking/subject character out of frame or blocked behind another actor/object, or broken 180-degree continuity. Use limbContacts as timecoded leads. Treat clearly visible unintended limb penetration into furniture or another body part as blocking, and avoid rejecting intended contacts or a proxy warning alone. For each action in actionEvidence, inspect the dedicated before/contact/after images against the stated intention. Treat an unreadable decisive action (missing subject, concealed contact, or unclear ownership after transfer) as blocking. Give each correction with the displayed cut ID, time in seconds, and a concrete edit. Put other stylistic/editorial suggestions (wanting different lighting mood or minor framing polish) into warnings[] and shotFeedback[] while keeping pass=true when no objective defect is present. Return STRICT JSON ONLY: {"pass": boolean, "blocking": string[], "warnings": string[], "shotFeedback": string[]}. Episode context & QA: ${JSON.stringify(visionContext)}${deltaSection}`;
 
     const actionImage = hasActionSheet ? await encodeVisionImage(actionEvidencePath, 2048) : null;
+    const contactImages = await Promise.all(contactSheetEntries.map((e) => encodeVisionImage(e.path, 1600)));
 
     if (parentReviewEnabled) {
       try {
         const board = await encodeVisionImage(boardPath, 1920);
         const images = [board];
         if (actionImage) images.push(actionImage);
+        images.push(...contactImages);
         if (fs.existsSync(motionStripsPath)) {
           images.push(await encodeVisionImage(motionStripsPath, 1280));
         }
