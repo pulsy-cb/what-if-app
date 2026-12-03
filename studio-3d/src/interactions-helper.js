@@ -101,8 +101,9 @@ function mapLocalTimeToTimingFrame(localT, durationSec = 2.0, timing = STANDARD_
   if (localT === undefined || localT === null) return fallbackFrame;
   const dur = Math.max(0.4, Number(durationSec || 2.0));
   const u = Math.max(0, Math.min(1, Number(localT) / dur));
-  const startF = timing.reachStart ?? 18;
-  const endF = timing.releaseEnd ?? 160;
+  // The kimodo window has no reachStart/releaseEnd: those fallbacks ran 18..160 on every cut.
+  const startF = timing.reachStart ?? timing.prepStartFrame ?? 18;
+  const endF = timing.releaseEnd ?? timing.useEndFrame ?? 160;
   return Math.round(startF + (endF - startF) * u);
 }
 
@@ -186,7 +187,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.sheet, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'pick_thin_pinch',
       hand: 'right',
-      frame: spec.localT !== undefined ? frame : (timing.graspFrame ?? 48),
+      frame: spec.frame !== undefined || spec.localT !== undefined ? frame : (timing.graspFrame ?? 48),
       timing,
     });
     if (!res.feasible) {
@@ -238,7 +239,7 @@ export function solveCalibratedInteraction(actor, spec = {}) {
       object: { profile: BUILTIN_OBJECT_PROFILES.desk_button, mesh, restPosition: restPos, restQuaternion: new THREE.Quaternion() },
       action: 'press_button',
       hand: 'right',
-      frame: spec.localT !== undefined ? frame : 78,
+      frame: spec.frame !== undefined || spec.localT !== undefined ? frame : 78,
       timing,
     });
     // Ensure finger reaches directly onto button cap at y+0.036
@@ -255,10 +256,10 @@ export function solveCalibratedHandover(donor, receiver, mesh, opts = {}) {
   const localT = typeof opts === 'object' && !(opts instanceof THREE.Vector3) ? opts.localT : undefined;
   const durationSec = typeof opts === 'object' && !(opts instanceof THREE.Vector3) ? opts.durationSec : 2.5;
   const timing = offsetTimingWindow(STANDARD_TIMING_WINDOW, 0);
-  const transferF = timing.transferFrame ?? 80;
+  const transferF = timing.transferFrame ?? timing.handoverAuthoritySwitchFrame ?? 80;
   const midFrame = localT !== undefined
     ? mapLocalTimeToTimingFrame(localT, durationSec, timing, transferF - 8)
-    : Math.max(timing.reachStart + 10, transferF - 8);
+    : Math.max((timing.reachStart ?? timing.prepStartFrame ?? 18) + 10, transferF - 8);
 
   const res = opts.staged ? null : solveHandover(donor.session, receiver.session, {
     object: {

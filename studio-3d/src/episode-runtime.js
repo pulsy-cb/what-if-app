@@ -53,7 +53,35 @@ import {
 import {
   analyzeShot,
   createSlopSmartphoneProp,
+  STANDARD_TIMING_WINDOW,
 } from '../vendor/kimodo-interaction.js';
+import { interactionFrameAt, continuesInteraction } from './interaction-timing.js';
+
+// Where a scene prop rests before anyone touches it. The interaction solver moves the very mesh it
+// is given, so the rest pose is captured the first time the mesh is seen (pieces and room refs are
+// placed from their specs at build time and are untouched until then).
+const PROP_REST = new WeakMap();
+const PROP_HALF_LENGTH = new WeakMap();
+/** Half of the longest horizontal extent of a prop, measured unrotated (cached per mesh). */
+function propHalfLength(mesh) {
+  if (!PROP_HALF_LENGTH.has(mesh)) {
+    const saved = mesh.rotation.clone();
+    mesh.rotation.set(0, 0, 0);
+    mesh.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
+    mesh.rotation.copy(saved);
+    mesh.updateMatrixWorld(true);
+    PROP_HALF_LENGTH.set(mesh, Math.max(0.02, Math.max(size.x, size.z) / 2));
+  }
+  return PROP_HALF_LENGTH.get(mesh);
+}
+function propRestPosition(mesh) {
+  if (!PROP_REST.has(mesh)) {
+    mesh.updateMatrixWorld(true);
+    PROP_REST.set(mesh, mesh.getWorldPosition(new THREE.Vector3()));
+  }
+  return PROP_REST.get(mesh).clone();
+}
 import {
   extractActorSamplePoints,
   measureOcclusionThree,
@@ -1524,17 +1552,37 @@ function evaluateEpisodeAtFrame(frameIdx) {
         if (propMesh) {
           if (!propMesh.parent) inst.scene.add(propMesh);
           propMesh.visible = true;
+          // The real prop is the target: the hand reaches where the phone/journal/mug actually is,
+          // not an imaginary one 30 cm in front of the actor.
+          const restPos = resolvedProp ? propRestPosition(resolvedProp) : undefined;
+          const cutIdx = EPISODE.cuts.indexOf(cut);
+          const releaseAtSec = sp.releaseAt ? resolveBeatTime(sp.releaseAt, cut.startSec) : null;
+          const frame = interactionFrameAt(warpedActionLocalT, {
+            window: STANDARD_TIMING_WINDOW,
+            continuing: continuesInteraction(EPISODE.cuts[cutIdx - 1], actor.id, intAction, sp.holdPropId),
+            releaseAtLocalSec: releaseAtSec === null ? null : Math.max(0, releaseAtSec - cut.startSec),
+          });
           const resInt = solveCalibratedInteraction(actor, {
             action: intAction,
             mesh: propMesh,
             yaw,
             basePos: [pos[0], 0, pos[2]],
             hand: sp.hand || 'right',
-            localT: warpedActionLocalT,
-            durationSec: Math.max(1.2, animDur),
+            frame,
+            ...(restPos ? { restPos } : {}),
           });
+          if (resInt && resInt.feasible === false) {
+            const reach = restPos ? Math.hypot(restPos.x - pos[0], restPos.z - pos[2]) : null;
+            window.__RUNTIME_DIAGNOSTICS__.push({
+              code: 'INTERACTION_INFEASIBLE',
+              severity: 'error',
+              actorId: actor.id,
+              propId: sp.holdPropId || null,
+              detail: `${actor.id} cannot ${intAction}${sp.holdPropId ? ` "${sp.holdPropId}"` : ''}: ${resInt.failureCode || 'infeasible'}${reach !== null ? ` (prop ${reach.toFixed(2)} m from the actor's feet)` : ''}`,
+            });
+          }
           if (isPhone) {
-            window.__LAST_PHONE_SOLVE__ = { action: intAction, feasible: resInt.feasible, state: resInt.state };
+            window.__LAST_PHONE_SOLVE__ = { action: intAction, feasible: resInt.feasible, state: resInt.state, frame };
           }
         }
       } else if (action === 'bend_inspect') {
@@ -1772,8 +1820,10 @@ function evaluateEpisodeAtFrame(frameIdx) {
     handoverObject = transfer.propId ? resolveHoldPropMesh(transfer.propId) : window.__HAND_ENVELOPE__;
     if (!handoverObject) throw new Error(`Missing handover prop: ${transfer.propId}`);
     if (!transfer.propId) inst.scene.add(handoverObject);
+    // Hands hold the ends of the object: without a declared size the old 0.14 m (half an A4 sheet)
+    // default left a 15 cm phone floating in mid-air between the two hands.
     const gripHalfLength = transfer.propId
-      ? (cut.pieces || []).find((piece) => piece.id === transfer.propId)?.size?.[1] / 2
+      ? ((cut.pieces || []).find((piece) => piece.id === transfer.propId)?.size?.[1] / 2 || propHalfLength(handoverObject))
       : undefined;
     const startSec = resolveBeatTime(transfer, sourceCut.startSec);
     solveCalibratedHandover(ACTORS[transfer.donor], ACTORS[transfer.receiver], handoverObject, {

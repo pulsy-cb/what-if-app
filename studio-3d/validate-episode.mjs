@@ -168,6 +168,11 @@ export function validateEpisodeTimeline(ep, scenes, words, castIds) {
       if (motion.action === 'phone' && motion.holdPropId) {
         throw new Error(`${context}: uses action "phone" (which already provides a calibrated handheld phone); remove holdPropId`);
       }
+      if (motion.releaseAt !== undefined) {
+        if (!motion.releaseAt || typeof motion.releaseAt !== 'object') throw new Error(`${context}: releaseAt must be { atWord } | { atSec } | { atLocalSec }`);
+        if (!motion.holdPropId) throw new Error(`${context}: releaseAt needs holdPropId (the object to let go)`);
+        validateBeat(motion.releaseAt, `${context} releaseAt`, words, cut);
+      }
       if (motion.seatItem && !roomProps.has(motion.seatItem)) {
         throw new Error(`${context}: unknown room item "${motion.seatItem}"`);
       }

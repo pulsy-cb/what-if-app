@@ -702,9 +702,19 @@ export const studio3dTools: Tool[] = [
                   pos: { type: 'array', items: { type: 'number' }, description: '[x, 0, z] floor coordinates' },
                   yaw: { type: 'number' },
                   faceActor: { type: 'string' },
-                  action: { type: 'string', enum: ['stand', 'seat', 'sit_down', 'stand_up', 'phone', 'floor', 'lie', 'kneel', 'crouch', 'walk_to', 'walk_line', 'walk_navmesh', 'bend_inspect'] },
+                  action: {
+                    type: 'string',
+                    enum: [
+                      'stand', 'seat', 'sit_down', 'stand_up', 'phone', 'floor', 'lie', 'kneel', 'crouch', 'walk_to', 'walk_line', 'walk_navmesh', 'bend_inspect',
+                      // Calibrated hand-object interactions (kimodo state machine: reach -> grasp -> hold/use -> release)
+                      'phone_stand', 'call_ear', 'text_view', 'film_camera', 'drink_handle', 'carry_body', 'pick_thin_pinch', 'type_discrete_keys', 'play_two_hands', 'press_button',
+                    ],
+                    description:
+                      'Interaction actions (call_ear, text_view, film_camera, drink_handle, carry_body, pick_thin_pinch, type_discrete_keys, play_two_hands, press_button) reach the REAL prop named by holdPropId where it rests, grasp it and hold it for the rest of the cut. Stand the actor within ~0.5 m of the prop (QA fails INTERACTION_INFEASIBLE otherwise). The next cut with the same actor, action and holdPropId continues the hold without re-grasping.',
+                  },
                   seatItem: { type: 'string' },
-                  holdPropId: { type: 'string' },
+                  holdPropId: { type: 'string', description: 'Prop id (cut piece or room item) the actor holds / interacts with.' },
+                  releaseAt: { type: 'object', description: 'When an interaction action lets go: { atWord } | { atSec } | { atLocalSec }. Omit to keep holding.' },
                   holdPose: { type: 'string', enum: ['carry', 'present', 'offer', 'eat_bite', 'inspect', 'none'] },
                   gesture: { type: 'string' },
                   emotion: { type: 'string' },
@@ -717,6 +727,11 @@ export const studio3dTools: Tool[] = [
                   beats: { type: 'array', items: { type: 'object' } },
                 },
               },
+            },
+            handover: {
+              type: 'object',
+              description:
+                'Animated object transfer between two actors of the cut: { donor, receiver, propId, atWord | atSec | atLocalSec, durSec? }. The donor offers, both hands hold, the receiver takes and keeps it. Use camera.focus: { type: "handover" } for the insert. A later cut can continue it with { continueFrom: "<cutId>" }.',
             },
             pieces: {
               type: 'array',
