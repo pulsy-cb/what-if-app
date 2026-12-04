@@ -18,7 +18,11 @@ journalisé dans le fil « MCP · journal » du projet.
    contient, plans coupés sur les mots avec cadre, mouvement, gestes des mains, visages, sons, effets).
 3. `film_check_script { project }` — corrige jusqu'à `OK` (rythme What If : accroche < 2,45 s, variété des cadres et
    des mouvements, pas de coupe après « le / la / un », du son sur 40 % des plans).
-4. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
+4. Écris `plateau.json` (`write_file`) selon le guide du décorateur (`studio-3d/film/agents/decorateur.md` : pour
+   chaque lieu la pièce ou le sol, chaque objet du décor avec sa taille réelle et l'élément du `set` qu'il construit,
+   la place de chaque personnage), puis `film_cozy { project }` — corrige jusqu'à `OK` ; le projet CozyClay
+   `<projet>.cclayproject` est construit par le MCP de CozyClay, chaque plan cadré et minuté.
+5. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
 
-Ne réécris jamais le texte de la voix. Les étapes suivantes (CozyClay, mouvements, distribution VRM, décors, caméra,
+Ne réécris jamais le texte de la voix. Les étapes suivantes (mouvements, distribution VRM, décors, caméra,
 visages, son, rendu) arrivent dans le studio une par une.

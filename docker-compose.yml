@@ -11,6 +11,7 @@ services:
     network_mode: host
     environment:
       WHATIF_STUDIO_DIR: /app/studio-3d
+      COZYCLAY_DIR: /cozyclay                          # stage 2 drives CozyClay's MCP server from here
       WHATIF_DATA: /data
       WHATIF_HOST: 127.0.0.1
       WHATIF_PORT: ${WHATIF_PORT:-3030}
@@ -62,6 +63,7 @@ services:
       - ./data:/data                                   # projects, sqlite, git checkpoints (+ data/providers.json)
       - ./providers.json:/app/providers.json:ro        # multi-provider & multi-model catalog (hot-reloaded)
       - ./studio-3d:/app/studio-3d                     # the film studio: stages, dressing, renders
+      - ${COZYCLAY_HOST_DIR:-../CozyClay}:/cozyclay:ro  # CozyClay (its MCP server and the modules it imports), read only
       - ${HOME}/.modal.toml:/home/node/.modal.toml:ro  # Modal credentials, if not passed as env
       - ${HOME}/.codex:/home/node/.codex               # ChatGPT / Codex OAuth session (auth.json)
       - ${HOME}/.local/bin/agy:/usr/local/bin/agy:ro   # Google Antigravity CLI binary

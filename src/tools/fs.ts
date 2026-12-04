@@ -14,7 +14,7 @@ const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
  * root, notes/) and scratch files in out/. What the studio's stages write (source.json, shots.json, studio.json, the
  * voice...) is theirs: an agent that rewrote them would cut the shots on a voice that does not exist.
  */
-const WRITABLE_PATHS = [/^tournage\.json$/, /^[^/]+\.md$/, /^notes\//, /^out\//];
+const WRITABLE_PATHS = [/^tournage\.json$/, /^plateau\.json$/, /^[^/]+\.md$/, /^notes\//, /^out\//];
 
 function assertWritableProjectPath(projectRoot: string, relPath: string): { abs: string; rel: string } {
   const raw = relPath.replace(/\\/g, '/').replace(/^\/+/, '');

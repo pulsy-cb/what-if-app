@@ -128,7 +128,7 @@ function messageCharCost(msg: ChatMessage): number {
 export function buildMessages(opts: BuildOptions): ChatMessage[] {
   // static instructions first so the prompt cache hits on every step of a turn, then the live state
   const head: ChatMessage[] = [
-    { role: 'system', content: filmSystemPrompt() },
+    { role: 'system', content: filmSystemPrompt(filmProgress(opts.projectRoot).next) },
     { role: 'system', content: `## Project folder (= the episode)\n${opts.projectRoot}\n\n${memory(opts.projectRoot)}` },
     { role: 'system', content: `## Files\n${fileList(opts.projectRoot)}` },
     { role: 'system', content: `## Where the episode stands (live, recomputed each turn)\n${projectState(opts.projectRoot)}` },

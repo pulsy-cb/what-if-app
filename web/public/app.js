@@ -1343,6 +1343,8 @@ function renderFilmStages() {
   if (!film.started && film.video) actions.push(['📥 Importer la source', `Importe la source de la vidéo ${film.video} avec film_source.`]);
   if (film.done.includes('source') && !film.done.includes('script')) actions.push(['🎬 Écrire le script', "Écris le script de tournage tournage.json, vérifie-le avec film_check_script jusqu'à OK, puis résume le découpage."]);
   if (film.done.includes('script')) actions.push(['✏️ Retoucher le script', "Relis tournage.json et propose-moi des améliorations de réalisation (rythme, variété des plans, gestes, émotions) avant de les appliquer."]);
+  if (film.done.includes('script') && !film.done.includes('cozy')) actions.push(['🏗️ Construire les décors', "Pose les décors de chaque lieu dans plateau.json selon le guide du décorateur, construis-les avec film_cozy et corrige jusqu'à OK, puis résume-les."]);
+  if (film.done.includes('cozy')) actions.push(['🪑 Retoucher les décors', "Relis plateau.json et propose-moi des améliorations des décors (taille des pièces, meubles, places des personnages, cadrages rapprochés) avant de les appliquer."]);
   if (film.stale.length) actions.push(['🔁 Refaire les étapes périmées', `Refais les étapes périmées (${film.stale.join(', ')}) dans l'ordre.`]);
   box.replaceChildren(
     el('div', { class: 'film-facts', text: facts }),

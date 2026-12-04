@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { checkPlateau, intoRoom, buildCozy, report, RIG_STAND_M } from '../studio-3d/film/cozy.mjs';
+import { cozyDir } from '../studio-3d/film/cozy-mcp.mjs';
+import { checkScript } from '../studio-3d/film/script.mjs';
+import { readCozyClayScene } from '../studio-3d/dressing/read-scene.mjs';
+
+// the two-place episode of the app test: a living room and a street
+const WORDS = 'Il ouvre la porte. Elle sursaute, renverse sa tasse, puis rit. Dehors il pleut fort. Ils sortent ensemble sous la pluie et courent vite.'.split(' ');
+const SOURCE = { schema: 'whatif.source.v1', voice: { duration: 11.9 }, proposal: { title: 'La pluie' }, words: WORDS.map((w, i) => ({ i, w, start: i * 0.5, end: i * 0.5 + 0.45 })) };
+const who = (id, is = 'happy') => ({ id, does: 'pousse la porte du plat de la main', face: { is, amount: 0.5 } });
+const SCRIPT = {
+  aspect: '9:16',
+  cast: [{ id: 'leo', name: 'Léo', age: 30, heightM: 1.8, build: 'slim', look: { hair: 'brun', outfit: 'veste' } }, { id: 'ana', name: 'Ana', age: 28, heightM: 1.65, build: 'average', look: { hair: 'roux', outfit: 'robe' } }],
+  places: [{ id: 'salon', name: 'salon', interior: true, time: 'day', light: 'fenêtre', set: ['mur avec fenêtre', 'canapé', 'table basse', 'porte'] }, { id: 'rue', name: 'rue', interior: false, time: 'day', light: 'ciel gris', sky: 'builtin:overcast-field', set: ['trottoir', 'immeubles', 'lampadaire', 'voiture garée'] }],
+  shots: [
+    { fromWord: 0, place: 'salon', size: 'close', angle: 'low', view: 'front', move: 'snap', fx: [{ kind: 'punch' }], cast: [who('leo')], sfx: [{ what: 'porte' }] },
+    { fromWord: 4, place: 'salon', size: 'medium', angle: 'eye', view: '3/4-left', move: 'still', cast: [who('ana', 'surprised')], sfx: [{ what: 'cri' }] },
+    { fromWord: 6, place: 'salon', size: 'insert', angle: 'high', move: 'still', insert: { kind: 'object', show: 'la tasse' }, sfx: [{ what: 'tasse' }] },
+    { fromWord: 9, place: 'salon', size: 'wide', angle: 'eye', view: 'front', move: 'push', cast: [who('ana'), who('leo')] },
+    { fromWord: 11, place: 'rue', size: 'establishing', angle: 'high', view: 'front', move: 'pan', transition: 'whip', cast: [who('leo')], sfx: [{ what: 'pluie' }] },
+    { fromWord: 15, place: 'rue', size: 'medium', angle: 'eye', view: 'back', move: 'track', cast: [who('leo'), who('ana')] },
+    { fromWord: 18, place: 'rue', size: 'close', angle: 'low', view: '3/4-right', move: 'push', cast: [who('ana')], sfx: [{ what: 'flaques' }] },
+    { fromWord: 21, place: 'rue', size: 'wide', angle: 'top', view: 'front', move: 'pull', cast: [who('leo'), who('ana')] },
+  ].map((s, k) => ({ id: `S${k + 1}`, see: 'ce que montre clairement cette image du film', ...s })),
+};
+const PLATEAU = {
+  places: {
+    salon: {
+      room: { w: 5, d: 4.5, h: 2.5 },
+      objects: [
+        { name: 'fenêtre', for: 'mur avec fenêtre', at: [-1, -2.22], y: 0.9, size: [1.4, 1.2, 0.05] },
+        { name: 'canapé', for: 'canapé', at: [0, -1.6], size: [2, 0.85, 0.9], color: '#7a5c45' },
+        { name: 'table basse', for: 'table basse', at: [0, -0.5], size: [1, 0.4, 0.6] },
+        { name: 'tasse', for: 'table basse', at: [0.2, -0.5], y: 0.4, size: [0.08, 0.1, 0.08], shape: 'cylinder' },
+        { name: 'porte', for: 'porte', at: [2.47, 1], facing: -90, size: [0.9, 2.05, 0.05] },
+      ],
+      cast: { leo: { at: [1.6, 1], facing: -90 }, ana: { at: [-0.4, -1.6], facing: 0, on: 'canapé' } },
+    },
+    rue: {
+      ground: { w: 24, d: 16, name: 'trottoir' },
+      objects: [
+        { name: 'trottoir', for: 'trottoir', at: [0, -2], size: [24, 0.15, 3] },
+        { name: 'immeuble 1', for: 'immeubles', at: [-6, -6], size: [8, 12, 4] },
+        { name: 'immeuble 2', for: 'immeubles', at: [5, -6], size: [9, 15, 4] },
+        { name: 'lampadaire', for: 'lampadaire', at: [2, -0.8], size: [0.2, 4, 0.2], shape: 'cylinder' },
+        { name: 'voiture', for: 'voiture garée', at: [-3, 0.5], facing: 90, size: [1.8, 1.5, 4.2] },
+      ],
+      cast: { leo: { at: [0, 2], facing: 0 }, ana: { at: [0.8, 2], facing: 0 } },
+    },
+  },
+};
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+test('the plan passes when every place, set item and actor is there', () => {
+  const r = checkPlateau(PLATEAU, SCRIPT);
+  assert.deepEqual(r.errors, []);
+});
+
+test('the plan is refused with what is missing or does not fit', () => {
+  const p = clone(PLATEAU);
+  p.places.salon.objects = p.places.salon.objects.filter((o) => o.name !== 'porte');   // a set item not built
+  p.places.salon.objects[1].at = [4, -1.6];                                           // the sofa through the wall
+  delete p.places.rue.cast.ana;                                                       // Ana plays in the street, stands nowhere
+  p.places.salon.objects = p.places.salon.objects.filter((o) => o.name !== 'tasse');  // the insert shows nothing
+  const { errors } = checkPlateau(p, SCRIPT);
+  const all = errors.join('\n');
+  assert.match(all, /nothing is "for" the set item "porte"/);
+  assert.match(all, /canapé.*out of the room/);
+  assert.match(all, /rue\.cast\.ana: plays in rue/);
+  assert.match(all, /S3 \(insert\) looks at nothing/);
+});
+
+test('someone standing inside a piece of furniture is flagged, unless they sit on it', () => {
+  const p = clone(PLATEAU);
+  delete p.places.salon.cast.ana.on;
+  assert.match(checkPlateau(p, SCRIPT).warnings.join('\n'), /ana: stands inside "canapé"/);
+});
+
+test('a camera behind a wall comes back in on the same line, the lens widened as much', () => {
+  const cam = { pos: { x: 0, y: 1.6, z: -4 }, mm: 35, aim: { x: 0, y: 1.3, z: 0 } };
+  const r = intoRoom(cam, { w: 4, d: 4, h: 2.5 }, 0.25);
+  assert.ok(Math.abs(r.pos.z + 1.75) < 1e-9);
+  assert.ok(Math.abs(r.mm - 35 * (1.75 / 4)) < 1e-9);
+  assert.equal(intoRoom({ ...cam, pos: { x: 0, y: 1.6, z: 1 } }, { w: 4, d: 4, h: 2.5 }), null);
+});
+
+test('built through CozyClay MCP: a scene per place, the shots timed and framed, read back by the dressing', { skip: !fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here', timeout: 120_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'film-cozy-'));
+  const env = process.env.STUDIO_EPISODES_DIR;
+  process.env.STUDIO_EPISODES_DIR = dir;
+  try {
+    const ep = path.join(dir, 'pluie');
+    fs.mkdirSync(ep);
+    const timed = checkScript(SCRIPT, SOURCE);
+    assert.deepEqual(timed.errors, []);
+    for (const [f, v] of [['tournage.json', SCRIPT], ['shots.json', { shots: timed.shots, total: timed.total }], ['plateau.json', PLATEAU]]) fs.writeFileSync(path.join(ep, f), JSON.stringify(v));
+    const r = await buildCozy('pluie');
+    assert.equal(r.ok, true, report(r));
+    const project = JSON.parse(fs.readFileSync(path.join(ep, 'pluie.cclayproject'), 'utf8'));
+    const scenes = project.scenes.scenes;
+    assert.deepEqual(scenes.map((s) => s.name), ['salon', 'rue']);
+    const salon = scenes[0];
+    assert.deepEqual(salon.shotDocument.shots.map((s) => s.name), ['S1', 'S2', 'S3', 'S4']);
+    assert.equal(salon.stage.shotAspect, '9:16');
+    // the frames follow the voice: S1 is words 0-3, 2 s at 24 fps
+    assert.equal(salon.shotDocument.shots[0].startFrame, 0);
+    assert.equal(salon.shotDocument.shots[1].startFrame, Math.round(timed.shots[1].start * 24) - Math.round(timed.shots[0].start * 24));
+    // heights: Léo 1.8 m on the rig
+    const leo = salon.stage.characters.find((c) => c.subject === 'Léo');
+    assert.ok(Math.abs(leo.scale - 1.8 / RIG_STAND_M) < 0.002);
+    // objects keep their height and size
+    const window = salon.objects.find((o) => o.name === 'fenêtre');
+    assert.equal(window.y, 0.9);
+    assert.deepEqual([window.scaleX, window.scaleY, window.scaleZ], [1.4, 1.2, 0.05]);
+    // every camera inside the room
+    for (const s of salon.shotDocument.shots) {
+      const p = s.cameraKeys[0].framing.pos;
+      assert.ok(Math.abs(p.x) <= 2.5 && Math.abs(p.z) <= 2.25, `${s.name} camera at ${JSON.stringify(p)}`);
+    }
+    // the dressing understands the set: floor, four walls, the window and the door as openings, the furniture
+    const sheet = readCozyClayScene(path.join(ep, 'pluie.cclayproject'), { sceneIndex: 0 });
+    assert.equal(sheet.room.walls.length, 4);
+    assert.equal(sheet.room.openings.length, 2);
+    assert.equal(sheet.objects.find((o) => o.name === 'canapé').category, 'furniture');
+    const cozy = JSON.parse(fs.readFileSync(path.join(ep, 'cozy.json'), 'utf8'));
+    assert.deepEqual(cozy.shots.map((s) => s.shot), ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ep, 'studio.json'), 'utf8')).stages.cozy.files[0], 'pluie.cclayproject');
+  } finally {
+    process.env.STUDIO_EPISODES_DIR = env;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

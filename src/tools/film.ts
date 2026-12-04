@@ -20,7 +20,7 @@ async function film<T = any>(ctx: Pick<ToolContext, 'projectRoot'>, file: string
 }
 
 /** the stages the studio can run today; the others are shown but not owed yet */
-export const FILM_STAGES_READY = ['source', 'script'];
+export const FILM_STAGES_READY = ['source', 'script', 'cozy'];
 
 export type FilmStatus = { slug: string; done: string[]; stale: string[]; next: string | null; stages: string[]; ready: string[] };
 
@@ -118,16 +118,42 @@ const filmCheckScript: Tool = {
   },
 };
 
-export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript];
+const filmCozy: Tool = {
+  name: 'film_cozy',
+  description:
+    'Stage 2: check plateau.json (the sets you laid out with write_file) against the script, then build them in CozyClay through its MCP: ' +
+    'one scene per place, every shot framed by CozyClay, <project>.cclayproject saved. Returns every error to fix, or what was built.',
+  policy: 'auto',
+  mutating: true,
+  schema: { type: 'object', properties: {}, additionalProperties: false },
+  async run(_input, ctx) {
+    const { mod, slug } = await film<any>(ctx, 'cozy.mjs');
+    const r = await mod.buildCozy(slug);
+    return {
+      ok: r.ok,
+      summary: mod.report(r),
+      ...(r.ok ? { artifacts: [{ kind: 'file', path: r.cozy.project, mime: 'application/json', note: 'CozyClay project' }] } : {}),
+    };
+  },
+};
 
-/** the agent's brief: the studio, then the director's guide (studio-3d/film/agents/realisateur.md) */
-export function filmSystemPrompt(): string {
-  let guide = '';
+export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy];
+
+/** the guide of the stage at hand (studio-3d/film/agents/*.md): the director's until the script passes, then the set designer's */
+const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md' };
+function guideFor(next: string | null | undefined): string {
+  const file = GUIDES[next ?? ''];
+  if (!file) return '';
   try {
-    guide = fs.readFileSync(path.join(studioDir(), 'film', 'agents', 'realisateur.md'), 'utf8');
+    return fs.readFileSync(path.join(studioDir(), 'film', 'agents', file), 'utf8');
   } catch {
-    guide = '(studio-3d/film/agents/realisateur.md is missing)';
+    return `(studio-3d/film/agents/${file} is missing)`;
   }
+}
+
+/** the agent's brief: the studio, then the guide of the stage the episode is at */
+export function filmSystemPrompt(next?: string | null): string {
+  const guide = guideFor(next);
   return `Tu es l'agent du studio What If 3D. Un projet = un épisode : une voix du serveur :8005, découpée en plans, jouée dans
 CozyClay, habillée en VRM et en vrais décors, rendue en vidéo. Tu travailles avec tes outils, jamais en demandant à
 l'utilisateur de lancer des commandes. Réponds en français.
@@ -135,9 +161,10 @@ l'utilisateur de lancer des commandes. Réponds en français.
 ## Les étapes (dans l'ordre ; film_status dit où on en est)
 1. source : film_source { video } — si le projet a un identifiant de vidéo et pas encore de source.json. Il génère lui-même
    la voix si :8005 n'en a pas (payant : une seule fois) ; s'il refuse (erreur passagère de :8005, audio d'un autre texte), dis-le.
-2. script : écris tournage.json (write_file) selon le guide ci-dessous, puis film_check_script ; corrige jusqu'à OK.
-   Les étapes suivantes (CozyClay, mouvements, distribution VRM, habillage, caméra, visage, son, rendu) arrivent :
-   quand le script passe, résume le découpage à l'utilisateur et arrête-toi.
+2. script : écris tournage.json (write_file) selon le guide du réalisateur, puis film_check_script ; corrige jusqu'à OK.
+3. cozy : écris plateau.json (write_file) selon le guide du décorateur, puis film_cozy ; corrige jusqu'à OK.
+   Les étapes suivantes (mouvements, distribution VRM, habillage, caméra, visage, son, rendu) arrivent : quand les
+   décors sont construits, résume-les à l'utilisateur et arrête-toi.
 
 Ne réécris jamais le texte de la voix. Quand une étape est « stale », refais-la avant la suivante.
 

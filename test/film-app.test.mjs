@@ -46,8 +46,8 @@ test('write policy: the agent writes its script and notes, never what the stages
   const reg = new ToolRegistry(fsTools);
   const ctx = { projectId: 'p', projectRoot: root, dataRoot: root, skillDir: null, log: () => {} };
   const write = (p) => reg.run('write_file', { path: p, content: '{}' }, ctx);
-  for (const ok of ['tournage.json', 'NOTES.md', 'notes/idee.md', 'out/brouillon.json']) assert.equal((await write(ok)).ok, true, ok);
-  for (const no of ['source.json', 'shots.json', 'studio.json', 'voice.mp3', 'src/x.ts', '../evil.json']) assert.equal((await write(no)).ok, false, no);
+  for (const ok of ['tournage.json', 'plateau.json', 'NOTES.md', 'notes/idee.md', 'out/brouillon.json']) assert.equal((await write(ok)).ok, true, ok);
+  for (const no of ['source.json', 'shots.json', 'studio.json', 'cozy.json', 'la-pluie.cclayproject', 'voice.mp3', 'src/x.ts', '../evil.json']) assert.equal((await write(no)).ok, false, no);
 });
 
 test('a project over HTTP: created, its stages shown, the script checked by the agent tool, the files listed', async () => {
@@ -67,12 +67,12 @@ test('a project over HTTP: created, its stages shown, the script checked by the 
     const root = path.join(dir, 'projects', 'la-pluie');
     fs.writeFileSync(path.join(root, 'source.json'), JSON.stringify(SOURCE));
     fs.writeFileSync(path.join(root, 'studio.json'), JSON.stringify({ slug: 'la-pluie', stages: { source: { at: 'x' } } }));
-    assert.deepEqual(pipelineTodo(root), ['script']);
+    assert.deepEqual(pipelineTodo(root), ['script', 'cozy']);
     fs.writeFileSync(path.join(root, 'tournage.json'), JSON.stringify(SCRIPT));
     const r = await app.registry.run('film_check_script', {}, { projectId: 'la-pluie', projectRoot: root, dataRoot: dir, skillDir: null, log: () => {} });
     assert.equal(r.ok, true, r.summary);
     assert.match(r.summary, /^OK — 8 shots/);
-    assert.deepEqual(pipelineTodo(root), []);
+    assert.deepEqual(pipelineTodo(root), ['cozy']);
 
     const list = await (await fetch(`${base}/api/projects`)).json();
     const film = list.find((p) => p.id === 'la-pluie').film;
@@ -82,8 +82,10 @@ test('a project over HTTP: created, its stages shown, the script checked by the 
 
     // the agent is briefed as the studio's director, with where the episode stands
     const head = buildMessages({ projectRoot: root, history: [], maxChars: 200_000 }).map((m) => m.content).join('\n');
-    assert.match(head, /Agent réalisateur/);
     assert.match(head, /done: source script \| to run again: - \| next: cozy/);
+    // the brief carries the guide of the stage at hand: the set designer's now, not the director's
+    assert.match(head, /Agent décorateur/);
+    assert.doesNotMatch(head, /Agent réalisateur/);
   } finally {
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -95,7 +97,7 @@ test('MCP: an outside agent sees the film tools on a named project, and its call
   try {
     const tools = listMcpTools(app.registry);
     const names = tools.map((t) => t.name);
-    for (const n of ['studio_create_project', 'studio_projects', 'film_source', 'film_check_script', 'write_file']) assert.ok(names.includes(n), n);
+    for (const n of ['studio_create_project', 'studio_projects', 'film_source', 'film_check_script', 'film_cozy', 'write_file']) assert.ok(names.includes(n), n);
     assert.ok(!names.some((n) => n.startsWith('whatif_')));
     assert.deepEqual(tools.find((t) => t.name === 'film_source').inputSchema.required, ['project', 'video']);
 

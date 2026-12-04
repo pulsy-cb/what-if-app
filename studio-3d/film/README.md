@@ -15,7 +15,7 @@ quand elle a tourné, ce qu'elle a écrit et l'empreinte de ce qu'elle a lu. Rel
 |---|---|---|---|
 | 1a | source :8005 (voix générée et minutée si absente) | `node film/source.mjs <slug> --video <id>` | `source.json`, `voice.mp3` |
 | 1b | script de tournage (agent `agents/realisateur.md`, puis vérification) | `node film/script.mjs <slug>` | `tournage.json` → `shots.json` |
-| 2 | scène CozyClay par MCP | à venir | `<slug>.cclayproject` |
+| 2 | décors CozyClay par son MCP (agent `agents/decorateur.md`, puis construction) | `node film/cozy.mjs <slug>` | `plateau.json` → `<slug>.cclayproject`, `cozy.json` |
 | 3 | mouvements (CozyClay ouvert) | à venir | |
 | 4 | distribution VRM (taille, corpulence) | à venir | |
 | 5 | habillage + trous visuels | `dressing/` | |
@@ -31,3 +31,12 @@ forts (un par paragraphe) et la personne du narrateur.
 décor doit contenir), et les plans coupés sur les mots (`fromWord`), chacun avec son cadre, son mouvement, sa transition,
 ce qu'on voit, ce que fait chaque corps et chaque main, chaque visage, les sons, les effets. Le vérificateur applique les
 règles de rythme du studio What If (`src/tools/plan-shots.ts`) et écrit `shots.json` avec le minutage de chaque plan.
+
+`plateau.json` : pour chaque lieu, la pièce (`room`) ou le sol (`ground`), les objets du décor (nom, élément du `set`
+qu'ils construisent, centre au sol, taille réelle, hauteur, orientation, couleur) et la place de chaque personnage.
+`film/cozy.mjs` le vérifie contre le script, puis le construit **par le serveur MCP de CozyClay** (sans éditeur, sur son
+propre port 5199 : un éditeur ouvert sur 5184 n'est jamais touché) : une scène par lieu, chaque plan cadré par
+`frame_shot` (ramené dans la pièce si CozyClay le met derrière un mur, focale élargie d'autant). Il ajoute ensuite ce que
+le MCP ne sait pas écrire : la taille de chaque personnage (taille ÷ 1,7524 m, la figure de CozyClay à l'échelle 1) et
+les plans minutés sur la voix (24 i/s, les plans d'un lieu bout à bout ; `cozy.json` dit où chaque plan tombe dans
+l'épisode). CozyClay est cherché dans `~/Musique/2d/CozyClay` (`COZYCLAY_DIR`, monté en lecture seule dans le Docker).

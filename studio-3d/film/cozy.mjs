@@ -1,0 +1,378 @@
+// Stage 2 — the CozyClay scene. The director lays the sets out in plateau.json (one room or ground per place, every object
+// the script's `set` asks for, where each character stands); this stage checks the plan against the script, then builds
+// it through CozyClay's own MCP server (headless: scenes, objects, cast, and every shot framed by CozyClay's frame_shot),
+// saves <slug>.cclayproject, and adds what the MCP cannot write: each character's height and the timed shots.
+//
+//   node film/cozy.mjs <slug>          (needs tournage.json, shots.json from stage 1, plateau.json)
+//
+// Coordinates are CozyClay's: metres, x right, z toward the default camera (the front of a room is +z), y up,
+// facing in degrees with 0 facing +z. Written from CozyClay's tools and project format, not its code (AGPL).
+import fs from 'node:fs';
+import path from 'node:path';
+import { episodeDir, readJson, writeJson, markStage, hashOf } from './episode.mjs';
+import { bare } from './source.mjs';
+import { openCozy } from './cozy-mcp.mjs';
+import { focalToFovDeg, aimAngles } from '../dressing/camera.mjs';
+
+export const FPS = 24;
+/** the rig figure standing at scale 1 in CozyClay's default (cube) look, metres — CozyClay's figure.js STANDS.cube */
+export const RIG_STAND_M = 1.7524;
+const SCALE = { min: 0.2, max: 3 };
+const WALL = 0.1;
+
+// our framing words → CozyClay's frame_shot words
+const SIZE = { establishing: 'extreme wide shot', wide: 'wide shot', full: 'medium-wide shot', medium: 'medium shot', close: 'close-up', 'extreme-close': 'extreme close-up', ots: 'medium close-up', pov: 'medium shot', insert: 'close-up' };
+const LEVEL = { eye: 'eye', low: 'low', high: 'high', top: 'overhead', dutch: 'eye' };
+const VIEW = { front: ['front', 'right'], back: ['back', 'right'], left: ['profile', 'left'], right: ['profile', 'right'], '3/4-left': ['front three-quarter', 'left'], '3/4-right': ['front three-quarter', 'right'] };
+const SCREENISH = /\b(ecran|screen|moniteur|monitor|pc|ordinateur|computer|laptop|tele|tv|television|telephone|phone|terminal|tablette|tablet)\b/;
+
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const words = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+
+/** an object's footprint on the floor (axis-aligned box of its turned rectangle) */
+function footprint(o) {
+  const [w, , d] = o.size, a = ((o.facing || 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const hx = (w * c + d * s) / 2, hz = (w * s + d * c) / 2;
+  return { x0: o.at[0] - hx, x1: o.at[0] + hx, z0: o.at[1] - hz, z1: o.at[1] + hz, area: w * d };
+}
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0));
+const FLAT = /\b(tapis|rug|moquette|paillasson|marquage|ligne|passage|flaque|tache)\b/;
+
+/** what a shot's camera looks at: a cast id, or an object of the set (by name) */
+function aimOf(shot, place, plan) {
+  const said = plan.shots?.[shot.id]?.aim;
+  const objects = plan.objects || [];
+  const byName = (q) => { const want = words(q); return want.length ? objects.find((o) => want.every((w) => words(o.name).includes(w))) || objects.find((o) => want.some((w) => words(o.name).includes(w))) : null; };
+  if (said) {
+    if ((plan.cast || {})[said]) return { cast: said };
+    const o = byName(said);
+    return o ? { object: o } : { error: `plateau.shots.${shot.id}.aim "${said}" is neither a cast id of ${place} nor an object there` };
+  }
+  if (shot.subject && (plan.cast || {})[shot.subject]) return { cast: shot.subject };
+  if (shot.size === 'insert' || !shot.cast?.length) {
+    const kind = shot.insert?.kind;
+    const hit = (kind === 'screen' && objects.find((o) => SCREENISH.test(bare(o.name)) || words(o.name).some((w) => SCREENISH.test(w))))
+      || byName(shot.insert?.show || '')
+      || ((kind === 'phone' || kind === 'text') && Object.keys(plan.cast || {})[0] && { castFallback: Object.keys(plan.cast)[0] });
+    if (hit?.castFallback) return { cast: hit.castFallback, close: true };
+    if (hit) return { object: hit };
+    if (shot.size === 'insert') return { error: `${shot.id} (insert) looks at nothing found in ${place}: give plateau.shots.${shot.id}.aim (an object name or a cast id)` };
+  }
+  const first = (shot.cast || []).map((c) => c.id).find((id) => (plan.cast || {})[id]);
+  return first ? { cast: first } : { room: true };
+}
+
+/**
+ * The plan against the script: every place laid out, every `set` item built, everyone who plays there standing
+ * somewhere inside, nothing out of the room, nothing standing in something else.
+ */
+export function checkPlateau(plateau, script) {
+  const errors = [], warnings = [], E = (m) => errors.push(m), W = (m) => warnings.push(m);
+  const places = plateau?.places || {};
+  const castById = new Map((script.cast || []).map((c) => [c.id, c]));
+  for (const id of Object.keys(places)) if (!(script.places || []).some((p) => p.id === id)) W(`plateau.places.${id}: no such place in tournage.json (ignored)`);
+  for (const place of script.places || []) {
+    const plan = places[place.id], at = `plateau.places.${place.id}`;
+    const shots = (script.shots || []).filter((s) => s.place === place.id);
+    if (!plan) { if (shots.length) E(`${at}: missing (${shots.length} shots play there)`); continue; }
+    // the room or the ground
+    let bounds = null;
+    if (place.interior) {
+      const r = plan.room;
+      if (!r || ![r.w, r.d, r.h].every(isNum)) E(`${at}.room: an interior needs room { w, d, h } in metres`);
+      else if (r.w < 1.5 || r.d < 1.5 || r.w > 40 || r.d > 40 || r.h < 2 || r.h > 8) E(`${at}.room: ${r.w} × ${r.d} m, ${r.h} m high is not a room`);
+      else bounds = { x: r.w / 2, z: r.d / 2 };
+    } else {
+      const g = plan.ground;
+      if (!g || ![g.w, g.d].every(isNum)) E(`${at}.ground: an exterior needs ground { w, d } in metres (and its name: rue, trottoir, pelouse...)`);
+      else if (g.w < 4 || g.d < 4 || g.w > 300 || g.d > 300) E(`${at}.ground: ${g.w} × ${g.d} m?`);
+      else bounds = { x: g.w / 2, z: g.d / 2 };
+    }
+    // the objects
+    const objects = Array.isArray(plan.objects) ? plan.objects : [];
+    if (!objects.length) E(`${at}.objects: empty — the set is what the camera sees`);
+    const names = new Set();
+    for (const [k, o] of objects.entries()) {
+      const oat = `${at}.objects[${o?.name ?? k}]`;
+      if (!o?.name || typeof o.name !== 'string') { E(`${at}.objects[${k}]: no name (the dressing finds the model by it)`); continue; }
+      if (names.has(o.name)) E(`${oat}: two objects named "${o.name}" — number them (chaise 1, chaise 2)`);
+      names.add(o.name);
+      if (!Array.isArray(o.at) || o.at.length !== 2 || !o.at.every(isNum)) { E(`${oat}: at must be [x, z] in metres`); continue; }
+      if (!Array.isArray(o.size) || o.size.length !== 3 || !o.size.every((v) => isNum(v) && v > 0 && v <= 60)) { E(`${oat}: size must be [width, height, depth] in metres`); continue; }
+      if (o.y != null && (!isNum(o.y) || o.y < 0)) E(`${oat}: y is the height of its bottom above the floor, ≥ 0`);
+      if (o.shape && !['cube', 'cylinder', 'sphere', 'cone', 'capsule'].includes(o.shape)) E(`${oat}: shape is cube | cylinder | sphere | cone | capsule`);
+      if (o.color && !/^#[0-9a-fA-F]{6}$/.test(o.color)) E(`${oat}: color must be #rrggbb`);
+      if (bounds) {
+        const f = footprint(o), slack = 0.06;
+        if (f.x0 < -bounds.x - slack || f.x1 > bounds.x + slack || f.z0 < -bounds.z - slack || f.z1 > bounds.z + slack)
+          E(`${oat}: out of the ${place.interior ? 'room' : 'ground'} (x ${r3(f.x0)}..${r3(f.x1)}, z ${r3(f.z0)}..${r3(f.z1)}; it spans ±${bounds.x} × ±${bounds.z})`);
+        if (place.interior && (o.y || 0) + o.size[1] > plan.room.h + 0.01) E(`${oat}: goes through the ceiling (${r3((o.y || 0) + o.size[1])} m > ${plan.room.h} m)`);
+      }
+    }
+    // every set item built
+    for (const item of place.set || []) {
+      if (!objects.some((o) => o.for === item || (Array.isArray(o.for) && o.for.includes(item))))
+        E(`${at}: nothing is "for" the set item "${item}" (give the object(s) that build it  "for": "${item}")`);
+    }
+    // things standing in each other (on the floor; one on top of the other is y > 0)
+    const grounded = objects.filter((o) => Array.isArray(o.at) && Array.isArray(o.size) && !(o.y > 0.02) && !FLAT.test(bare(o.name)) && !words(o.name).some((w) => FLAT.test(w)));
+    for (let i = 0; i < grounded.length; i++) for (let j = i + 1; j < grounded.length; j++) {
+      const a = footprint(grounded[i]), b = footprint(grounded[j]), ov = overlapArea(a, b);
+      if (ov > 0.25 * Math.min(a.area, b.area) && ov > 0.02) W(`${at}: "${grounded[i].name}" and "${grounded[j].name}" stand in each other (${r3(ov)} m² shared) — move one, or raise one onto the other with y`);
+    }
+    // the cast
+    const cast = plan.cast || {};
+    const plays = new Set(shots.flatMap((s) => (s.cast || []).map((c) => c.id)));
+    for (const id of plays) if (!cast[id]) E(`${at}.cast.${id}: plays in ${place.id} (${shots.filter((s) => (s.cast || []).some((c) => c.id === id)).map((s) => s.id).join(', ')}) but stands nowhere`);
+    const marks = [];
+    for (const [id, m] of Object.entries(cast)) {
+      const cat = `${at}.cast.${id}`;
+      if (!castById.has(id)) { E(`${cat}: no such character in tournage.json`); continue; }
+      if (!Array.isArray(m?.at) || m.at.length !== 2 || !m.at.every(isNum)) { E(`${cat}: at must be [x, z]`); continue; }
+      if (m.facing != null && !isNum(m.facing)) E(`${cat}: facing is degrees (0 faces +z, the front)`);
+      if (m.y != null && (!isNum(m.y) || m.y < 0)) E(`${cat}: y ≥ 0`);
+      if (bounds && (Math.abs(m.at[0]) > bounds.x - 0.15 || Math.abs(m.at[1]) > bounds.z - 0.15)) E(`${cat}: at [${m.at}] is outside the ${place.interior ? 'room' : 'ground'} or in its wall`);
+      for (const o of objects) {
+        if (!Array.isArray(o.at) || !Array.isArray(o.size) || (o.y || 0) > 1.2) continue;
+        const f = footprint(o), top = (o.y || 0) + o.size[1];
+        const inside = m.at[0] > f.x0 + 0.08 && m.at[0] < f.x1 - 0.08 && m.at[1] > f.z0 + 0.08 && m.at[1] < f.z1 - 0.08;
+        if (inside && top > 0.25 && !m.on) W(`${cat}: stands inside "${o.name}" (top at ${r3(top)} m) — if they sit or lie on it, say  "on": "${o.name}"`);
+      }
+      marks.push([id, m]);
+    }
+    for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
+      const d = Math.hypot(marks[i][1].at[0] - marks[j][1].at[0], marks[i][1].at[1] - marks[j][1].at[1]);
+      if (d < 0.4) W(`${at}.cast: ${marks[i][0]} and ${marks[j][0]} are ${r3(d)} m apart — bodies overlap`);
+    }
+    // what each shot looks at
+    for (const s of shots) { const a = aimOf(s, place.id, plan); if (a.error) E(a.error); }
+  }
+  for (const id of Object.keys(plateau?.shots || {})) if (!(script.shots || []).some((s) => s.id === id)) W(`plateau.shots.${id}: no such shot`);
+  return { errors, warnings };
+}
+
+/** plateau.shots is global in the file; each place's plan sees it */
+function planOf(plateau, placeId) { return { ...(plateau.places?.[placeId] || {}), shots: plateau.shots || {} }; }
+
+// ---------------------------------------------------------------- building through CozyClay's MCP
+
+const CAMERA = /position\s+x (-?[\d.]+)\s+y (-?[\d.]+)\s+z (-?[\d.]+)[\s\S]*?lens\s+([\d.]+)mm[\s\S]*?distance\s+([\d.]+)m/;
+/** the camera CozyClay just set: where it stands, its lens, and what it looks at (the subject's centre of mass) */
+function cameraOf(described, target, standM) {
+  const m = described.match(CAMERA);
+  if (!m) throw new Error(`could not read CozyClay's camera from:\n${described.slice(0, 400)}`);
+  const [x, y, z, mm, dist] = m.slice(1).map(Number);
+  let aim = target;
+  if (target.y == null) {                     // frame_shot aims at the body's centre of mass: its height from the distance
+    const h = Math.hypot(target.x - x, target.z - z), v = Math.sqrt(Math.max(dist * dist - h * h, 0)), guess = 0.75 * standM;
+    aim = { ...target, y: Math.abs(y + v - guess) < Math.abs(y - v - guess) ? y + v : y - v };
+  }
+  return { pos: { x, y, z }, mm, aim };
+}
+/** as a shot key; CozyClay frames on its 16:9 gate, so the vertical field it framed with is kept whatever the aspect */
+function keyOf(cam) {
+  const { yaw, pitch } = aimAngles(cam.pos, cam.aim);
+  return { pos: { x: r3(cam.pos.x), y: r3(cam.pos.y), z: r3(cam.pos.z) }, yaw: Number(yaw.toFixed(5)), pitch: Number(pitch.toFixed(5)), fovDeg: Number(focalToFovDeg(cam.mm, 'fullFrame', 16 / 9).toFixed(4)), focalMm: cam.mm };
+}
+/** a camera frame_shot put behind a wall comes back inside on the same line of sight, the lens widened as much as it
+ *  came closer, so the subject keeps its size in the frame (null when it is inside already) */
+export function intoRoom(cam, room, margin = 0.25) {
+  const bx = room.w / 2 - margin, bz = room.d / 2 - margin, { pos: p, aim: a } = cam;
+  if (Math.abs(p.x) <= bx && Math.abs(p.z) <= bz && p.y <= room.h - 0.1) return null;
+  let s = 1;                                   // the share of the aim→camera line that stays inside
+  for (const [k, b] of [['x', bx], ['z', bz]]) {
+    const d = p[k] - a[k];
+    if (Math.abs(p[k]) > b && Math.abs(d) > 1e-6) s = Math.min(s, ((Math.sign(d) * b) - a[k]) / d);
+  }
+  if (p.y > room.h - 0.1 && p.y - a.y > 1e-6) s = Math.min(s, (room.h - 0.1 - a.y) / (p.y - a.y));
+  s = Math.max(0.05, s);
+  const at = (k) => a[k] + s * (p[k] - a[k]);
+  return { pos: { x: at('x'), y: at('y'), z: at('z') }, mm: Math.max(8, cam.mm * s), aim: a };
+}
+
+const idInParens = (s) => (s.match(/\(([^()\s]+)\)/) || [])[1];
+
+/** the id of the newest object of the open scene (CozyClay lists the set in the order it was built) */
+async function lastObjectId(cc, count) {
+  const d = await cc.call('describe_scene', { object_cursor: Math.max(count - 1, 0), limit: 1 });
+  const set = d.split(/\nSET /)[1] || '';
+  const line = set.split('\n').find((l) => /^\s{2}\S+\s{2}.*\bat x\b/.test(l));
+  if (!line) throw new Error(`could not read the new object's id from describe_scene:\n${set.slice(0, 300)}`);
+  return line.trim().split(/\s{2,}/)[0];
+}
+
+async function buildPlace(cc, place, plan, script, first) {
+  const out = { objects: [], cast: {} };
+  if (!first) await cc.call('add_scene', { name: place.id });
+  let count = 0;
+  const put = async (o) => {
+    await cc.call('place_object', { kind: o.shape || 'cube', name: o.name, x: o.at[0], z: o.at[1], facing: o.facing || 0 });
+    const id = await lastObjectId(cc, ++count);
+    const unit = o.shape === 'capsule' ? [0.7, 1.4, 0.7] : o.shape === 'plane' ? [2, 1, 2] : [1, 1, 1];
+    // place_object stands everything on the floor: the height goes in with the size
+    await cc.call('update_object', { id, ...(o.y ? { y: o.y } : {}), scale_x: o.size[0] / unit[0], scale_y: o.size[1] / unit[1], scale_z: o.size[2] / unit[2], ...(o.color ? { color: o.color } : {}) });
+    out.objects.push({ id, name: o.name, for: o.for ?? null });
+    return id;
+  };
+  // the room: a floor, four walls (a camera may look any way), no ceiling (the dressing closes it); or the ground
+  if (place.interior) {
+    const { w, d, h } = plan.room, c = plan.room.colors || {};
+    await put({ name: plan.room.floor || 'sol', shape: 'plane', at: [0, 0], size: [w, 1, d], color: c.floor || '#b49a7c' });
+    const wall = c.walls || '#d8d2c6';
+    await put({ name: 'mur du fond', at: [0, -d / 2 - WALL / 2], size: [w + 2 * WALL, h, WALL], color: wall });
+    await put({ name: 'mur de face', at: [0, d / 2 + WALL / 2], size: [w + 2 * WALL, h, WALL], color: wall });
+    await put({ name: 'mur gauche', at: [-w / 2 - WALL / 2, 0], size: [WALL, h, d], color: wall });
+    await put({ name: 'mur droit', at: [w / 2 + WALL / 2, 0], size: [WALL, h, d], color: wall });
+  } else {
+    await put({ name: plan.ground.name || 'sol', shape: 'plane', at: [0, 0], size: [plan.ground.w, 1, plan.ground.d], color: plan.ground.color || '#8a8a84' });
+  }
+  for (const o of plan.objects) await put(o);
+  // the cast: everyone placed for this place
+  for (const [id, m] of Object.entries(plan.cast || {})) {
+    const who = script.cast.find((c) => c.id === id);
+    const r = await cc.call('add_character', { subject: who.name || id, x: m.at[0], z: m.at[1], facing: m.facing || 0 });
+    const ccId = idInParens(r);
+    if (!ccId) throw new Error(`could not read the character id CozyClay gave ${id}: ${r.slice(0, 200)}`);
+    if (m.y) await cc.call('place_character', { character: ccId, y: m.y });
+    out.cast[id] = ccId;
+  }
+  return out;
+}
+
+/** every shot of a place framed by CozyClay (frame_shot on its subject, or a lens set on the object it shows) */
+async function frameShots(cc, place, plan, shots, built, script, sceneName) {
+  await cc.call('switch_scene', { name: sceneName });
+  const keys = {}, walled = [];
+  for (const s of shots) {
+    const a = aimOf(s, place.id, plan);
+    let target, standM = RIG_STAND_M;
+    if (a.cast) {
+      const m = plan.cast[a.cast], who = script.cast.find((c) => c.id === a.cast);
+      standM = who?.heightM || RIG_STAND_M;
+      await cc.call('focus_character', { character: built.cast[a.cast] });
+      const [view, side] = VIEW[s.view] || VIEW['3/4-left'];
+      await cc.call('frame_shot', { size: a.close ? 'extreme close-up' : SIZE[s.size] || 'medium shot', view, level: LEVEL[s.angle] || 'eye', side });
+      target = { x: m.at[0], z: m.at[1] };
+      const inside = plan.room && intoRoom(cameraOf(await cc.call('describe_scene', { limit: 1 }), target, standM), plan.room);
+      if (inside) {
+        const { pos: p, aim: t } = inside;
+        await cc.call('set_camera', { x: r3(p.x), y: r3(p.y), z: r3(p.z), focal_mm: Math.round(inside.mm * 10) / 10, look_at_x: r3(t.x), look_at_y: r3(t.y), look_at_z: r3(t.z) });
+        target = t;
+        walled.push(s.id);
+      }
+    } else if (a.object) {
+      const o = a.object, size = Math.max(...o.size), dist = Math.max(0.4, size * 1.1 + 0.15), yaw = ((o.facing || 0) * Math.PI) / 180;
+      const c = { x: o.at[0], y: (o.y || 0) + o.size[1] * (SCREENISH.test(bare(o.name)) ? 0.75 : 0.5), z: o.at[1] };
+      const lift = s.angle === 'high' || s.angle === 'top' ? 0.5 * dist : s.angle === 'low' ? -0.3 * dist : 0.1 * dist;
+      await cc.call('set_camera', { x: c.x + Math.sin(yaw) * dist, y: Math.max(0.15, c.y + lift), z: c.z + Math.cos(yaw) * dist, focal_mm: 50, look_at_x: c.x, look_at_y: c.y, look_at_z: c.z });
+      target = c;
+    } else {                                   // a room with nobody: from the front corner, toward the back
+      const r = plan.room || plan.ground, h = Math.min(plan.room?.h ?? 3, 3) * 0.6;
+      const c = { x: 0, y: 1.1, z: -(r.d / 4) };
+      await cc.call('set_camera', { x: r.w * 0.35, y: h, z: r.d * 0.45, focal_mm: 24, look_at_x: c.x, look_at_y: c.y, look_at_z: c.z });
+      target = c;
+    }
+    keys[s.id] = keyOf(cameraOf(await cc.call('describe_scene', { limit: 1 }), target, standM));
+  }
+  return { keys, walled };
+}
+
+const followCam = () => ({ distance: 3, height: 1.6, response: 0.7, lead: 0.25, railStartMode: 'head', pitchOffsetDeg: 0, orbitOffsetDeg: 0 });
+
+/** what the MCP cannot write: scene names, heights, the film's aspect, and the timed shots (one CozyClay scene per place) */
+export function finishProject(project, { script, timed, built, keys, aspect }) {
+  const scenes = project.scenes.scenes, map = [];
+  const byPlace = new Map();
+  for (const s of timed.shots) byPlace.set(s.place, [...(byPlace.get(s.place) || []), s]);
+  for (const place of script.places) {
+    const b = built[place.id];
+    if (!b) continue;
+    const scene = scenes[b.sceneIndex];
+    scene.name = place.id;
+    scene.stage.shotAspect = aspect;
+    for (const [id, ccId] of Object.entries(b.cast)) {
+      const ch = scene.stage.characters.find((c) => c.id === ccId), who = script.cast.find((c) => c.id === id);
+      if (!ch || !who) continue;
+      ch.scale = r3(Math.min(SCALE.max, Math.max(SCALE.min, (who.heightM || RIG_STAND_M) / RIG_STAND_M)));
+      ch.subject = who.name || id;
+    }
+    let f = 0;
+    const shots = [];
+    for (const s of byPlace.get(place.id) || []) {
+      const frames = Math.max(1, Math.round(s.end * FPS) - Math.round(s.start * FPS));
+      const k = keys[s.id];
+      shots.push({
+        id: `shot-${s.id.toLowerCase()}`, name: s.id, startFrame: f, endFrame: f + frames - 1,
+        cameraKeys: [{ id: `camera-key-${s.id.toLowerCase()}`, frame: f, framing: { pos: k.pos, yaw: k.yaw, pitch: k.pitch, fovDeg: k.fovDeg } }],
+        camera: { mode: 'keys', followCam: followCam(), cameraRail: null, railFollow: null, craneHeight: null, dollyTiming: null },
+        subjectIds: (s.cast || []).map((c) => b.cast[c.id]).filter(Boolean),
+      });
+      map.push({ shot: s.id, scene: place.id, sceneIndex: b.sceneIndex, startFrame: f, endFrame: f + frames - 1, episodeStart: s.start, episodeEnd: s.end, focalMm: k.focalMm });
+      f += frames;
+    }
+    scene.shotDocument = { version: 8, frameCount: Math.max(f, 1), waypoints: [], shots };
+  }
+  map.sort((a, b) => a.episodeStart - b.episodeStart);
+  return map;
+}
+
+export async function buildCozy(slug, { log = () => {} } = {}) {
+  const dir = episodeDir(slug);
+  const script = readJson(path.join(dir, 'tournage.json')), timed = readJson(path.join(dir, 'shots.json')), plateau = readJson(path.join(dir, 'plateau.json'));
+  if (!script || !timed) return { ok: false, errors: ['run the script stage first (tournage.json checked into shots.json)'], warnings: [] };
+  if (!plateau) return { ok: false, errors: ['no plateau.json: lay the sets out first'], warnings: [] };
+  const { errors, warnings } = checkPlateau(plateau, script);
+  if (errors.length) return { ok: false, errors, warnings };
+  const aspect = script.aspect === '16:9' ? '16:9' : '9:16';
+  const file = `${slug}.cclayproject`;
+  const cc = await openCozy({ projectRoot: dir });
+  const built = {}, keys = {}, notes = [];
+  try {
+    // the empty project comes with one scene and a stand-in character: the first place takes the scene, the stand-in goes
+    const first = await cc.call('describe_scene', { limit: 5 });
+    for (const id of [...first.matchAll(/^\s+Character \d+ (\S+)/gm)].map((m) => m[1])) await cc.call('remove_character', { character: id });
+    const firstScene = (first.match(/^Scene: (.+?)\s{2}/m) || [])[1] || 'SCENE 01';
+    const used = script.places.filter((p) => timed.shots.some((s) => s.place === p.id));
+    for (const [i, place] of used.entries()) {
+      log(`set ${place.id}`);
+      built[place.id] = { ...(await buildPlace(cc, place, planOf(plateau, place.id), script, i === 0)), sceneIndex: i, sceneName: i === 0 ? firstScene : place.id };
+    }
+    for (const place of used) {
+      log(`shots ${place.id}`);
+      const f = await frameShots(cc, place, planOf(plateau, place.id), timed.shots.filter((s) => s.place === place.id), built[place.id], script, built[place.id].sceneName);
+      Object.assign(keys, f.keys);
+      if (f.walled.length) notes.push(`${place.id}: ${f.walled.join(', ')} — frame_shot put the camera behind a wall; brought back in on the same line, lens widened to keep the framing`);
+    }
+    await cc.call('save_project', { path: file, name: script.title || slug, overwrite: true });
+  } finally {
+    cc.close();
+  }
+  const project = readJson(path.join(dir, file));
+  if (!project) throw new Error(`CozyClay did not write ${file}`);
+  const map = finishProject(project, { script, timed, built, keys, aspect });
+  fs.writeFileSync(path.join(dir, file), JSON.stringify(project));
+  const cozy = { schema: 'whatif.cozy.v1', project: file, fps: FPS, aspect, scenes: Object.fromEntries(Object.entries(built).map(([p, b]) => [p, { index: b.sceneIndex, objects: b.objects, cast: b.cast }])), shots: map };
+  writeJson(path.join(dir, 'cozy.json'), cozy);
+  markStage(slug, 'cozy', { files: [file, 'cozy.json'], inputs: hashOf(plateau, timed), notes: [...warnings, ...notes] });
+  return { ok: true, errors: [], warnings, notes, cozy };
+}
+
+export function report(r) {
+  if (!r.ok) return [`NOT BUILT — ${r.errors.length} error(s) in plateau.json:`, ...r.errors.map((e) => `- ${e}`), ...(r.warnings.length ? ['', 'warnings:', ...r.warnings.map((w) => `- ${w}`)] : [])].join('\n');
+  const c = r.cozy;
+  return [
+    `OK — ${c.project}: ${Object.keys(c.scenes).length} scene(s), ${c.shots.length} shots framed by CozyClay`,
+    ...Object.entries(c.scenes).map(([p, s]) => `  ${p}: ${s.objects.length} objects, cast ${Object.keys(s.cast).join(', ') || '-'}`),
+    ...(r.notes?.length ? r.notes.map((n) => `note: ${n}`) : []),
+    ...(r.warnings.length ? ['', 'warnings (built anyway; fix plateau.json and run again if they show):', ...r.warnings.map((w) => `- ${w}`)] : []),
+    '',
+    'open it in CozyClay to look: File › Open, or  cclay open',
+  ].join('\n');
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+  const [slug] = process.argv.slice(2);
+  if (!slug) { console.error('usage: node film/cozy.mjs <slug>'); process.exit(2); }
+  buildCozy(slug, { log: (m) => console.error(m) }).then((r) => { console.log(report(r)); process.exit(r.ok ? 0 : 1); }).catch((e) => { console.error(e.stack || e.message); process.exit(1); });
+}
