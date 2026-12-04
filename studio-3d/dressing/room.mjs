@@ -122,7 +122,7 @@ export function dressRoom(sheet, styleOverride = {}) {
 }
 export const dressRoomFromProject = (path, style) => dressRoom(orientSheet(readCozyClayScene(path)), style);
 
-if (process.argv[1]?.endsWith('room.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const d = dressRoomFromProject(process.argv[2]);
   console.log(JSON.stringify({ openings: d.openings, warnings: d.warnings, walls: d.walls.map((w) => [w.id, w.innerDir, w.baseboard.faceCoord]) }, null, 1));
 }

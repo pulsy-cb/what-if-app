@@ -81,7 +81,7 @@ export async function placeWithSearch(sheet, idx, deps, opts = {}) {
   return res;
 }
 
-if (process.argv[1]?.endsWith('find.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const { readCozyClayScene } = await import('./read-scene.mjs'); const { orientSheet } = await import('./orient.mjs'); const { loadIndex } = await import('./polyfork-index.mjs');
   const { searchPolyforkLive, ensurePolyforkAssets } = await import('./polyfork-registry.mjs');
   const { searchPolyPizza } = await import('./polypizza-registry.mjs'); const { fetchGlbEntry } = await import('./glb.mjs');

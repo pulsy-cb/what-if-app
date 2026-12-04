@@ -248,7 +248,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.e
   };
 }
 
-if (process.argv[1]?.endsWith('read-scene.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const t = performance.now();
   const sheet = readCozyClayScene(process.argv[2], { sceneIndex: Number(process.argv[3]) || 0 });
   console.error(`read in ${(performance.now() - t).toFixed(1)} ms`);

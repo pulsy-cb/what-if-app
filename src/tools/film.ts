@@ -20,7 +20,7 @@ async function film<T = any>(ctx: Pick<ToolContext, 'projectRoot'>, file: string
 }
 
 /** the stages the studio can run today; the others are shown but not owed yet */
-export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion', 'cast'];
+export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion', 'cast', 'dress'];
 
 export type FilmStatus = { slug: string; done: string[]; stale: string[]; next: string | null; stages: string[]; ready: string[] };
 
@@ -215,10 +215,55 @@ const filmCast: Tool = {
   },
 };
 
-export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion, filmCast];
+const filmDress: Tool = {
+  name: 'film_dress',
+  description:
+    'Stage 5: dress every place — each block of the CozyClay set becomes a real model of the catalogues (placed, measured, ' +
+    'settled), the rooms get their floors, walls and doors, each character becomes the VRM of its role (cast.json) playing ' +
+    'its CozyClay acting — with the choices of habillage.json (written with write_file: a model for a piece, words to search ' +
+    'it by), then picture every shot dressed: out/dress-shots.png (look at it). Returns per place the pieces still drawn as ' +
+    'CozyClay shapes and why. { candidates: { place, piece, words? } } lists the models that could stand for one piece, ' +
+    'each placed and measured (deformation, scale), to choose from.',
+  policy: 'auto',
+  mutating: true,
+  schema: {
+    type: 'object',
+    properties: {
+      candidates: {
+        type: 'object',
+        properties: { place: { type: 'string' }, piece: { type: 'string' }, words: { type: 'array', items: { type: 'string' }, description: 'English search words when the piece\'s name says nothing useful' } },
+        required: ['place', 'piece'],
+        additionalProperties: false,
+        description: 'only list the candidate models of one piece',
+      },
+    },
+    additionalProperties: false,
+  },
+  async run(input, ctx) {
+    const { mod, slug } = await film<any>(ctx, 'dress.mjs');
+    const c = (input as { candidates?: { place: string; piece: string; words?: string[] } }).candidates;
+    if (c) {
+      const r = await mod.candidates(slug, { place: c.place, piece: c.piece, words: c.words?.length ? c.words : null });
+      const pct = (v: number) => `${Math.round(v * 100)} %`;
+      return {
+        ok: true,
+        summary: [`${c.piece} (box ${r.box.map((v: number) => v.toFixed(2)).join(' × ')} m) — ${r.candidates.length} candidate(s):`,
+          ...r.candidates.map((x: any) => `${x.modelId} — "${x.title}" (${x.source}): deformation ${pct(x.deformation)}, scale ×${x.meanScale.toFixed(2)}${x.withinLimit ? '' : ' (over the limit: a pick needs maxDeformation + why)'}${x.notes?.length ? `; ${x.notes.join('; ')}` : ''}`)].join('\n'),
+      };
+    }
+    const r = await mod.buildDress(slug);
+    return {
+      ok: r.ok,
+      summary: mod.report(r),
+      artifacts: (r.images || []).map((p: string) => ({ kind: 'image', path: p, mime: 'image/png', note: 'every shot dressed, at its middle' })),
+    };
+  },
+};
+
+export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion, filmCast, filmDress];
 
 /** the guide of the stage at hand (studio-3d/film/agents/*.md): the director's until the script passes, then the set designer's */
-const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md', cast: 'casting.md' };
+const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md', cast: 'casting.md', dress: 'habilleur.md' };
 function guideFor(next: string | null | undefined): string {
   const file = GUIDES[next ?? ''];
   if (!file) return '';
@@ -246,8 +291,10 @@ l'utilisateur de lancer des commandes. Réponds en français.
    planches du moteur, corrige jeu.json (ou plateau.json + film_cozy quand c'est le décor qui gêne) jusqu'à ce que le jeu se lise.
 5. cast : écris casting.json (write_file) selon le guide du directeur de casting, puis film_cast ; regarde out/casting.png
    et corrige jusqu'à ce que chacun ressemble à son rôle (âge, allure, tenue) et ait sa taille.
-   Les étapes suivantes (habillage, caméra, visage, son, rendu) arrivent : quand la distribution est faite, résume-la à
-   l'utilisateur et arrête-toi.
+6. dress : film_dress habille chaque lieu (vrais modèles, VRM qui jouent) ; regarde out/dress-shots.png, puis écris
+   habillage.json (write_file) selon le guide de l'habilleur pour les pièces restées en blocs ou mal choisies, et relance.
+   Les étapes suivantes (caméra, visage, son, rendu) arrivent : quand l'habillage est fait, résume-le à l'utilisateur et
+   arrête-toi.
 
 Ne réécris jamais le texte de la voix. Quand une étape est « stale », refais-la avant la suivante.
 

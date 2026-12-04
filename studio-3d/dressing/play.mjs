@@ -1,15 +1,17 @@
 // Serves the preview: the dressed room, the characters playing their retargeted CozyClay takes, the CozyClay cuts.
-//   node play.mjs <preview.json> [--port 3109]      (preview.json from preview-data.mjs)
+//   node play.mjs <preview.json> [--port 3109] [--characters <dir of VRMs>]      (preview.json from preview-data.mjs)
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { POLYPIZZA_MODELS_DIR } from './polypizza-registry.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
-const STUDIO = path.resolve(here, '..'), CHARS = path.resolve(STUDIO, '../data/characters');
+const STUDIO = path.resolve(here, '..');
 const args = process.argv.slice(2);
+// the VRMs it may load: the studio's library, or an episode's own cast (--characters <dir>)
+const CHARS = path.resolve(args.includes('--characters') ? args[args.indexOf('--characters') + 1] : path.resolve(STUDIO, '../data/characters'));
 // several previews (one per scene of a multi-scene project) play one after the other: /?s=1 is the second
-const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--port'), file = files[0];
+const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--port' && args[i - 1] !== '--characters'), file = files[0];
 const port = Number(args[args.indexOf('--port') + 1]) || 3109;
 if (!file) { console.error('usage: play.mjs <preview.json> [more previews…] [--port N]'); process.exit(1); }
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.json': 'application/json' };

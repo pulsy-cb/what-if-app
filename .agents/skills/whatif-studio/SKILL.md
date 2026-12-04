@@ -29,7 +29,10 @@ journalisé dans le fil « MCP · journal » du projet.
 6. Écris `casting.json` selon le guide du directeur de casting (`studio-3d/film/agents/casting.md` : un VRM par
    personnage — bibliothèque, service VRoid, ou recette), puis `film_cast { project }` (`{ library: true }` la
    bibliothèque, `{ catalog: {...} }` les pièces du service) — regarde `out/casting.png`.
-7. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
+7. `film_dress { project }` habille chaque lieu (vrais modèles, VRM qui jouent) — regarde `out/dress-shots.png`, puis
+   écris `habillage.json` selon le guide de l'habilleur (`studio-3d/film/agents/habilleur.md` : un modèle pour une
+   pièce restée en bloc, des mots pour la chercher ; `{ candidates: { place, piece } }` les modèles possibles) et relance.
+8. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
 
-Ne réécris jamais le texte de la voix. Les étapes suivantes (habillage, caméra,
+Ne réécris jamais le texte de la voix. Les étapes suivantes (caméra,
 visages, son, rendu) arrivent dans le studio une par une.

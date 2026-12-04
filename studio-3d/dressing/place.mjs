@@ -196,7 +196,7 @@ export async function placeScene(sheet, idx, { picks = {}, limit = 6, maxDeforma
   return out;
 }
 
-if (process.argv[1]?.endsWith('place.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const { readCozyClayScene } = await import('./read-scene.mjs'); const { orientSheet } = await import('./orient.mjs'); const { loadIndex } = await import('./polyfork-index.mjs');
   const t = performance.now();
   const res = await placeScene(orientSheet(readCozyClayScene(process.argv[2])), loadIndex());

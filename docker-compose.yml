@@ -16,6 +16,7 @@ services:
       WHATIF_HOST: 127.0.0.1
       WHATIF_PORT: ${WHATIF_PORT:-3030}
       VROID_STUDIO_URL: ${VROID_STUDIO_URL:-http://127.0.0.1:8787}
+      POLY_PIZZA_API_KEY: ${POLY_PIZZA_API_KEY:-}       # stage 5 searches Poly Pizza for set pieces (free key, in .env only)
       WHATIF_ALLOWED_ORIGINS: ${WHATIF_ALLOWED_ORIGINS:-}
       WHATIF_AUTH_TOKEN: ${WHATIF_AUTH_TOKEN:-}
       WHATIF_MCP_TOKEN: ${WHATIF_MCP_TOKEN:-}

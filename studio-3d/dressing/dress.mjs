@@ -20,8 +20,8 @@ const brief = (r) => {
   return { piece: r.group, model: c?.model.title ?? null, modelId: c?.model.id ?? null, status: c?.status === 'ok' ? 'ok' : 'cozyclay-shape', deformation: c?.deformation ?? null, reasons: c?.reasons ?? [], notes: c?.notes ?? [], needsSearch: r.needsSearch };
 };
 
-export async function startDress(project, { deps = {}, style = {}, maxDeformation = MAX_DEFORMATION } = {}) {
-  const sheet = orientSheet(typeof project === 'string' ? readCozyClayScene(project) : readCozyClayScene(project));
+export async function startDress(project, { deps = {}, style = {}, maxDeformation = MAX_DEFORMATION, sceneIndex } = {}) {
+  const sheet = orientSheet(readCozyClayScene(project, sceneIndex === undefined ? {} : { sceneIndex }));
   const idx = loadIndex();
   const picks = {}; const decisions = [];
   let run = await placeScene(sheet, idx, { maxDeformation });
@@ -61,6 +61,26 @@ export async function startDress(project, { deps = {}, style = {}, maxDeformatio
   };
 }
 
+/** Every piece still drawn as its CozyClay shape gets the best candidate the live catalogues have, when it deforms the
+ *  model no more than `limit` and keeps its scale near 1 (0.75–1.3); `skip` names pieces left alone (an agent chose them).
+ *  Returns the pieces it picked. */
+export async function autoPick(session, { limit = 0.45, skip = new Set(), words = {} } = {}) {
+  const picked = [], searched = new Set();
+  for (const p of session.pieces().filter((x) => x.status !== 'ok' && !skip.has(x.piece))) {
+    // a family of numbered pieces (immeuble_1 … immeuble_29) is searched online once: what that search found joins the
+    // local index, where its other members look
+    const family = String(p.piece).replace(/_\d+$/, ''), more = !searched.has(family) || !!words[p.piece];
+    searched.add(family);
+    const c = await session.candidates(p.piece, { more, words: words[p.piece] || null });
+    const best = c.candidates.find((x) => x.meanScale >= 0.75 && x.meanScale <= 1.3);
+    if (best && best.deformation <= limit) {
+      await session.pick(p.piece, best.modelId, { maxDeformation: limit, why: `auto: best candidate (${(best.deformation * 100).toFixed(0)} %) under ${(limit * 100).toFixed(0)} %` });
+      picked.push(p.piece);
+    }
+  }
+  return picked;
+}
+
 /** The tools an agent harness exposes (same shape as CozyClay's lowvis ones: name, description, run). */
 export function dressTools(session) {
   return [
@@ -71,17 +91,13 @@ export function dressTools(session) {
   ];
 }
 
-if (process.argv[1]?.endsWith('dress.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const [project, out = 'dressed-scene.json'] = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--auto');
   const auto = process.argv.includes('--auto') ? Number(process.argv[process.argv.indexOf('--auto') + 1]) : 0;
   const { searchPolyforkLive, ensurePolyforkAssets } = await import('./polyfork-registry.mjs');
   const { searchPolyPizza } = await import('./polypizza-registry.mjs'); const { fetchGlbEntry } = await import('./glb.mjs');
   const s = await startDress(project, { deps: { search: searchPolyforkLive, ensure: ensurePolyforkAssets, searchPizza: searchPolyPizza, fetchGlb: fetchGlbEntry } });
-  for (const p of s.pieces().filter((x) => x.status !== 'ok')) {
-    const c = await s.candidates(p.piece, { more: true });
-    const best = c.candidates.find((x) => x.meanScale >= 0.75 && x.meanScale <= 1.3);
-    if (auto && best && best.deformation <= auto) await s.pick(p.piece, best.modelId, { maxDeformation: auto, why: `auto: best candidate (${(best.deformation * 100).toFixed(0)} %) under ${(auto * 100).toFixed(0)} %` });
-  }
+  if (auto) await autoPick(s, { limit: auto });
   const d = await s.write(out);
   for (const p of s.pieces()) console.log(p.piece.padEnd(8), p.status.padEnd(9), String(p.model).padEnd(18), p.deformation !== null ? `${(p.deformation * 100).toFixed(0)} %` : '', p.reasons.join('; '));
   console.log(`issues: ${d.issues.length}, unresolved: ${d.unresolved.length}, credits: ${d.credits.length} → ${out}`);

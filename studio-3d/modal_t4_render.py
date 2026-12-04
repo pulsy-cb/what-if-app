@@ -3,6 +3,7 @@
 Usage:
     modal run modal_t4_render.py --mode probe
     modal run modal_t4_render.py --mode dressing-preview --preview X.json --out Y.mp4
+    modal run modal_t4_render.py --mode dressing-stills --job job.json      (stills of several places, one T4 each)
 """
 
 from __future__ import annotations
@@ -312,6 +313,39 @@ def render_video_remote(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@app.function(image=image, gpu="T4", timeout=900, scaledown_window=120)
+def render_stills_remote(bundle_zip: bytes, frames: list[int], long: int = 1280) -> dict[str, Any]:
+    """Some frames of a dressing preview (dressing/play.html), each as a JPEG: the stills a stage checks its shots with."""
+    from playwright.sync_api import sync_playwright
+
+    t0 = time.time()
+    tmp = tempfile.mkdtemp(prefix="studio3d_stills_")
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle_zip), "r") as zf:
+            zf.extractall(tmp)
+        httpd, port = _start_static_server(tmp)
+        try:
+            with sync_playwright() as p:
+                browser, webgl_info, _ = _launch_gpu_browser(p)
+                try:
+                    page = browser.new_page(viewport={"width": 1400, "height": 1400})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{port}/play.html?long={int(long)}", wait_until="networkidle", timeout=120000)
+                    page.wait_for_function("() => window.__READY__ === true", timeout=300000)
+                    jpgs = []
+                    for f in frames:
+                        data_url = page.evaluate("(f) => window.__frame(f)", int(f))
+                        jpgs.append(base64.b64decode(data_url.split(",", 1)[1]))
+                    return {"jpgs": jpgs, "webgl_renderer": webgl_info, "total_s": round(time.time() - t0, 2), "errors": errors}
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _zip_dressing_preview(studio_dir: pathlib.Path, chars_dir: pathlib.Path, preview_path: pathlib.Path) -> bytes:
     """The dressing preview (dressing/play.html) with exactly what it loads, at the URLs it asks for."""
     preview = json.loads(preview_path.read_text("utf-8"))
@@ -354,7 +388,7 @@ def _zip_dressing_preview(studio_dir: pathlib.Path, chars_dir: pathlib.Path, pre
 
 
 @app.local_entrypoint()
-def main(mode: str = "probe", frames: int = 0, audio: str = "", preview: str = "", out: str = "") -> None:
+def main(mode: str = "probe", frames: int = 0, audio: str = "", preview: str = "", out: str = "", job: str = "") -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = pathlib.Path(os.environ.get("WHATIF_3D_REPO_ROOT") or studio_dir.parent).resolve()
     chars_dir = pathlib.Path(os.environ.get("STUDIO3D_CHARS_DIR") or repo_root / "data" / "characters")
@@ -374,8 +408,23 @@ def main(mode: str = "probe", frames: int = 0, audio: str = "", preview: str = "
         print(dest)
         return
 
+    if mode == "dressing-stills":
+        # stills of several previews (one per place), each place on its own T4, in parallel.
+        # job.json: { "charsDir": <dir of the VRMs>, "long": 1280, "places": [{ "preview": <file>, "frames": [..], "files": [..] }] }
+        spec = json.loads(pathlib.Path(job).read_text("utf-8"))
+        cdir = pathlib.Path(spec.get("charsDir") or chars_dir).resolve()
+        places = spec["places"]
+        bundles = [_zip_dressing_preview(studio_dir, cdir, pathlib.Path(pl["preview"]).resolve()) for pl in places]
+        print(f"Uploading {len(bundles)} preview bundle(s) ({sum(len(b) for b in bundles)/1e6:.1f} MB), {sum(len(pl['frames']) for pl in places)} stills...", flush=True)
+        args = [(b, [int(f) for f in pl["frames"]], int(spec.get("long") or 1280)) for b, pl in zip(bundles, places)]
+        for pl, res in zip(places, render_stills_remote.starmap(args)):
+            for f, jpg in zip(pl["files"], res["jpgs"]):
+                pathlib.Path(f).write_bytes(jpg)
+            print("STILLS", pathlib.Path(pl["preview"]).name, len(res["jpgs"]), "| WebGL:", res["webgl_renderer"], "| total", res["total_s"], "s | errors:", res["errors"][:3], flush=True)
+        return
+
     if mode == "probe":
         res = probe_gpu.remote()
         print("GPU PROBE RESULT:", json.dumps(res, indent=2))
         return
-    raise SystemExit(f"unknown mode {mode!r}: dressing-preview | probe")
+    raise SystemExit(f"unknown mode {mode!r}: dressing-preview | dressing-stills | probe")

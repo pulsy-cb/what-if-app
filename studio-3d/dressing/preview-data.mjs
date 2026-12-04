@@ -133,7 +133,7 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
   return { schema: 'dressing.preview.v1', scene: scene.name, fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect ?? '16:9', shots, characters, motions: moving, doors, look: lookOf(scene.stage, project), deck: scene.stage.floor !== false, lamps: practicalLights((scene.objects || []).filter((o) => !o.hidden)), dressed, warnings, _deg: DEG };
 }
 
-if (process.argv[1]?.endsWith('preview-data.mjs') && process.argv[4]) {
+if (process.argv[1] === import.meta.filename && process.argv[4]) {
   const [project, dressedFile, out] = process.argv.slice(2).filter((a, i, all) => all[i - 1] !== '--vrm' && a !== '--vrm');
   // which VRM plays which CozyClay character: --vrm char-1=ado.vrm --vrm lowvis-P_re=pere.vrm
   const vrm = { 'char-1': 'ado_pyjama_pasteque.vrm', 'lowvis-P_re': 'cast2b8_pere_final.vrm' };

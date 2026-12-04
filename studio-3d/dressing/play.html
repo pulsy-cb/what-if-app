@@ -24,7 +24,10 @@ const q = new URLSearchParams(location.search), SCENE = Number(q.get('s')) || 0;
 const P = await (await fetch(`/preview.json?s=${SCENE}`)).json();
 // a multi-scene project: one button per scene, and playing runs on into the next scene
 const SCENES = await fetch('/scenes.json').then((x) => (x.ok ? x.json() : [])).catch(() => []);
-const W = 1280, H = Math.round(W * (P.aspect === '16:9' ? 9 / 16 : 9 / 16));
+// the picture's shape is the film's: 16:9, 9:16 (vertical), 2.39…; the long side 1280
+const ASPECT = (() => { const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(P.aspect)); return m ? m[1] / m[2] : Number(P.aspect) > 0 ? Number(P.aspect) : 16 / 9; })();
+const LONG = Math.min(3840, Math.max(160, Number(q.get('long')) || 1280));   // ?long=640: a smaller picture (checks); the render keeps 1280
+const W = ASPECT >= 1 ? LONG : Math.round(LONG * ASPECT), H = ASPECT >= 1 ? Math.round(LONG / ASPECT) : LONG;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171c);
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.getElementById('stage').appendChild(r.domElement);
 const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 250); const free = new THREE.PerspectiveCamera(50, W / H, 0.05, 600); free.position.set(-2.2, 2.2, -2); 
@@ -157,7 +160,7 @@ function poseStill(o, f) {
   for (const n of Object.values(VRM_BONES)) { const b = o.vrm.humanoid.getNormalizedBoneNode(n); if (b) b.quaternion.identity(); }
   for (const [bone, q] of Object.entries(o.c.still.bones)) o.vrm.humanoid.getNormalizedBoneNode(bone)?.quaternion.fromArray(q);
   o.hips.position.copy(o.rest);
-  o.vrm.scene.position.set(pl.x, pl.y, pl.z); o.vrm.scene.rotation.set(0, pl.rotDeg * DEG, 0); o.vrm.scene.scale.setScalar(1);
+  o.vrm.scene.position.set(pl.x, pl.y, pl.z); o.vrm.scene.rotation.set(0, pl.rotDeg * DEG, 0); o.vrm.scene.scale.setScalar(o.c.vrmScale || 1);
   o.vrm.scene.updateMatrixWorld(true);
   const feet = ['leftFoot', 'rightFoot'].map((n) => wp(o.vrm.humanoid.getNormalizedBoneNode(n)));
   o.vrm.scene.position.y += pl.y + SOLE - Math.min(...feet.map((p) => p.y)); o.vrm.scene.updateMatrixWorld(true);
@@ -195,6 +198,7 @@ function posePerson(o, f) {
     o.hips.position.set(o.rest.x, (t.hipsY[i] - pl.y) * o.k, o.rest.z);  // the take's hips are world coordinates: height over the placement, scaled to this model's proportions
     o.vrm.scene.position.set(t.root[i][0], pl.y, t.root[i][1]);
     o.vrm.scene.rotation.set(0, t.yaw0Deg * DEG, 0);                    // the whole turn: a carry may have tilted it last frame
+    o.vrm.scene.scale.setScalar(o.c.vrmScale || 1);                     // the casting's size for the script's height (cast.json); the hips' local height scales with it
     o.vrm.scene.updateMatrixWorld(true);
     // the take's pelvis is where its own rig put it: bring this model's pelvis over the seat, and its feet to the floor
     if (o.c.seat && f >= o.c.seat.fromFrame && f < (o.c.seat.toFrame ?? Infinity)) {

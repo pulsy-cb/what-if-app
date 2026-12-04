@@ -67,12 +67,12 @@ test('a project over HTTP: created, its stages shown, the script checked by the 
     const root = path.join(dir, 'projects', 'la-pluie');
     fs.writeFileSync(path.join(root, 'source.json'), JSON.stringify(SOURCE));
     fs.writeFileSync(path.join(root, 'studio.json'), JSON.stringify({ slug: 'la-pluie', stages: { source: { at: 'x' } } }));
-    assert.deepEqual(pipelineTodo(root), ['script', 'cozy', 'motion', 'cast']);
+    assert.deepEqual(pipelineTodo(root), ['script', 'cozy', 'motion', 'cast', 'dress']);
     fs.writeFileSync(path.join(root, 'tournage.json'), JSON.stringify(SCRIPT));
     const r = await app.registry.run('film_check_script', {}, { projectId: 'la-pluie', projectRoot: root, dataRoot: dir, skillDir: null, log: () => {} });
     assert.equal(r.ok, true, r.summary);
     assert.match(r.summary, /^OK — 8 shots/);
-    assert.deepEqual(pipelineTodo(root), ['cozy', 'motion', 'cast']);
+    assert.deepEqual(pipelineTodo(root), ['cozy', 'motion', 'cast', 'dress']);
 
     const list = await (await fetch(`${base}/api/projects`)).json();
     const film = list.find((p) => p.id === 'la-pluie').film;

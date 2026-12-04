@@ -18,7 +18,7 @@ quand elle a tourné, ce qu'elle a écrit et l'empreinte de ce qu'elle a lu. Rel
 | 2 | décors construits, éclairés et cadrés dans l'éditeur CozyClay (agent `agents/decorateur.md`) | `node film/cozy.mjs <slug>` | `plateau.json` → `<slug>.cclayproject`, `cozy.json`, `out/cozy-plan.png`, `out/cozy-shots.png` |
 | 3 | le jeu : mouvements par le moteur de CozyClay (agent `agents/acteur.md`) | `node film/motion.mjs <slug>` | `jeu.json` → mouvement dans le projet, `motion.json`, `out/motion-shots.png` |
 | 4 | distribution VRM : bibliothèque, service VRoid ou recette, à la taille du script (agent `agents/casting.md`) | `node film/casting.mjs <slug>` | `casting.json` → `vrm/*.vrm`, `cast.json`, `out/casting.png` |
-| 5 | habillage + trous visuels | `dressing/` | |
+| 5 | habillage : vrais modèles à la place des blocs, VRM qui jouent le jeu, lumière de la scène (agent `agents/habilleur.md`) | `node film/dress.mjs <slug>` | `habillage.json` → `dressed/<lieu>.json`, `dressed/<lieu>.preview.json`, `dress.json`, `out/dress-shots.png` |
 | 6 | caméra et mouvements adaptés | `dressing/` | |
 | 7 | visage, émotions, bouche | à venir | |
 | 8 | effets et bruitages | à venir | |
@@ -57,6 +57,15 @@ service VRoid Character Studio (`VROID_STUDIO_URL`, :8787) par son id, ou une re
 `film/casting.mjs` les copie dans `vrm/`, mesure la stature (les yeux × 1,07 : les cheveux ne comptent pas), refait un
 VRM de recette au `heightScale` qui donne la taille du script, note l'échelle qui reste pour l'habillage (`cast.json`)
 et rend la rangée `out/casting.png` (three-vrm, chacun à sa taille devant une toise, le pointillé = la taille voulue).
+
+Étape 5 : CozyClay dessine tout en argile (un VRM importé y perd ses matériaux) et son moteur de jeu ne joue que sur son
+X Bot. Le film habillé se fait donc hors de l'éditeur, avec la couche `dressing/` : chaque lieu du projet est relu
+(décor, prises, plans, lumière), chaque bloc devient un modèle Polyfork / Poly Pizza (choisi par `habillage.json`, sinon
+le meilleur sous 45 % de déformation), chaque personnage CozyClay le VRM de son rôle (`cast.json`, à son échelle) qui
+joue la prise transposée sur ses os (three-vrm : cheveux et vêtements à ressorts). `film/dress.mjs` sert ensuite les
+aperçus à `dressing/play.html` (le format du film, 9:16 compris) et photographie chaque plan à son milieu :
+`out/dress-shots.png`. Un lieu dont le décor et les choix n'ont pas changé n'est pas rhabillé.
+`node dressing/play.mjs episodes/<slug>/dressed/*.preview.json --characters episodes/<slug>/vrm` le joue dans un navigateur.
 
 Pour une vue rapide de l'étape 2 sans l'éditeur : `node film/cozy-preview.mjs <slug>` → `out/cozy-preview.png`, chaque
 plan vu par sa caméra (décor en boîtes, personnages en capsules à leur taille, assis s'ils ont un `on`, un nez rouge

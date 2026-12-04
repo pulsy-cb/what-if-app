@@ -119,7 +119,7 @@ export function orientSheet(sheet) {
   return { ...sheet, orientation: { groups: out, openings, warnings } };
 }
 
-if (process.argv[1]?.endsWith('orient.mjs') && process.argv[2]) {
+if (process.argv[1] === import.meta.filename && process.argv[2]) {
   const o = orientSheet(readCozyClayScene(process.argv[2])).orientation;
   for (const g of o.groups) console.log(g.id.padEnd(8), 'yaw', String(g.yawDeg).padStart(3), 'conf', g.confidence, '|', g.evidence.join('; '), g.alternatives.length ? `| alt ${g.alternatives.map((a) => a.yawDeg)}` : '');
   for (const w of o.warnings) console.log('!', w.code, w.message);

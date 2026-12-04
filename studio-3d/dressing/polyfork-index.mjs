@@ -128,7 +128,7 @@ export function searchIndex(idx, query, { limit = 10, cls = null } = {}) {
     .filter((x) => x.score > 0).sort((a, b) => b.score - a.score || a.m.triangles - b.m.triangles).slice(0, limit).map((x) => x.m);
 }
 
-if (process.argv[1]?.endsWith('polyfork-index.mjs')) {
+if (process.argv[1] === import.meta.filename) {
   const t = performance.now();
   const idx = await buildIndex({ log: console.error });
   fs.mkdirSync(path.dirname(INDEX_PATH), { recursive: true });
