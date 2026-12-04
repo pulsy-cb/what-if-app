@@ -46,7 +46,7 @@ async function seatHeight(holder, p) {
 
 export async function settleScene(sheet, run, { index = null } = {}) {
   const groups = sheet.groups, byId = Object.fromEntries(groups.map((g) => [g.id, g]));
-  const placements = Object.fromEntries(run.filter((r) => r.chosen).map((r) => [r.group, JSON.parse(JSON.stringify(r.chosen))]));
+  const placements = Object.fromEntries(run.filter((r) => r.chosen && !r.fallback).map((r) => [r.group, JSON.parse(JSON.stringify(r.chosen))]));
   const holders = {}; for (const [id, p] of Object.entries(placements)) holders[id] = await buildPlaced(p);
   const supports = supportsOf(groups), report = { supports: [], contacts: [], issues: [] };
   const depth = (id) => (supports.has(id) ? 1 + depth(supports.get(id)) : 0);
@@ -88,12 +88,15 @@ export async function settleScene(sheet, run, { index = null } = {}) {
 
   // checks
   const boxes = Object.fromEntries(Object.keys(placements).map((id) => [id, worldBox(holders[id])]));
-  const inner = sheet.room.floor[0].box;
+  const inner = sheet.room.floor[0]?.box;
+  // the ground under a free-standing piece: y = 0 in a room (its slab goes below), the slab's top outside (a kerb, a lawn)
+  const slabs = sheet.room.floor.filter((f) => sheet.kind !== 'interior' || f.walkedOn).map((f) => f.box);
+  const groundAt = (x, z) => slabs.reduce((t, s) => (x >= s.min[0] && x <= s.max[0] && z >= s.min[2] && z <= s.max[2] ? Math.max(t, s.max[1]) : t), 0);
   for (const id of Object.keys(placements)) {
-    const b = boxes[id], host = supports.get(id), base = host ? (heightsIn(holders[host], [b.min.x, b.max.x], [b.min.z, b.max.z]).slice(-1)[0] ?? 0) : 0;
+    const b = boxes[id], host = supports.get(id), base = host ? (heightsIn(holders[host], [b.min.x, b.max.x], [b.min.z, b.max.z]).slice(-1)[0] ?? 0) : groundAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
     if (b.min.y - base > GAP_TOL_M) report.issues.push({ code: 'FLOATING', group: id, message: `${id} floats ${r3(b.min.y - base)} m above ${host || 'the floor'}` });
     if (base - b.min.y > GAP_TOL_M) report.issues.push({ code: 'SUNK', group: id, message: `${id} sinks ${r3(base - b.min.y)} m into ${host || 'the floor'}` });
-    if (b.min.x < inner.min[0] - 0.02 || b.max.x > inner.max[0] + 0.02 || b.min.z < inner.min[2] - 0.02 || b.max.z > inner.max[2] + 0.02) report.issues.push({ code: 'OUTSIDE_ROOM', group: id, message: `${id} leaves the room` });
+    if (sheet.kind === 'interior' && inner && (b.min.x < inner.min[0] - 0.02 || b.max.x > inner.max[0] + 0.02 || b.min.z < inner.min[2] - 0.02 || b.max.z > inner.max[2] + 0.02)) report.issues.push({ code: 'OUTSIDE_ROOM', group: id, message: `${id} leaves the room` });
   }
   const ids = Object.keys(placements);
   for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {

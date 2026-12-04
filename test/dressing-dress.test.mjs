@@ -5,10 +5,10 @@ import { startDress, dressTools } from '../studio-3d/dressing/dress.mjs';
 const project = new URL('./fixtures/cozyclay-ado.cclayproject', import.meta.url).pathname;
 const s = await startDress(project);
 
-test('pieces lists every piece with its status; the monitor is refused at 15 %', () => {
+test('pieces lists every piece with its status; the monitor is refused at 15 % and keeps its CozyClay shape', () => {
   const p = s.pieces();
   assert.equal(p.length, 6);
-  assert.equal(p.find((x) => x.piece === 'ecran').status, 'rejected');
+  assert.equal(p.find((x) => x.piece === 'ecran').status, 'cozyclay-shape');
   assert.equal(p.find((x) => x.piece === 'bureau').status, 'ok');
 });
 

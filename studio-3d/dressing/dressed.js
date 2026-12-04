@@ -28,6 +28,40 @@ function wallTexture(m) {
   for (let i = 0; i < 14; i++) { const x = rnd() * 512, y = rnd() * 512, r = 60 + rnd() * 120, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(0,0,0,0.035)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); }  // soft blotches
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
+// Procedural surfaces for every material kind (materials.mjs): drawn once per kind+colour, tiled in metres.
+const TILE_M = { asphalt: 2, paving: 1.2, grass: 1.5, sand: 2, dirt: 2, tiles: 0.6, carpet: 1, foliage: 1.5, bark: 0.8, roof: 1.2, render: 2, wood: 1, concrete: 2 };
+const texCache = new Map();
+function surfaceTexture(m) {
+  const key = `${m.kind}|${m.color}`; if (texCache.has(key)) return texCache.get(key).clone();
+  const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
+  let seed = 3 + m.kind.length * 97; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const base = new THREE.Color(m.color), shade = (k) => '#' + base.clone().multiplyScalar(k).getHexString();
+  g.fillStyle = m.color; g.fillRect(0, 0, N, N);
+  const speckle = (n, size, spread) => { for (let i = 0; i < n; i++) { g.fillStyle = shade(1 - spread + rnd() * 2 * spread); g.fillRect(rnd() * N, rnd() * N, size * (0.5 + rnd()), size * (0.5 + rnd())); } };
+  if (m.kind === 'asphalt' || m.kind === 'concrete' || m.kind === 'render' || m.kind === 'sand' || m.kind === 'dirt') speckle(14000, 2.5, m.kind === 'asphalt' ? 0.25 : 0.12);
+  else if (m.kind === 'grass' || m.kind === 'foliage') { speckle(9000, 3, 0.3); g.lineWidth = 1.5; for (let i = 0; i < 3500; i++) { const x = rnd() * N, y = rnd() * N; g.strokeStyle = shade(0.7 + rnd() * 0.6); g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 4, y - 6 - rnd() * 6); g.stroke(); } }
+  else if (m.kind === 'paving' || m.kind === 'tiles') { const n = m.kind === 'tiles' ? 4 : 3, w = N / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = shade(0.9 + rnd() * 0.2); g.fillRect(i * w + 2, j * w + 2, w - 4, w - 4); } speckle(4000, 2, 0.08); }
+  else if (m.kind === 'roof') { const rows = 8, h = N / rows; for (let r = 0; r < rows; r++) for (let x = (r % 2) * 32 - 32; x < N; x += 64) { g.fillStyle = shade(0.85 + rnd() * 0.25); g.fillRect(x + 2, r * h + 2, 60, h - 3); } }
+  else if (m.kind === 'wood' || m.kind === 'bark') { for (let y = 0; y < N; y += 3) { g.fillStyle = shade(0.85 + rnd() * 0.3); g.fillRect(0, y, N, 2 + rnd() * 2); } }
+  else if (m.kind === 'carpet' || m.kind === 'fabric') speckle(20000, 1.5, 0.1);
+  else speckle(3000, 2, 0.05);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  texCache.set(key, t); return t.clone();
+}
+/** A standard material for a materials.mjs entry, its texture tiled to `span` metres (two face extents). */
+function surfaceMaterial(m, span = [1, 1]) {
+  if (m.kind === 'parquet') { const tex = parquetTexture(m); tex.repeat.set(span[0] / (m.plankM?.[1] ?? 0.9), span[1] / ((m.plankM?.[0] ?? 0.12) * 8)); return std('#ffffff', { map: tex, roughness: m.roughness ?? 0.6 }); }
+  const extra = { roughness: m.roughness ?? 0.85, metalness: m.metalness ?? 0, ...(m.opacity != null && m.opacity < 1 ? { transparent: true, opacity: m.opacity } : {}), ...(m.emissive ? { emissive: m.emissive, emissiveIntensity: 0.8 } : {}) };
+  if (!TILE_M[m.kind]) return std(m.color, extra);
+  const tex = surfaceTexture(m); tex.repeat.set(Math.max(1, span[0] / TILE_M[m.kind]), Math.max(1, span[1] / TILE_M[m.kind]));
+  return std('#ffffff', { map: tex, ...extra });
+}
+/** A piece that keeps its CozyClay shape: each part a box, turned as drawn, with its material. */
+export function buildShape(fallback) {
+  const g = new THREE.Group();
+  for (const p of fallback.parts) { const m = new THREE.Mesh(new THREE.BoxGeometry(...p.size), surfaceMaterial(p.material, [Math.max(p.size[0], p.size[2]), Math.max(p.size[1], Math.min(p.size[0], p.size[2]))])); m.position.set(...p.center); m.rotation.y = (p.yawDeg || 0) * Math.PI / 180; g.add(m); }
+  return g;
+}
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 const box = (size, center, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat); m.position.set(...center); return m; };
 
@@ -43,8 +77,7 @@ function texturedWall(w) {
 export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
   const root = new THREE.Group(); const doors = [];
   for (const f of d.floor) {
-    const tex = parquetTexture(f.material); tex.repeat.set(f.box.size[0] / f.material.plankM[1], f.box.size[2] / (f.material.plankM[0] * 8));
-    const side = std('#6b4f33'); const top = std('#ffffff', { map: tex, roughness: 0.6 });
+    const top = surfaceMaterial(f.material, [f.box.size[0], f.box.size[2]]), side = f.material.kind === 'parquet' ? std('#6b4f33') : std(f.material.color, { roughness: 0.95 });
     const m = new THREE.Mesh(new THREE.BoxGeometry(...f.box.size), [side, side, top, side, side, side]); m.position.set(...f.box.center); root.add(m);
   }
   for (const w of d.walls) {
@@ -72,9 +105,10 @@ export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
 }
 
 /** Step 6: the placed models. A refused placement is drawn translucent red so its fit can still be judged. */
-export async function buildPlacements(placements, polyforkBase = '/polyfork') {
+export async function buildPlacements(placements, polyforkBase = '/polyfork', { showRejected = false } = {}) {
   const root = new THREE.Group(); const info = [];
   for (const r of placements) {
+    if (r.fallback && !showRejected) { root.add(buildShape(r.fallback)); info.push({ group: r.group, status: 'cozyclay-shape', text: `${r.group} → forme CozyClay`, pos: [...r.fallback.parts[0].center], reasons: r.chosen?.reasons || [], needsSearch: r.needsSearch }); continue; }
     const p = r.chosen; if (!p) continue;
     const holder = new THREE.Group();
     if (p.model.id.startsWith('pp:')) {                                   // a Poly Pizza model: the file, scaled to metres by the unit placement chose

@@ -13,6 +13,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 
 import { isGlbId, glbFactory, glbUnit } from './glb.mjs';
+import { materialFor } from './materials.mjs';
+
+/** A title says a word when it has it as a word ("Gatehouse" is not a house), plurals allowed. */
+export const titleHits = (title, alts) => { const t = String(title).toLowerCase().split(/[^a-z0-9]+/); return alts.some((words) => words.length && words.every((w) => t.includes(w) || t.includes(`${w}s`) || t.includes(`${w}es`))); };
 const POLYFORK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../polyfork');
 export const MAX_DEFORMATION = 0.15, MIN_SCALE = 0.75, MAX_SCALE = 1.3;
 const ABS_OK_M = 0.02;                                                   // an axis off by less than 2 cm is a match (a keyboard 7 mm too thick is not a 27 % deformation)
@@ -29,14 +33,31 @@ export async function buildPlaced(p) {
 // What the scene calls things -> what to look for. Each entry is a list of alternatives; a model's title must contain
 // every word of at least one alternative (the index is English; the scene may be French).
 export const WORDS = {
+  // interior
   lit: [['bed']], bed: [['bed']], chaise: [['chair']], chair: [['chair']], fauteuil: [['armchair']], bureau: [['desk']], desk: [['desk']],
   commode: [['sideboard'], ['filing', 'cabinet'], ['bedside'], ['dresser'], ['drawers'], ['locker']], armoire: [['wardrobe']], ecran: [['monitor']], screen: [['monitor']],
   clavier: [['keyboard']], keyboard: [['keyboard']], souris: [['mouse']], canape: [['sofa']], sofa: [['sofa']], table: [['table']], etagere: [['shelf'], ['bookshelf']],
   bibliotheque: [['bookcase']], lampe: [['lamp']], tapis: [['rug']], ordinateur: [['laptop']], laptop: [['laptop']], tasse: [['mug']], mug: [['mug']],
-  radiateur: [['radiator']], rideau: [['curtain']], plante: [['plant']],
+  radiateur: [['radiator']], rideau: [['curtain']], plante: [['plant']], tabouret: [['stool']], placard: [['cupboard'], ['cabinet']], frigo: [['fridge'], ['refrigerator']],
+  four: [['oven']], evier: [['sink']], lavabo: [['basin'], ['sink']], toilettes: [['toilet']], baignoire: [['bathtub'], ['bath']], douche: [['shower']],
+  comptoir: [['counter']], tableau: [['blackboard'], ['whiteboard'], ['board']], horloge: [['clock']], tele: [['television'], ['tv']], television: [['television'], ['tv']],
+  poubelle: [['bin'], ['trash']], micro: [['microwave']], miroir: [['mirror']], pupitre: [['lectern'], ['desk']], casier: [['locker']], lavabo_: [['sink']],
+  // exterior
+  maison: [['house'], ['cottage'], ['home']], immeuble: [['apartment'], ['building']], batiment: [['building']], toit: [['roof']], cloture: [['fence']], haie: [['hedge']],
+  banc: [['bench']], arbre: [['tree']], buisson: [['bush'], ['shrub']], voiture: [['car'], ['sedan'], ['hatchback']], bus: [['bus']], camion: [['truck'], ['lorry']],
+  velo: [['bicycle'], ['bike']], abri: [['bus', 'shelter'], ['shelter']], lampadaire: [['street', 'lamp'], ['lamp', 'post'], ['lamppost']], poteau: [['pole'], ['post']],
+  poteau_arret: [['bus', 'stop'], ['pole']], panneau: [['sign']], panneau_bus: [['bus', 'stop', 'sign'], ['bus', 'sign'], ['sign']], billet: [['ticket'], ['banknote'], ['bill']],
+  fontaine: [['fountain']], kiosque: [['kiosk']], escalier: [['stairs'], ['staircase']], parasol: [['parasol'], ['umbrella']], boite_aux_lettres: [['mailbox']],
 };
 const strip = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-export const alternativesFor = (groupId) => WORDS[strip(groupId).split(/[_\s-]+/)[0]] || [strip(groupId).match(/[a-z]{3,}/g) || []];
+/** What to search for a piece: the agent's own words first, then the longest known start of its name ("panneau_bus" before "panneau"), then its words. */
+export const alternativesFor = (groupId, words = null) => {
+  // the agent's phrases come first, each one an alternative of its own words; the name's words follow
+  const agent = (words || []).map((w) => (Array.isArray(w) ? w : strip(w).split(/[\s_—-]+/)).filter(Boolean)).filter((a) => a.length);
+  const parts = strip(groupId).split(/[_\s—-]+/).filter((w) => w && !/^\d/.test(w));
+  for (let n = parts.length; n >= 1; n -= 1) { const k = parts.slice(0, n).join('_'); if (WORDS[k]) return [...agent, ...WORDS[k]]; }
+  return [...agent, parts.filter((w) => w.length >= 3)];
+};
 export const queryFor = (groupId) => alternativesFor(groupId).map((a) => a.join(' ')).join(' ');
 
 const modCache = new Map();
@@ -131,14 +152,24 @@ export async function placeGroup(group, orientation, entry, { heightFree = false
 const isHeightFree = (group, orient) => /back slab|bed head/.test(orient.evidence.join(' '));
 
 /** Candidates for a group: search the index by what the scene calls it, local models only. */
-export function candidatesFor(idx, groupId, { limit = 6, box = null } = {}) {
-  const alts = alternativesFor(groupId);
-  const hit = (m) => alts.some((words) => words.length && words.every((w) => m.title.toLowerCase().includes(w)));
-  const found = Object.values(idx.models).filter((m) => m.local && !m.error && m.class === 'prop' && hit(m));
+export function candidatesFor(idx, groupId, { limit = 6, box = null, words = null } = {}) {
+  const alts = alternativesFor(groupId, words);
+  const hit = (m) => titleHits(m.title, alts);
+  const found = Object.values(idx.models).filter((m) => m.local && !m.error && m.class !== 'kit' && hit(m));   // props, buildings, vehicles…
   // with the box known, keep the models whose size is closest to it (sorted dimensions: the quarter turn is not known yet); else the lightest
   const sorted = (v) => [...v].sort((a, b) => a - b);
   const gap = (m) => { const u = m.glb ? glbUnit(m.sizeM, box.size) : 1; const a = sorted(m.sizeM.map((v) => v * u)), b = sorted(box.size); return a.reduce((t, v, i) => t + Math.abs(Math.log(v / b[i])), 0); };
   return found.sort(box ? (x, y) => gap(x) - gap(y) : (x, y) => x.triangles - y.triangles).slice(0, limit);
+}
+
+/** The CozyClay parts of a piece, as drawn, each with a material from its own name (else the piece's, else its colour). */
+export function fallbackFor(group, sheet) {
+  const objs = (sheet.objects || []).filter((o) => group.members.includes(o.id));
+  return { kind: 'cozyclay-shape', parts: objs.flatMap((o) => {
+    const own = materialFor(o.name, { fallbackColor: o.color || '#b9b3a8' });
+    const m = own.from.startsWith('name') ? own : materialFor(group.id, { fallbackColor: o.color || '#b9b3a8' });
+    return (o.box.parts || [{ center: o.box.center, size: o.box.size, yawDeg: o.box.yawDeg }]).map((p) => ({ ...p, material: m, of: o.name }));
+  }) };
 }
 
 /** Place every group of an oriented sheet: each candidate is tried, the best placement kept; `picks` forces a model per group. */
@@ -149,7 +180,7 @@ export async function placeScene(sheet, idx, { picks = {}, limit = 6, maxDeforma
     const heightFree = isHeightFree(group, orient);
     // a pick is a model id, or { model, maxDeformation, why }: an explicit, recorded decision to accept more deformation for this piece
     const pick = typeof picks[group.id] === 'string' ? { model: picks[group.id] } : picks[group.id];
-    const cands = pick ? [idx.models[pick.model]].filter(Boolean) : candidatesFor(idx, group.id, { limit, box: group.box });
+    const cands = pick?.model ? [idx.models[pick.model]].filter(Boolean) : candidatesFor(idx, group.id, { limit, box: group.box, words: pick?.words });
     const results = [];
     for (const m of cands) {
       const r = await placeGroup(group, orient, m, { heightFree, maxDeformation: pick?.maxDeformation ?? maxDeformation });
@@ -157,7 +188,10 @@ export async function placeScene(sheet, idx, { picks = {}, limit = 6, maxDeforma
       results.push(r);
     }
     results.sort((a, b) => (a.status === b.status ? a.deformation - b.deformation : a.status === 'ok' ? -1 : 1));
-    out.push({ group: group.id, chosen: results[0] || null, others: results.slice(1).map((r) => ({ model: r.model.title, status: r.status, deformation: r.deformation, reasons: r.reasons })), candidates: cands.length, needsSearch: !results.some((r) => r.status === 'ok') });
+    const ok = results.some((r) => r.status === 'ok');
+    // never a hole: what no model fits keeps its CozyClay shape, each part with the material its name says
+    const fallback = ok ? null : fallbackFor(group, sheet);
+    out.push({ group: group.id, fallback, chosen: results[0] || null, others: results.slice(1).map((r) => ({ model: r.model.title, status: r.status, deformation: r.deformation, reasons: r.reasons })), candidates: cands.length, needsSearch: !results.some((r) => r.status === 'ok') });
   }
   return out;
 }

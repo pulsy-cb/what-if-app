@@ -6,6 +6,7 @@
 // Output is data (dressed-room.v1): the viewer and, later, the studio build it; nothing here draws.
 import { readCozyClayScene } from './read-scene.mjs';
 import { orientSheet } from './orient.mjs';
+import { materialFor } from './materials.mjs';
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const heading = ([x, z]) => Math.round((Math.atan2(x, z) * 180) / Math.PI + 360) % 360;
@@ -67,9 +68,14 @@ export function dressRoom(sheet, styleOverride = {}) {
     warnings.push(...placed.warnings); delete placed.warnings; openings.push(placed);
   }
   return {
-    schema: 'dressing.dressed-room.v1', style, bounds: sheet.room.bounds,
+    schema: 'dressing.dressed-room.v1', kind: sheet.kind, style, bounds: sheet.room.bounds,
     // the walking level is y = 0 (the takes' feet, the seat and desk heights); CozyClay draws its floor slab above it, so the slab goes below
-    floor: sheet.room.floor.map((f) => ({ id: f.id, box: levelBox(f.box), material: style.floor })),
+    // an interior's slab is drawn above the walking level: it goes below y = 0. A street keeps its heights (a kerb is
+    // 15 cm, the takes walk on the pavement's top); a slab someone walks "on" keeps its top everywhere.
+    floor: sheet.room.floor.map((f) => {
+      const material = sheet.kind === 'interior' && !styleOverride.floor ? (materialFor(f.id).kind === 'parquet' ? style.floor : materialFor(f.id, { floor: true })) : materialFor(f.id, { floor: true });
+      return { id: f.id, box: sheet.kind === 'interior' && !f.walkedOn ? levelBox(f.box) : f.box, material };
+    }),
     walls,
     lintels: sheet.room.openings.filter((o) => o.lintelBox).map((o) => ({ id: o.lintel, opening: o.id, box: o.lintelBox, material: style.wall })),
     openings, warnings,

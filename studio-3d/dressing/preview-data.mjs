@@ -12,12 +12,27 @@ export function previewData(projectPath, dressed, { vrm = {} } = {}) {
   const project = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
   const scene = project.scenes.scenes[0], doc = scene.shotDocument;
   const warnings = [];
-  const shots = doc.shots.map((s) => {
-    if ((s.camera?.mode ?? 'keys') !== 'keys' || s.cameraKeys.length < 1) warnings.push(`shot "${s.name}": camera mode ${s.camera?.mode} (rail / follow) is not played yet: its first key is held`);
-    if (s.cameraKeys.length > 1) warnings.push(`shot "${s.name}": ${s.cameraKeys.length} keys, only the first is held`);
-    return { name: s.name, from: s.startFrame, to: s.endFrame, camera: framing(s.cameraKeys[0]), subjects: s.subjectIds };
-  });
   const characters = takesOf(scene).map(({ id, take, placement }) => ({ id, placement, vrm: vrm[id] ?? null, take: retargetTake(take) }));
+  // until the rail and follow cameras are computed (phase C), a shot without keys holds the rail's start, aimed at its subjects
+  const aimAt = (ids, frame, height) => {
+    const pts = (ids || []).map((id) => characters.find((c) => c.id === id)).filter(Boolean).map((c) => c.take.root[Math.min(frame, c.take.frames - 1)]);
+    if (!pts.length) return null;
+    return [pts.reduce((a, p) => a + p[0], 0) / pts.length, height ?? 1.2, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+  };
+  const shots = doc.shots.map((s) => {
+    const mode = s.camera?.mode ?? 'keys';
+    if (s.cameraKeys.length) {
+      if (mode !== 'keys') warnings.push(`shot "${s.name}": camera mode ${mode} is not played yet: its first key is held`);
+      if (s.cameraKeys.length > 1) warnings.push(`shot "${s.name}": ${s.cameraKeys.length} keys, only the first is held`);
+      return { name: s.name, from: s.startFrame, to: s.endFrame, camera: framing(s.cameraKeys[0]), subjects: s.subjectIds };
+    }
+    const rail = s.camera?.cameraRail, h = s.camera?.craneHeight?.points?.[0]?.height ?? 1.6;
+    const pos = rail?.length ? [rail[0].x, h, rail[0].z] : [0, 1.6, -4];
+    const target = aimAt(s.camera?.aim?.ids ?? s.subjectIds, s.startFrame, s.camera?.aim?.height) || [pos[0], 1.2, pos[2] + 1];
+    const d = target.map((v, i) => v - pos[i]), yaw = Math.atan2(-d[0], -d[2]), pitch = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+    warnings.push(`shot "${s.name}": ${mode} camera held at the rail's start, aimed at its subjects (the dolly comes in phase C)`);
+    return { name: s.name, from: s.startFrame, to: s.endFrame, camera: { pos, yaw, pitch, fovDeg: s.camera?.fovDeg ?? 45 }, subjects: s.subjectIds };
+  });
   // where each sitter's pelvis goes: over the middle of the seat piece (the hands and the feet follow the pose)
   const sheet = readCozyClayScene(projectPath);
   const norm = (id) => String(id).toLowerCase().replace(/[^a-z0-9]/g, '');

@@ -24,8 +24,9 @@ test('the seat is brought to the height the character sits at, by a bounded y sc
 });
 
 test('what stands on the desk is set on the real desk surface, which the desk height knob put at 0.74', () => {
-  const kb = settled.supports.find((s) => s.group === 'clavier'), screen = settled.supports.find((s) => s.group === 'ecran');
-  assert.equal(kb.on, 'bureau'); assert.equal(screen.on, 'bureau');
+  const kb = settled.supports.find((s) => s.group === 'clavier');
+  assert.equal(kb.on, 'bureau');
+  assert.equal(settled.supports.find((s) => s.group === 'ecran'), undefined, 'the refused screen keeps its CozyClay shape where CozyClay put it');
   assert.ok(Math.abs(kb.surfaceY - 0.74) <= 0.005);
   assert.ok(Math.abs(chosen(settled, 'clavier').settledWorld.min[1] - kb.surfaceY) <= 0.003, 'the keyboard rests on it');
 });
@@ -51,7 +52,7 @@ test('a chair that cannot reach the seat height within the scale limit says so i
 test('the checks catch a bed pushed into the desk, a keyboard left in the air, and a piece outside the room', async () => {
   const bad = clone(run);
   bad.find((r) => r.group === 'lit').chosen.pos[0] = -0.3;                // into the desk and the chair
-  bad.find((r) => r.group === 'commode').chosen.pos[1] = 0.4;             // a piece in the air
+  bad.find((r) => r.group === 'lit').chosen.pos[1] = 0.4;                 // a piece in the air
   bad.find((r) => r.group === 'chaise').chosen.pos[0] = 3;                // outside the room
   const codes = (await settleScene(sheet, bad)).issues.map((i) => i.code);
   assert.ok(codes.includes('OVERLAP'), codes.join());

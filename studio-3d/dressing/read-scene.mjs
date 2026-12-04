@@ -13,14 +13,16 @@ import fs from 'node:fs';
 
 const strip = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const r3 = (v) => Math.round(v * 1000) / 1000;
+// Names first (French or English, interior or exterior), then the shape. Only floor / wall / opening change what the
+// dressing does with a box; everything else is an object (furniture or small, by size) to replace with a model.
 const RULES = [
-  ['floor', /\b(sol|floor|plancher|parquet|carrelage|ground)\b/],
+  ['floor', /\b(sol|floor|plancher|parquet|carrelage|ground|chaussee|route|road|rue|street|trottoir|sidewalk|pavement|pelouse|gazon|herbe|grass|jardinet|allee|path|dalle|terrasse|quai|plage|sable|sand|parking|ligne|marquage|passage|moquette|tapis_sol|lino)\b/],
   ['opening', /\b(porte|door|fenetre|window|baie|linteau|lintel|arche|archway)\b/],
-  ['wall', /\b(mur|wall|cloison|plafond ?bas)\b|^mur/],
-  ['furniture', /\b(lit|bed|bureau|desk|commode|chaise|chair|fauteuil|armchair|table|armoire|wardrobe|canape|sofa|etagere|shelf|bibliotheque|bookcase|tabouret|stool|buffet|cabinet|meuble|tapis|rug|coiffeuse)\b/],
-  ['small', /\b(ecran|screen|monitor|clavier|keyboard|souris|mouse|lampe|lamp|tasse|mug|livre|book|cadre|frame|coussin|cushion|plante|plant|telephone|phone|ordinateur|computer|laptop)\b/],
+  ['wall', /\b(mur|wall|cloison|facade)\b|^mur/],
+  ['furniture', /\b(lit|bed|bureau|desk|commode|chaise|chair|fauteuil|armchair|table|armoire|wardrobe|canape|sofa|etagere|shelf|bibliotheque|bookcase|tabouret|stool|buffet|cabinet|meuble|tapis|rug|coiffeuse|maison|house|immeuble|batiment|building|cloture|fence|haie|banc|bench|arbre|tree|buisson|bush|voiture|car|bus|camion|truck|velo|bike|abri|shelter|kiosque|fontaine|comptoir|counter|frigo|fridge|four|oven|evier|sink|lavabo|toilettes|baignoire|douche|lampadaire|poteau|pilier|pillar|pole|post|escalier|stairs)\b/],
+  ['small', /\b(ecran|screen|monitor|clavier|keyboard|souris|mouse|lampe|lamp|tasse|mug|livre|book|cadre|frame|coussin|cushion|plante|plant|telephone|phone|ordinateur|computer|laptop|panneau|sign|billet|ticket|poubelle|bin|sac|bag|bouteille|bottle|verre|glass|assiette|plate)\b/],
 ];
-const PART_WORDS = /^(pied|pieds|dossier|assise|socle|support|base|accoudoir|leg|back|seat|stand)$/;
+const PART_WORDS = /^(pied|pieds|dossier|assise|socle|support|base|accoudoir|leg|back|seat|stand|toit|roof|tronc|trunk|feuillage|foliage|pilier|pillar|tete|head|boite|box|cadre|frame|plateau|top|porte|door|roue|wheel|vitre|pane)$/;
 
 /** World box of an object, from what is drawn. */
 function boxOf(o) {
@@ -29,22 +31,27 @@ function boxOf(o) {
     ? [{ size: [o.scaleX, o.scaleY, o.scaleZ], position: [0, o.scaleY / 2, 0] }]
     : (o.recipe?.parts || []).map((p) => ({ size: p.size.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]), position: p.position.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]) }));
   if (!parts.length) return null;
+  const drawn = parts.map((p) => ({ center: [o.x + p.position[0] * c + p.position[2] * s, o.y + p.position[1], o.z - p.position[0] * s + p.position[2] * c].map(r3), size: p.size.map(r3), yawDeg: o.rot || 0 }));
   let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (const p of parts) for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const sy of [-1, 1]) {
     const lx = p.position[0] + (sx * p.size[0]) / 2, ly = p.position[1] + (sy * p.size[1]) / 2, lz = p.position[2] + (sz * p.size[2]) / 2;
     const w = [o.x + lx * c + lz * s, o.y + ly, o.z - lx * s + lz * c];
     for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], w[i]); max[i] = Math.max(max[i], w[i]); }
   }
-  return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: o.rot || 0 };
+  return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: o.rot || 0, parts: drawn };
 }
 
 function categoryOf(o, box) {
   if (o.renderer === 'light') return 'light';
   const n = strip(o.name);
-  for (const [cat, re] of RULES) if (re.test(n)) return cat;
+  for (const [cat, re] of RULES) {
+    if (!re.test(n.replace(/[_-]+/g, ' '))) continue;
+    if (cat === 'floor' && !(box.min[1] < 0.05 && box.size[1] < 0.3)) continue;     // "toit" or "tapis" up on a shelf is not ground
+    return cat;
+  }
   const [sx, sy, sz] = box.size;
-  if (sy < 0.2 && sx * sz > 4) return 'floor';
-  if (sy > 1.8 && Math.min(sx, sz) < 0.25) return 'wall';
+  if (sy < 0.2 && sx * sz > 4 && box.min[1] < 0.05) return 'floor';           // a slab up high (a shelter's roof) is not a floor
+  if (sy > 1.8 && Math.min(sx, sz) < 0.25 && Math.max(sx, sz) > 1) return 'wall'; // a post is thin both ways: an object
   return Math.max(sx, sy, sz) < 0.6 ? 'small' : 'furniture';
 }
 
@@ -74,6 +81,18 @@ function groupObjects(items) {
       if (sib) { union(it.id, sib.id); why(it.id, sib.id, `shared name "${head}"`); }
     }
   }
+  // parts that touch and share a name (same head word, or the same number: "toit_1" on "maison_1", "arbre_tronc_1" under
+  // "arbre_feuillage_1", "lampe_1" on "lampadaire_1") are one piece; touching is required, so tree 1 and tree 2 stay apart
+  const words = (it) => strip(it.name).split(/[_\s—-]+/).filter(Boolean);
+  const numOf = (it) => { const m = /(\d+)$/.exec(words(it).slice(-1)[0] || ''); return m ? m[1] : null; };
+  const touch = (a, b, pad = 0.05) => [0, 1, 2].every((i) => a.box.min[i] <= b.box.max[i] + pad && b.box.min[i] <= a.box.max[i] + pad);
+  const objs = items.filter((i) => ['furniture', 'small'].includes(i.category));
+  for (const a of objs) for (const b of objs) {
+    if (a.id >= b.id || !touch(a, b)) continue;
+    const wa = words(a), wb = words(b), na = numOf(a), nb = numOf(b);
+    if (wa.length > 1 && wb.length > 1 && wa[0] === wb[0] && (na === nb || !na || !nb)) { union(a.id, b.id); why(a.id, b.id, `shared name "${wa[0]}"`); }
+    else if (na && na === nb) { union(a.id, b.id); why(a.id, b.id, `same number ${na}, touching`); }
+  }
   const pieces = items.filter((i) => i.category === 'furniture');
   for (const a of pieces) for (const b of pieces) {
     if (a === b || area(a.box) > area(b.box) * 1.0001) continue;
@@ -87,7 +106,18 @@ function groupObjects(items) {
     const main = [...members].sort((x, y) => area(y.box) * y.box.size[1] - area(x.box) * x.box.size[1])[0];
     const box = unionBox(members.map((m) => m.box));
     const cats = [...new Set(members.map((m) => m.category))];
-    return { id: strip(main.name).split(/[_\s-]+/)[0] === strip(main.name) || members.length === 1 ? strip(main.name).replace(/\s+/g, '_') : strip(members.find((m) => !PART_WORDS.test(strip(m.name).split(/[_\s-]+/)[0]) && !PART_WORDS.test(strip(m.name).split(/[_\s-]+/).slice(-1)[0]))?.name || main.name).split(/[_\s-]+/)[0],
+    const ws = members.map((m) => strip(m.name).split(/[_\s—-]+/).filter(Boolean));
+    const nums = [...new Set(ws.map((w) => (/(\d+)$/.exec(w.slice(-1)[0] || '') || [])[1]))];
+    const head = ws.every((w) => w[0] === ws[0][0]) ? ws[0][0] : null;
+    const mainWords = strip(main.name).split(/[_\s—-]+/).filter(Boolean);
+    const sharedId = members.length > 1 && (head || nums.length === 1 && nums[0]) && !(head && PART_WORDS.test(head))
+      ? `${head || mainWords[0]}${nums.length === 1 && nums[0] ? `_${nums[0]}` : ''}` : null;
+    const legacy = () => {                                                   // one name, or the member that is not a part ("pied_ecran" + "ecran" -> ecran)
+      if (members.length === 1 || strip(main.name).split(/[_\s-]+/)[0] === strip(main.name)) return strip(main.name).replace(/\s+/g, '_');
+      const whole = members.find((m) => !PART_WORDS.test(strip(m.name).split(/[_\s-]+/)[0]) && !PART_WORDS.test(strip(m.name).split(/[_\s-]+/).slice(-1)[0]));
+      return strip(whole?.name || main.name).split(/[_\s-]+/)[0];
+    };
+    return { id: sharedId || legacy(),
       category: cats.length === 1 ? cats[0] : main.category, members: members.map((m) => m.id), memberNames: members.map((m) => m.name), box, main: main.id };
   });
 }
@@ -143,7 +173,8 @@ function contactsOf(recipes, itemByName) {
           }
           if (a.look) out.looks.push({ who, target: a.look, atFrame: frame });
         } else if (kind === 'tip') out.tips.push({ who, prop: who, pivot: a.pivot, axis: a.axis, deg: a.deg, atFrame: frame, over: a.over });
-        else if (kind === 'walk') out.walks.push({ who, to: a.to, heading: a.heading, atFrame: frame });
+        else if (kind === 'walk') out.walks.push({ who, to: a.to, heading: a.heading, on: a.on ?? null, atFrame: frame });
+        else if (kind === 'idle' && a?.on) out.walks.push({ who, to: null, on: a.on, atFrame: frame });
       }
     }
   }
@@ -159,7 +190,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
     if (o.hidden) continue;
     const box = o.renderer === 'light' ? { min: [o.x, o.y, o.z], max: [o.x, o.y, o.z], size: [0, 0, 0], center: [o.x, o.y, o.z], yawDeg: 0 } : boxOf(o);
     if (!box) continue;
-    items.push({ id: o.id, name: o.name, renderer: o.renderer, color: o.color, box, category: categoryOf(o, box), light: o.light || undefined });
+    items.push({ id: o.id, name: o.name, renderer: o.renderer, color: o.color, material: o.material || undefined, box, category: categoryOf(o, box), light: o.light || undefined });
   }
   // recipes live on each character's take (the same agent run: take the one that carries the most characters)
   const recipes = [];
@@ -170,10 +201,15 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
   const groups = groupObjects(solid.filter((i) => !['floor', 'wall', 'opening'].includes(i.category)));
   const floor = items.filter((i) => i.category === 'floor'), walls = items.filter((i) => i.category === 'wall');
   const openings = openingsOf(items, groups, contacts.tips, unionBox([...floor, ...walls].map((i) => i.box)).center);
-  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox([...floor, ...walls].map((i) => i.box)), openings };
+  // interior when walls close the floor in (at least three, around most of it); else a street, a garden, a rooftop…
+  const fb = floor.length ? unionBox(floor.map((i) => i.box)) : null, wb = walls.length ? unionBox(walls.map((i) => i.box)) : null;
+  const closed = walls.length >= 3 && fb && wb && (Math.min(fb.max[0], wb.max[0]) - Math.max(fb.min[0], wb.min[0])) * (Math.min(fb.max[2], wb.max[2]) - Math.max(fb.min[2], wb.min[2])) >= 0.8 * fb.size[0] * fb.size[2];
+  const kind = closed ? 'interior' : 'exterior';
+  const walkedOn = new Set(contacts.walks.map((w) => strip(w.on || '')).filter(Boolean));
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox([...floor, ...walls].map((i) => i.box)), openings };
   return {
     schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
-    room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, light }) => ({ id, name, category, box, color, ...(light ? { light } : {}) })),
+    kind, room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),
     groups, contacts,
   };
 }

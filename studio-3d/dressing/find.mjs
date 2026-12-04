@@ -10,7 +10,8 @@ import { indexEntry, saveExtra } from './polyfork-index.mjs';
 // the catalogue size is the default build: knobs can move it, so the pre-filter is generous (half to double)
 const REACH = [0.5, 2];
 
-export const titleHits = (title, alts) => alts.some((words) => words.length && words.every((w) => String(title).toLowerCase().includes(w)));
+export { titleHits } from './place.mjs';
+import { titleHits } from './place.mjs';
 
 /** Is the catalogue size within reach of the box on every axis? Unknown sizes pass (measured later). */
 export function sizeInReach(sizeM, box) {
@@ -19,12 +20,12 @@ export function sizeInReach(sizeM, box) {
   return s.every((v, i) => !(v > 0) || (v / box.size[i] >= REACH[0] && v / box.size[i] <= REACH[1]));
 }
 
-export async function findMore(idx, group, { search, ensure, searchPizza, fetchGlb, limit = 8, pizzaLimit = 4, sources = ['polyfork', 'pizza'] } = {}) {
-  const alts = alternativesFor(group.id);
+export async function findMore(idx, group, { search, ensure, searchPizza, fetchGlb, limit = 8, pizzaLimit = 4, sources = ['polyfork', 'pizza'], words = null } = {}) {
+  const alts = alternativesFor(group.id, words);
   const skipped = []; const wanted = new Map(); const known = new Set(); let seen = 0;
   for (const words of sources.includes('polyfork') ? alts : []) {
     if (!words.length) continue;
-    const found = await search({ query: words.join(' '), assetClass: 'prop', limit: 25 });
+    const found = await search({ query: words.join(' '), limit: 25 });                 // any class: props, buildings, vehicles
     for (const a of found.assets || []) {
       if (known.has(a.id)) continue;
       known.add(a.id); seen += 1;

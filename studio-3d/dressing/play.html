@@ -30,6 +30,8 @@ const ctl = new OrbitControls(free, r.domElement); ctl.target.set(1.5, 0.9, 0.8)
 scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun);
 const room = await buildDressedRoom(P.dressed.room); scene.add(room.root);
 const placed = await buildPlacements(P.dressed.placements); scene.add(placed.root);
+const FLOORS = (P.dressed.room.floor || []).map((f) => f.box);
+const groundAt = (x, z) => FLOORS.reduce((top, b) => (x >= b.min[0] && x <= b.max[0] && z >= b.min[2] && z <= b.max[2] ? Math.max(top, b.max[1]) : top), 0);
 const DEG = Math.PI / 180, SOLE = 0.075, WRIST_UP = 0.03, PALM = 0.06, BLEND = 6, chars = [];
 const wp = (n) => n.getWorldPosition(new THREE.Vector3()), wq = (n) => n.getWorldQuaternion(new THREE.Quaternion());
 /** turn a node by a rotation given in world space */
@@ -81,8 +83,10 @@ function pose(f) {
       o.vrm.scene.position.x += o.c.seat.center[0] - (L.x + R.x) / 2; o.vrm.scene.position.z += o.c.seat.center[1] - (L.z + R.z) / 2;
     }
     o.vrm.scene.updateMatrixWorld(true);
-    const ank = Math.min(...['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()).y));
-    o.vrm.scene.position.y += SOLE - ank; o.vrm.scene.updateMatrixWorld(true);
+    // feet on the ground under them: the top of the slab there (a pavement is 15 cm up), else y = 0
+    const feet = ['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()));
+    const gap = Math.min(...feet.map((p) => p.y - groundAt(p.x, p.z)));
+    o.vrm.scene.position.y += SOLE - gap; o.vrm.scene.updateMatrixWorld(true);
     // hands on a surface: two-bone IK from the shoulder, blended in and out over a few frames
     for (const h of o.c.hands || []) {
       const w = Math.min(1, Math.max(0, Math.min(f - h.from + BLEND, h.to - f) / BLEND));
