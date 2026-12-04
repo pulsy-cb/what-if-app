@@ -40,3 +40,9 @@ propre port 5199 : un éditeur ouvert sur 5184 n'est jamais touché) : une scèn
 le MCP ne sait pas écrire : la taille de chaque personnage (taille ÷ 1,7524 m, la figure de CozyClay à l'échelle 1) et
 les plans minutés sur la voix (24 i/s, les plans d'un lieu bout à bout ; `cozy.json` dit où chaque plan tombe dans
 l'épisode). CozyClay est cherché dans `~/Musique/2d/CozyClay` (`COZYCLAY_DIR`, monté en lecture seule dans le Docker).
+
+Pour **regarder** l'étape 2 sans ouvrir CozyClay : `node film/cozy-preview.mjs <slug>` → `out/cozy-preview.png`, chaque
+plan vu par sa caméra (décor en boîtes, personnages en capsules à leur taille, assis s'ils ont un `on`, un nez rouge
+du côté où ils regardent) et le plan de chaque lieu vu de dessus avec les caméras. Les caméras sont gardées dans la
+pièce et en vue dégagée (avancées devant un meuble qui gêne, focale élargie d'autant ; signalé quand il faudrait
+s'approcher à moins de 60 % : c'est le décor qu'il faut changer).

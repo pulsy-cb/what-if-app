@@ -46,6 +46,9 @@ Mètres. `x` vers la droite, `z` vers l'avant de la pièce (la caméra par défa
   « baie vitrée ») et se pose **dans** le mur (profondeur 0,05, au ras de `±d/2` ou `±w/2`), jamais devant.
 - **Les vraies dimensions** : un bureau 1,4 × 0,75 × 0,7 ; une chaise 0,45 × 0,9 × 0,45 ; un lit 1,4 × 0,5 × 2 ; une
   porte 0,9 × 2,05 ; un plan de travail à 0,9 de haut. Un objet sur un autre : même `at` (ou proche), `y` = le dessus.
+- **Un siège où quelqu'un s'assoit** a la hauteur de son assise (chaise 0,45, tabouret de bar 0,75, canapé 0,45) ;
+  son dossier est un objet à part, collé derrière, nommé comme lui + « dossier » (« chaise de gamer » 0,6 × 0,5 × 0,6
+  et « chaise de gamer dossier » 0,6 × 0,8 × 0,1 posé à y 0,5). Un bloc de 1,2 m avalerait la personne assise.
 - **Contre les murs** ce qui est contre un mur (armoire, lit, étagère), sa face (`facing`) vers la pièce. Laisse des
   passages : les personnages marchent entre les meubles, et la caméra doit pouvoir se placer selon les plans (un plan de
   face d'un personnage assis face au mur du fond met la caméra entre lui et ce mur : garde 1 m au moins).
@@ -57,5 +60,7 @@ Mètres. `x` vers la droite, `z` vers l'avant de la pièce (la caméra par défa
 
 ## Le retour de `film_cozy`
 NOT BUILT + la liste exacte de ce qui manque ou ne tient pas. OK : le projet est construit ; les notes disent les plans
-dont CozyClay a dû rapprocher la caméra (elle serait sortie de la pièce) — si c'est un plan large, agrandis la pièce ou
-recule le sujet. Les « warnings » (deux meubles l'un dans l'autre, un personnage dans un meuble) sont à corriger aussi.
+dont la caméra a été avancée (elle serait sortie de la pièce, ou un meuble la gênait) — pour un plan large, agrandis la
+pièce ou recule le sujet. Les « warnings » sont à corriger aussi : deux meubles l'un dans l'autre, un personnage dans un
+meuble ou dans un siège trop haut, et surtout « X stands between the camera and ... » (la caméra ne peut pas filmer ce
+plan : tourne le personnage, déplace le meuble, ou laisse de la place du côté où le plan le filme).

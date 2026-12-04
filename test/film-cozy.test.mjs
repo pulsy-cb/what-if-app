@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { checkPlateau, intoRoom, buildCozy, report, RIG_STAND_M } from '../studio-3d/film/cozy.mjs';
+import { checkPlateau, intoRoom, clearLine, seatedDrop, buildCozy, report, RIG_STAND_M } from '../studio-3d/film/cozy.mjs';
 import { cozyDir } from '../studio-3d/film/cozy-mcp.mjs';
 import { checkScript } from '../studio-3d/film/script.mjs';
 import { readCozyClayScene } from '../studio-3d/dressing/read-scene.mjs';
@@ -87,6 +87,30 @@ test('a camera behind a wall comes back in on the same line, the lens widened as
   assert.ok(Math.abs(r.pos.z + 1.75) < 1e-9);
   assert.ok(Math.abs(r.mm - 35 * (1.75 / 4)) < 1e-9);
   assert.equal(intoRoom({ ...cam, pos: { x: 0, y: 1.6, z: 1 } }, { w: 4, d: 4, h: 2.5 }), null);
+});
+
+test('the line of sight: the camera steps in front of what is in the way, or says it cannot', () => {
+  const desk = { name: 'bureau', c: [0, 0.375, 1], h: [0.7, 0.375, 0.35], yaw: 0 };
+  // a seated person's chest at z 0, the camera 3 m away at eye height: the desk at 1 m is under the line
+  assert.equal(clearLine({ pos: { x: 0, y: 1.2, z: 3 }, mm: 35, aim: { x: 0, y: 0.95, z: 0 } }, [desk]), null);
+  // a low camera looks through the desk; 3 m away it can come in front of it (to ~1.25 m: under 60 %, so it says so)
+  const low = clearLine({ pos: { x: 0, y: 0.5, z: 3 }, mm: 35, aim: { x: 0, y: 0.95, z: 0 } }, [desk]);
+  assert.equal(low.blocked, 'bureau');
+  // a cabinet just in front of the camera: it comes forward past it, the lens widened as much
+  const cab = { name: 'armoire', c: [0, 1, 2.8], h: [0.5, 1, 0.3], yaw: 0 };
+  const r = clearLine({ pos: { x: 0, y: 1.2, z: 3 }, mm: 35, aim: { x: 0, y: 1.2, z: 0 } }, [cab]);
+  assert.equal(r.by, 'armoire');
+  assert.ok(r.cam.pos.z < 2.5 && r.cam.pos.z > 2.3 && r.cam.mm < 35);
+  // a box holding the aim (the chair someone sits in) is never in the way
+  assert.equal(clearLine({ pos: { x: 0, y: 1.2, z: 3 }, mm: 35, aim: { x: 0, y: 0.9, z: 0 } }, [{ name: 'fauteuil', c: [0, 0.6, 0], h: [0.4, 0.6, 0.4], yaw: 0 }]), null);
+});
+
+test('a seated body is framed lower than CozyClay\'s standing figure, and a seat that swallows it is flagged', () => {
+  assert.ok(Math.abs(seatedDrop(1.78, 0.5) - (0.52 * 1.78 - 0.58)) < 1e-9);
+  assert.equal(seatedDrop(1.78, null), 0);
+  const p = clone(PLATEAU);
+  p.places.salon.objects[1].size = [2, 1.2, 0.9];
+  assert.match(checkPlateau(p, SCRIPT).warnings.join('\n'), /ana: sits in "canapé", a block 1.2 m tall/);
 });
 
 test('built through CozyClay MCP: a scene per place, the shots timed and framed, read back by the dressing', { skip: !fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here', timeout: 120_000 }, async () => {

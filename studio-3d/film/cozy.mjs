@@ -139,6 +139,10 @@ export function checkPlateau(plateau, script) {
         const inside = m.at[0] > f.x0 + 0.08 && m.at[0] < f.x1 - 0.08 && m.at[1] > f.z0 + 0.08 && m.at[1] < f.z1 - 0.08;
         if (inside && top > 0.25 && !m.on) W(`${cat}: stands inside "${o.name}" (top at ${r3(top)} m) — if they sit or lie on it, say  "on": "${o.name}"`);
       }
+      const seat = m.on && objects.find((o) => o.name === m.on);
+      if (m.on && !seat) E(`${cat}.on: no object named "${m.on}" in ${place.id}`);
+      if (seat && Array.isArray(seat.size) && seat.size[1] > 0.7 && !/\b(lit|bed|matelas|mattress)\b/.test(bare(seat.name)) && !words(seat.name).some((w) => /^(lit|bed|matelas)$/.test(w)))
+        W(`${cat}: sits in "${seat.name}", a block ${seat.size[1]} m tall that swallows the body — give the seat its seat height (0.45–0.5 m) and its back as a separate object "${seat.name} dossier" behind it`);
       marks.push([id, m]);
     }
     for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
@@ -188,7 +192,7 @@ export function intoRoom(cam, room, margin = 0.25) {
   if (p.y > room.h - 0.1 && p.y - a.y > 1e-6) s = Math.min(s, (room.h - 0.1 - a.y) / (p.y - a.y));
   s = Math.max(0.05, s);
   const at = (k) => a[k] + s * (p[k] - a[k]);
-  return { pos: { x: at('x'), y: at('y'), z: at('z') }, mm: Math.max(8, cam.mm * s), aim: a };
+  return { pos: { x: at('x'), y: at('y'), z: at('z') }, mm: Math.max(14, cam.mm * s), aim: a };
 }
 
 const idInParens = (s) => (s.match(/\(([^()\s]+)\)/) || [])[1];
@@ -241,41 +245,113 @@ async function buildPlace(cc, place, plan, script, first) {
 }
 
 /** every shot of a place framed by CozyClay (frame_shot on its subject, or a lens set on the object it shows) */
-async function frameShots(cc, place, plan, shots, built, script, sceneName) {
+// ---- what stands between the camera and what it films (the walls are intoRoom's)
+/** an object or a body as a turned box: centre, half sizes, yaw (radians) */
+const boxOfObject = (o) => ({ name: o.name, c: [o.at[0], (o.y || 0) + o.size[1] / 2, o.at[1]], h: [o.size[0] / 2, o.size[1] / 2, o.size[2] / 2], yaw: ((o.facing || 0) * Math.PI) / 180 });
+/** the height the seat of `on` puts the hips at (the seat, not its backrest), or null when standing */
+export function seatTopOf(mark, objects) {
+  if (!mark?.on) return null;
+  const seat = objects.find((o) => o.name === mark.on);
+  return seat ? (seat.y || 0) + Math.min(seat.size[1], 0.5) : 0.45;
+}
+/** how much lower a seated body's chest and head are than standing: standing hips at 0.52 H, seated a little above the seat */
+export const seatedDrop = (heightM, seatTop) => (seatTop == null ? 0 : Math.max(0, 0.52 * heightM - (seatTop + 0.08)));
+function bodyBox(id, mark, heightM, objects) {
+  const top = seatTopOf(mark, objects), H = top == null ? heightM : top + 0.47 * heightM;
+  return { name: id, c: [mark.at[0], H / 2, mark.at[1]], h: [0.22, H / 2, 0.22], yaw: 0, body: true };
+}
+/** where the segment p→q (t in 0..1) enters and leaves a turned box, or null */
+export function segmentBox(p, q, b) {
+  const cs = Math.cos(-b.yaw), sn = Math.sin(-b.yaw);
+  const local = (v) => { const x = v.x - b.c[0], z = v.z - b.c[2]; return [x * cs + z * sn, v.y - b.c[1], -x * sn + z * cs]; };
+  const a = local(p), e = local(q);
+  let t0 = 0, t1 = 1;
+  for (let i = 0; i < 3; i++) {
+    const d = e[i] - a[i];
+    if (Math.abs(d) < 1e-9) { if (Math.abs(a[i]) > b.h[i]) return null; continue; }
+    let u = (-b.h[i] - a[i]) / d, v = (b.h[i] - a[i]) / d;
+    if (u > v) [u, v] = [v, u];
+    t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+const inBox = (v, b) => segmentBox(v, v, b) !== null;
+/**
+ * The line from what is filmed (t = 0) to the camera (t = 1) kept clear: the camera comes forward to just in front of the
+ * nearest thing in the way, the lens widened as much as it came closer — as a crew does. A box holding the aim itself (the
+ * chair someone sits in) is not in the way. Returns { cam, by } moved, { blocked } when it would have to come in closer than
+ * 60 % of its distance (the shot would change: the layout has to), or null.
+ */
+export function clearLine(cam, boxes, { minShare = 0.6, minDist = 0.35, minMm = 14, margin = 0.12 } = {}) {
+  const { pos: p, aim: a } = cam, len = Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z);
+  minDist = Math.max(minDist, minShare * len);           // closer than that, the shot is another shot: say so instead
+  let first = null;
+  for (const b of boxes) {
+    if (inBox(a, b)) continue;
+    const hit = segmentBox(a, p, b);
+    if (hit && hit[1] > 0.02 && (!first || hit[0] < first.t)) first = { t: hit[0], b };
+  }
+  if (!first) return null;
+  const s = first.t - margin / len;
+  if (s * len < minDist) return { blocked: first.b.name };
+  const at = (k) => a[k] + s * (p[k] - a[k]);
+  return { cam: { pos: { x: at('x'), y: at('y'), z: at('z') }, mm: Math.max(minMm, cam.mm * s), aim: a }, by: first.b.name };
+}
+
+/** every shot of a place framed by CozyClay (frame_shot on its subject, or a lens set on the object it shows), then kept
+ *  inside the room and in clear sight, the final lens handed back to CozyClay */
+async function frameShots(cc, place, plan, shots, built, script, sceneName, aspect) {
   await cc.call('switch_scene', { name: sceneName });
-  const keys = {}, walled = [];
+  const keys = {}, moved = [], blocked = [];
+  const objects = plan.objects || [];
+  const heightOf = (id) => script.cast.find((c) => c.id === id)?.heightM || RIG_STAND_M;
+  const ar = aspect === '16:9' ? 16 / 9 : 9 / 16;
   for (const s of shots) {
     const a = aimOf(s, place.id, plan);
-    let target, standM = RIG_STAND_M;
+    let cam, standM = RIG_STAND_M, exclude = new Set();
     if (a.cast) {
-      const m = plan.cast[a.cast], who = script.cast.find((c) => c.id === a.cast);
-      standM = who?.heightM || RIG_STAND_M;
+      const m = plan.cast[a.cast];
+      standM = heightOf(a.cast);
+      exclude.add(a.cast);
       await cc.call('focus_character', { character: built.cast[a.cast] });
       const [view, side] = VIEW[s.view] || VIEW['3/4-left'];
       await cc.call('frame_shot', { size: a.close ? 'extreme close-up' : SIZE[s.size] || 'medium shot', view, level: LEVEL[s.angle] || 'eye', side });
-      target = { x: m.at[0], z: m.at[1] };
-      const inside = plan.room && intoRoom(cameraOf(await cc.call('describe_scene', { limit: 1 }), target, standM), plan.room);
-      if (inside) {
-        const { pos: p, aim: t } = inside;
-        await cc.call('set_camera', { x: r3(p.x), y: r3(p.y), z: r3(p.z), focal_mm: Math.round(inside.mm * 10) / 10, look_at_x: r3(t.x), look_at_y: r3(t.y), look_at_z: r3(t.z) });
-        target = t;
-        walled.push(s.id);
-      }
+      cam = cameraOf(await cc.call('describe_scene', { limit: 1 }), { x: m.at[0], z: m.at[1] }, standM);
+      // CozyClay's figure stands; a seated character's chest and head are lower: the framing comes down with them
+      const drop = seatedDrop(standM, seatTopOf(m, objects));
+      if (drop) cam = { ...cam, pos: { ...cam.pos, y: Math.max(0.2, cam.pos.y - drop) }, aim: { ...cam.aim, y: cam.aim.y - drop } };
     } else if (a.object) {
-      const o = a.object, size = Math.max(...o.size), dist = Math.max(0.4, size * 1.1 + 0.15), yaw = ((o.facing || 0) * Math.PI) / 180;
-      const c = { x: o.at[0], y: (o.y || 0) + o.size[1] * (SCREENISH.test(bare(o.name)) ? 0.75 : 0.5), z: o.at[1] };
-      const lift = s.angle === 'high' || s.angle === 'top' ? 0.5 * dist : s.angle === 'low' ? -0.3 * dist : 0.1 * dist;
-      await cc.call('set_camera', { x: c.x + Math.sin(yaw) * dist, y: Math.max(0.15, c.y + lift), z: c.z + Math.cos(yaw) * dist, focal_mm: 50, look_at_x: c.x, look_at_y: c.y, look_at_z: c.z });
-      target = c;
+      // an insert: the object about half the picture high (or most of its width), from the side it faces — or, when
+      // someone or something is in the way, from a little to the side (an insert has no side of its own to keep)
+      const o = a.object, mm = 35, span = 2 * Math.tan((focalToFovDeg(mm, 'fullFrame', 16 / 9) * Math.PI) / 360);
+      const dist = Math.max(0.3, o.size[1] / (0.5 * span), o.size[0] / (0.85 * span * ar));
+      const c = { x: o.at[0], y: (o.y || 0) + o.size[1] * 0.5, z: o.at[1] };
+      const lift = s.angle === 'high' || s.angle === 'top' ? 0.45 * dist : s.angle === 'low' ? -0.25 * dist : 0.08 * dist;
+      exclude.add(o.name);
+      const boxes = [...objects.filter((x) => x.name !== o.name).map(boxOfObject), ...Object.entries(plan.cast || {}).map(([id, m]) => bodyBox(id, m, heightOf(id), objects))];
+      const from = (deg) => { const yaw = (((o.facing || 0) + deg) * Math.PI) / 180; return { pos: { x: c.x + Math.sin(yaw) * dist, y: Math.max(0.15, c.y + lift), z: c.z + Math.cos(yaw) * dist }, mm, aim: c }; };
+      const tries = [0, 25, -25, 45, -45, 65, -65].map(from).map((k) => (plan.room ? intoRoom(k, plan.room) || k : k));
+      cam = tries.find((k) => !clearLine(k, boxes)) || tries.find((k) => clearLine(k, boxes)?.cam) || tries[0];
     } else {                                   // a room with nobody: from the front corner, toward the back
       const r = plan.room || plan.ground, h = Math.min(plan.room?.h ?? 3, 3) * 0.6;
-      const c = { x: 0, y: 1.1, z: -(r.d / 4) };
-      await cc.call('set_camera', { x: r.w * 0.35, y: h, z: r.d * 0.45, focal_mm: 24, look_at_x: c.x, look_at_y: c.y, look_at_z: c.z });
-      target = c;
+      cam = { pos: { x: r.w * 0.35, y: h, z: r.d * 0.45 }, mm: 24, aim: { x: 0, y: 1.1, z: -(r.d / 4) } };
     }
-    keys[s.id] = keyOf(cameraOf(await cc.call('describe_scene', { limit: 1 }), target, standM));
+    const why = [];
+    if (plan.room) { const r = intoRoom(cam, plan.room); if (r) { cam = r; why.push('wall'); } }
+    const boxes = [
+      ...objects.filter((o) => !exclude.has(o.name)).map(boxOfObject),
+      ...Object.entries(plan.cast || {}).filter(([id]) => !exclude.has(id)).map(([id, m]) => bodyBox(id, m, heightOf(id), objects)),
+    ];
+    const clear = clearLine(cam, boxes);
+    if (clear?.cam) { cam = clear.cam; why.push(`"${clear.by}"`); }
+    if (clear?.blocked) blocked.push(`${s.id}: "${clear.blocked}" stands between the camera and ${a.cast || a.object?.name || 'the room'} — turn ${a.cast ? 'them' : 'it'}, move it, or give the camera room`);
+    if (why.length) moved.push(`${s.id} (${why.join(', ')})`);
+    const { pos: p, aim: t } = cam;
+    await cc.call('set_camera', { x: r3(p.x), y: r3(p.y), z: r3(p.z), focal_mm: Math.round(cam.mm * 10) / 10, look_at_x: r3(t.x), look_at_y: r3(t.y), look_at_z: r3(t.z) });
+    keys[s.id] = keyOf({ ...cameraOf(await cc.call('describe_scene', { limit: 1 }), t, standM), aim: t });
   }
-  return { keys, walled };
+  return { keys, moved, blocked };
 }
 
 const followCam = () => ({ distance: 3, height: 1.6, response: 0.7, lead: 0.25, railStartMode: 'head', pitchOffsetDeg: 0, orbitOffsetDeg: 0 });
@@ -340,9 +416,10 @@ export async function buildCozy(slug, { log = () => {} } = {}) {
     }
     for (const place of used) {
       log(`shots ${place.id}`);
-      const f = await frameShots(cc, place, planOf(plateau, place.id), timed.shots.filter((s) => s.place === place.id), built[place.id], script, built[place.id].sceneName);
+      const f = await frameShots(cc, place, planOf(plateau, place.id), timed.shots.filter((s) => s.place === place.id), built[place.id], script, built[place.id].sceneName, aspect);
       Object.assign(keys, f.keys);
-      if (f.walled.length) notes.push(`${place.id}: ${f.walled.join(', ')} — frame_shot put the camera behind a wall; brought back in on the same line, lens widened to keep the framing`);
+      if (f.moved.length) notes.push(`${place.id}: camera brought forward, on the same line and the lens widened as much, past a wall or what stood in the way — ${f.moved.join(', ')}`);
+      warnings.push(...f.blocked.map((b) => `${place.id} ${b}`));
     }
     await cc.call('save_project', { path: file, name: script.title || slug, overwrite: true });
   } finally {
@@ -352,7 +429,8 @@ export async function buildCozy(slug, { log = () => {} } = {}) {
   if (!project) throw new Error(`CozyClay did not write ${file}`);
   const map = finishProject(project, { script, timed, built, keys, aspect });
   fs.writeFileSync(path.join(dir, file), JSON.stringify(project));
-  const cozy = { schema: 'whatif.cozy.v1', project: file, fps: FPS, aspect, scenes: Object.fromEntries(Object.entries(built).map(([p, b]) => [p, { index: b.sceneIndex, objects: b.objects, cast: b.cast }])), shots: map };
+  const seated = (p, b) => Object.fromEntries(Object.entries(b.cast).map(([id, ccId]) => [ccId, seatTopOf(plateau.places[p].cast[id], plateau.places[p].objects || [])]).filter(([, t]) => t != null));
+  const cozy = { schema: 'whatif.cozy.v1', project: file, fps: FPS, aspect, scenes: Object.fromEntries(Object.entries(built).map(([p, b]) => [p, { index: b.sceneIndex, objects: b.objects, cast: b.cast, seated: seated(p, b) }])), shots: map };
   writeJson(path.join(dir, 'cozy.json'), cozy);
   markStage(slug, 'cozy', { files: [file, 'cozy.json'], inputs: hashOf(plateau, timed), notes: [...warnings, ...notes] });
   return { ok: true, errors: [], warnings, notes, cozy };
