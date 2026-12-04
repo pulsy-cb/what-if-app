@@ -17,7 +17,7 @@ const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, in
 const ctl = new OrbitControls(cam, r.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.6)); const dl = new THREE.DirectionalLight(0xffffff, 1.2); dl.position.set(3, 6, 2); scene.add(dl);
 const COLORS = { floor: 0x8a6b4a, wall: 0x6f7f95, opening: 0xc98a3a, furniture: 0x4f9d6b, small: 0xd4c24a, light: 0xffc787 };
-const layers = { room: new THREE.Group(), furniture: new THREE.Group(), groups: new THREE.Group(), contacts: new THREE.Group(), opening: new THREE.Group() };
+const layers = { room: new THREE.Group(), furniture: new THREE.Group(), groups: new THREE.Group(), contacts: new THREE.Group(), fronts: new THREE.Group(), opening: new THREE.Group() };
 Object.values(layers).forEach((g) => scene.add(g));
 const labels = [];
 const mesh = (b, color, opacity = 1) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...b.size), new THREE.MeshStandardMaterial({ color, transparent: opacity < 1, opacity })); m.position.set(...b.center); m.rotation.y = (b.yawDeg || 0) * Math.PI / 180; return m; };
@@ -40,6 +40,9 @@ const byName = Object.fromEntries(sheet.objects.map((o) => [o.name, o]));
 for (const s of sheet.contacts.sit) { const o = byName[s.prop]; if (o) dot([o.box.center[0], s.seatTopY, o.box.center[2]], 0x4fc3ff, 'assise ' + s.seatTopY + ' m'); }
 for (const h of sheet.contacts.hands) { const o = byName[h.prop]; if (o) dot([o.box.center[0] + (h.local?.[0] || 0), h.surfaceTopY, o.box.center[2] + (h.local?.[2] || 0)], 0xff7ad9, h.side + ' sur ' + h.prop + ' ' + h.surfaceTopY + ' m'); }
 for (const w of sheet.contacts.walks) dot([w.to[0], 0.03, w.to[1]], 0xb0ff7a, w.who + ' marche → t=' + (w.atFrame / 24).toFixed(1) + 's');
+const arrow = (from, dir, conf, text) => { const col = conf >= 0.8 ? 0x3dff7a : conf >= 0.6 ? 0xffd23d : 0xff6b3d; const a = new THREE.ArrowHelper(new THREE.Vector3(dir[0], 0, dir[1]), new THREE.Vector3(...from), 0.7, col, 0.18, 0.12); layers.fronts.add(a); label(text, [from[0] + dir[0] * 0.8, from[1], from[2] + dir[1] * 0.8], 'fronts'); };
+for (const o of sheet.orientation.groups) { const g = sheet.groups.find((x) => x.id === o.id); arrow([g.box.center[0], Math.min(g.box.max[1], g.box.min[1] + 0.5), g.box.center[2]], o.front, o.confidence, o.id + ' ' + o.yawDeg + '° (' + o.confidence + ')'); for (const a of o.alternatives) arrow([g.box.center[0], g.box.min[1] + 0.3, g.box.center[2]], a.front, 0.3, 'alt ' + a.yawDeg + '°'); }
+for (const op of sheet.orientation.openings) { const d = sheet.room.openings.find((x) => x.id === op.id); const al = d.wallAxis === 'z' ? 2 : 0; const p = [0, 1, 0]; p[al] = d.center; p[d.wallAxis === 'z' ? 0 : 2] = d.wallLine; arrow(p, op.front, 1, op.id + ' → intérieur'); if (d.hinge?.swing) { const e = d.hinge.swing.leafCentreAt; const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, d.height, d.width), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.25 })); m.position.set(e[0], d.height / 2, e[1]); m.rotation.y = (d.hinge.deg * Math.PI) / 180; layers.opening.add(m); } }
 const b = sheet.room.bounds, c = b.center;
 const view = { 'coin': [c[0] + 4.5, 3.6, c[2] - 4.5], 'dessus': [c[0], 8.5, c[2] + 0.001], 'porte': [c[0] - 3.5, 2.2, c[2] - 1], 'fond': [c[0], 1.8, c[2] - 5.5] };
 const goto = (k) => { cam.position.set(...view[k]); ctl.target.set(c[0], 0.9, c[2]); ctl.update(); };
@@ -47,7 +50,7 @@ const hud = document.getElementById('hud');
 hud.innerHTML = '<b>' + sheet.source.scene + '</b> — pièce ' + b.size.map((v) => v.toFixed(2)).join(' × ') + ' m<br>' +
  Object.keys(layers).map((k) => `<label><input type="checkbox" data-l="${k}" checked> ${k}</label>`).join('') +
  '<div id="views">' + Object.keys(view).map((k) => `<button data-v="${k}">${k}</button>`).join('') + '</div>' +
- '<div style="margin-top:6px;color:#9ab">vert = meubles · jaune = petits objets · orange = ouverture · rouge = charnière · bleu = assise · rose = mains · vert clair = marche</div>';
+ (sheet.orientation.warnings.length ? '<div style="margin-top:6px;color:#ffb36b">' + sheet.orientation.warnings.map((w) => '⚠ ' + w.code + ' — ' + (w.opening || w.group)).join('<br>') + '</div>' : '') + '<div style="margin-top:6px;color:#9ab">flèche verte/jaune/orange = devant (confiance haute/moyenne/basse) · vert = meubles · jaune = petits objets · orange = ouverture · rouge = charnière · bleu = assise · rose = mains · vert clair = marche</div>';
 hud.addEventListener('change', (e) => { if (e.target.dataset.l) layers[e.target.dataset.l].visible = e.target.checked; });
 hud.addEventListener('click', (e) => { if (e.target.dataset.v) goto(e.target.dataset.v); });
 goto('coin');

@@ -97,7 +97,7 @@ function unionBox(boxes) {
 }
 
 /** Doors and windows: the opening a wall leaves, with the leaf, the lintel and the hinge the recipe turns. */
-function openingsOf(items, groups, tips) {
+function openingsOf(items, groups, tips, roomCenter) {
   const walls = items.filter((i) => i.category === 'wall');
   const doors = items.filter((i) => i.category === 'opening' && !/linteau|lintel/.test(strip(i.name)));
   const lintels = items.filter((i) => /linteau|lintel/.test(strip(i.name)));
@@ -107,20 +107,30 @@ function openingsOf(items, groups, tips) {
     const sameWall = walls.filter((w) => Math.abs(w.box.center[thin] - d.box.center[thin]) < 0.15 && w.box.size[thin] <= 0.3 && w.box.size[axisAlong] > 0.2);
     const lintel = lintels.find((l) => Math.abs(l.box.center[thin] - d.box.center[thin]) < 0.15 && Math.abs(l.box.center[axisAlong] - d.box.center[axisAlong]) < d.box.size[axisAlong]);
     const tip = tips.find((t) => t.prop === d.id || t.prop === d.name);
+    const interior = roomCenter[thin] - d.box.center[thin] > 0 ? 1 : -1;      // which side of the wall is the room
+    let swing = null;
+    if (tip) {                                                                  // the leaf's centre turned about the pivot (right-handed, about Y: heading convention)
+      const th = (tip.deg * Math.PI) / 180, rx = d.box.center[0] - tip.pivot[0], rz = d.box.center[2] - tip.pivot[2];
+      const end = [tip.pivot[0] + rx * Math.cos(th) + rz * Math.sin(th), tip.pivot[2] - rx * Math.sin(th) + rz * Math.cos(th)];
+      const off = (end[thin === 0 ? 0 : 1] - d.box.center[thin]) * interior;
+      swing = { side: off > 0.05 ? 'inside' : off < -0.05 ? 'outside' : 'flat', leafCentreAt: end.map(r3) };
+    }
     return {
       id: d.name, kind: 'door', leaf: d.id, wallAxis: axisAlong === 2 ? 'z' : 'x', wallLine: d.box.center[thin], wallThickness: Math.max(...sameWall.map((w) => w.box.size[thin]), d.box.size[thin]),
       center: d.box.center[axisAlong], width: d.box.size[axisAlong], height: lintel ? lintel.box.min[1] : d.box.size[1], sill: d.box.min[1],
       walls: sameWall.map((w) => w.name), lintel: lintel?.name ?? null,
-      hinge: tip ? { pivot: tip.pivot, axis: tip.axis, deg: tip.deg, atSec: tip.atFrame / 24 } : null,
+      interiorDir: thin === 0 ? [interior, 0] : [0, interior],
+      hinge: tip ? { pivot: tip.pivot, axis: tip.axis, deg: tip.deg, atSec: tip.atFrame / 24, swing } : null,
     };
   });
 }
 
 /** What the motion recipe relies on: surfaces to sit and rest hands on, a hinge to turn, walks. */
 function contactsOf(recipes, itemByName) {
-  const out = { sit: [], hands: [], looks: [], tips: [], walks: [] };
+  const out = { sit: [], hands: [], looks: [], tips: [], walks: [], characters: [] };
   const top = (n) => (itemByName.get(strip(n)) ? itemByName.get(strip(n)).box.max[1] : null);
   for (const rec of recipes) {
+    for (const c of rec.scene?.characters || []) if (!out.characters.some((x) => x.id === c.id)) out.characters.push({ id: c.id, at: c.at, heading: c.heading, scale: c.scale });
     for (const [who, acts] of Object.entries(rec.spec || {})) {
       for (const [frame, kind, a] of acts) {
         if (kind === 'sit') out.sit.push({ who, prop: a.on, seatTopY: top(a.on), atFrame: frame });
@@ -156,7 +166,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
   const solid = items.filter((i) => i.category !== 'light');
   const groups = groupObjects(solid.filter((i) => !['floor', 'wall', 'opening'].includes(i.category)));
   const floor = items.filter((i) => i.category === 'floor'), walls = items.filter((i) => i.category === 'wall');
-  const openings = openingsOf(items, groups, contacts.tips);
+  const openings = openingsOf(items, groups, contacts.tips, unionBox([...floor, ...walls].map((i) => i.box)).center);
   const room = { floor: floor.map((f) => ({ id: f.name, box: f.box })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox([...floor, ...walls].map((i) => i.box)), openings };
   return {
     schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, units: 'm', frame: 'cozyclay: x right, y up, z forward' },

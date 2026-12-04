@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCozyClayScene } from './read-scene.mjs';
+import { orientSheet } from './orient.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const THREE_ROOT = path.resolve(here, '../node_modules/three');
@@ -20,7 +21,7 @@ const MIME = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'applica
 http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(PAGE); }
-  if (url === '/sheet.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(readCozyClayScene(project))); } // re-read each time: edit in CozyClay, refresh
+  if (url === '/sheet.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(orientSheet(readCozyClayScene(project)))); } // re-read each time: edit in CozyClay, refresh
   if (url.startsWith('/three/')) {
     const f = path.resolve(THREE_ROOT, '.' + url.slice(6));
     if (f.startsWith(THREE_ROOT) && fs.existsSync(f) && fs.statSync(f).isFile()) { res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); return res.end(fs.readFileSync(f)); }

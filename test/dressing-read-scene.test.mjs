@@ -41,7 +41,9 @@ test('the door is an opening with its lintel, the walls it cuts and the hinge th
   assert.equal(door.height, 2.1);
   assert.equal(door.lintel, 'linteau');
   assert.deepEqual(door.walls.sort(), ['mur_droit_arrière', 'mur_droit_avant']);
-  assert.deepEqual(door.hinge, { pivot: [2.05, 1.05, 0.175], axis: [0, 1, 0], deg: -95, atSec: 1.5 });
+  assert.deepEqual({ ...door.hinge, swing: undefined }, { pivot: [2.05, 1.05, 0.175], axis: [0, 1, 0], deg: -95, atSec: 1.5, swing: undefined });
+  assert.deepEqual(door.interiorDir, [-1, 0]);
+  assert.equal(door.hinge.swing.side, 'outside', 'the take opens the door away from the room');
 });
 
 test('the recipe contacts carry the heights the motion relies on', () => {
