@@ -31,16 +31,8 @@ export type ToolContext = {
   skillDir: string | null;
   log: (line: string) => void;
   signal?: AbortSignal;
-  /** Optional server-private review state directory (defaults to <dataRoot>/.review-state). */
-  reviewStateDir?: string | null;
-  /** Optional server-only authoritative verdict store (never exposed to agent tools). */
-  verdictStore?: import('../orchestrator/review-verdicts.js').ReviewVerdictStore;
-  /** When true (default for render), enforce authoritative HMAC-signed verdict + immutable staging snapshot. */
-  requireAuthoritativeReview?: boolean;
   /** Server-side project reviewer, independent of the model calling tools. */
   reviewProvider?: () => import('../orchestrator/providers/types.js').Provider | null;
-  /** Whether reviewer role separation is enforced by server policy (default true). */
-  roleSeparationEnforced?: boolean;
 };
 
 export type Tool = {

@@ -1514,3 +1514,37 @@ body.invite-page {
   background: var(--bad-bg);
   color: var(--bad-soft);
 }
+
+/* ---- the film's stages: a line in the channel, pips in the sidebar */
+.film-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+.film-facts { width: 100%; color: var(--muted); font-size: 12.5px; }
+.stage-line { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; counter-reset: stage; }
+.stage-line .stage {
+  counter-increment: stage;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.stage-line .stage::before { content: counter(stage) ' '; opacity: 0.6; }
+.stage-line .stage.done { border-color: var(--ok); color: var(--text-strong); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.stage-line .stage.next { border-color: var(--accent); color: var(--text-strong); font-weight: 600; }
+.stage-line .stage.stale { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn); }
+.stage-line .stage.later { opacity: 0.45; border-style: dashed; }
+.stage-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.stage-pips { display: flex; gap: 2px; margin: 3px 0 1px; }
+.stage-pips .pip { width: 9px; height: 4px; border-radius: 2px; background: var(--line); }
+.stage-pips .pip.done { background: var(--ok); }
+.stage-pips .pip.next { background: var(--accent); }
+.stage-pips .pip.stale { background: var(--warn); }
+.stage-pips .pip.later { opacity: 0.4; }

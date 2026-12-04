@@ -117,6 +117,8 @@
           <button id="archived-banner-restore" class="pill-btn" type="button">Restaurer</button>
         </div>
 
+        <div id="film-stages" class="film-stages" hidden></div>
+
         <div id="deliverables" class="deliverables" hidden></div>
 
         <div id="messages" class="messages"></div>
@@ -148,25 +150,22 @@
       <form method="dialog" class="settings-form">
         <div class="dialog-head">
           <h2>Nouveau projet</h2>
-          <p class="muted small">Crée un espace épisode dédié et lance optionnellement le pipeline complet.</p>
+          <p class="muted small">Un projet = un épisode du studio 3D, à partir d'une voix du serveur :8005.</p>
         </div>
         <label>Nom du projet
           <input id="np-name" placeholder="ex. Téléphone au salon" required />
         </label>
         <div class="form-grid-2">
-          <label>Slug de l'épisode
-            <input id="np-episode" placeholder="telephone-au-salon" />
+          <label>Vidéo source (ID serveur :8005)
+            <input id="np-video" placeholder="ex. 2b8J6Z6Kixc" autocomplete="off" />
           </label>
           <label>Format / Orientation
             <select id="np-aspect">
-              <option value="16:9">16:9 — Paysage (1920×1080)</option>
               <option value="9:16">9:16 — Vertical Shorts (1080×1920)</option>
+              <option value="16:9">16:9 — Paysage (1920×1080)</option>
             </select>
           </label>
         </div>
-        <label>Vidéo source (ID serveur :8005, facultatif)
-          <input id="np-video" placeholder="ex. 7609890127925513503" autocomplete="off" />
-        </label>
         <label>Fournisseur IA pour ce projet
           <select id="np-provider-mode">
             <option value="">Défaut global du Studio</option>
@@ -188,12 +187,12 @@
           </label>
         </div>
         <p class="info-callout small">
-          Un ID vidéo récupère la proposition de narration (FR ou EN) dans
-          <code>out/&lt;slug&gt;/source.fr.md</code>, choisit la voix selon le contenu du texte, et réutilise l'audio existant sur <code>:8005</code> lorsqu'il correspond.
+          L'ID vidéo importe tout de suite le texte choisi sur <code>:8005</code>, sa voix et le minutage de chaque mot.
+          L'agent écrit ensuite le script de tournage (plans, cadres, gestes, visages, sons) et le vérifie.
         </p>
         <label class="row-inline">
           <input id="np-kick" type="checkbox" checked />
-          <span>Lancer automatiquement l'agent jusqu'au MP4 final</span>
+          <span>Lancer l'agent tout de suite (script de tournage)</span>
         </label>
         <menu>
           <button value="cancel" class="ghost">Annuler</button>

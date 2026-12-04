@@ -2,11 +2,11 @@
 set -eu
 
 DATA="${WHATIF_DATA:-/data}"
-SKILL="${WHATIF_SKILL_DIR:-/skill}"
+STUDIO="${WHATIF_STUDIO_DIR:-/app/studio-3d}"
 
-if [ ! -d "$SKILL/studio" ]; then
-  echo "warning: no studio/ in $SKILL — scaffold and pipeline steps will refuse to run." >&2
-  echo "         mount the what-if-animation skill (see docker-compose.yml)." >&2
+if [ ! -d "$STUDIO/film" ]; then
+  echo "warning: no film/ in $STUDIO — the film stages will fail." >&2
+  echo "         mount studio-3d (see docker-compose.yml)." >&2
 fi
 
 # /data is usually a bind mount owned by the host (often root). Fix its owner as root, then run the app

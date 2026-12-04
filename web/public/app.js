@@ -390,52 +390,13 @@ function renderChannelIntro(hasMessages) {
       el(
         'div',
         { class: 'quick-prompts' },
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'prompt-card',
-            onclick: () => openNewProject(),
-          },
-          el('strong', { text: '🎬 Nouvel épisode (ID vidéo)' }),
-          el('span', { text: 'Importer une source :8005, générer le storyboard et produire le MP4.' }),
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'prompt-card',
-            onclick: () =>
-              fillPrompt(
-                'Fais un point rapide sur ce projet : fichiers présents, étape atteinte du pipeline et ce qu’il manque pour livrer le MP4 final.',
-              ),
-          },
-          el('strong', { text: '📊 État d’avancement' }),
-          el('span', { text: 'Inspecter où en est le projet et ce qu’il reste à compléter.' }),
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'prompt-card',
-            onclick: () =>
-              fillPrompt(
-                'Génère ou régénère les stills et la planche de contact (board), inspecte chaque plan avec view_image et corrige les éventuels défauts.',
-              ),
-          },
-          el('strong', { text: '🖼 Vérifier le storyboard' }),
-          el('span', { text: 'Contrôler le cadrage, les regards et les décors plan par plan.' }),
-        ),
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'prompt-card',
-            onclick: () =>
-              fillPrompt('Relance le rendu vidéo (render) puis le mastering audio (master) jusqu’au MP4 final.'),
-          },
-          el('strong', { text: '🚀 Lancer rendu & master' }),
-          el('span', { text: 'Finaliser la vidéo et vérifier la sonie (−14 LUFS).' }),
+        ...[
+          ['🎬 Nouvel épisode (ID vidéo)', 'Importer une voix :8005 et écrire son script de tournage.', null],
+          ['📊 Où en est le projet', 'Les étapes faites, à refaire, et la suivante.', "Fais le point avec film_status : étapes faites, à refaire, et ce qu'il reste à faire."],
+          ['🎞 Lire le découpage', 'Les plans, leur durée, ce qu’on voit et ce qu’on entend.', 'Résume le découpage de tournage.json plan par plan : durée, cadre, mouvement, qui fait quoi, sons.'],
+          ['🧍 La distribution', 'Tailles, corpulences, tenues de chaque personnage.', 'Présente la distribution de tournage.json : âge, taille, corpulence et allure de chaque personnage, et dis-moi si un corps te semble peu crédible.'],
+        ].map(([title, sub, prompt]) =>
+          el('button', { type: 'button', class: 'prompt-card', onclick: () => (prompt ? fillPrompt(prompt) : openNewProject()) }, el('strong', { text: title }), el('span', { text: sub })),
         ),
       ),
     );
@@ -452,7 +413,7 @@ function renderEmptyWorkspace() {
       el(
         'div',
         { class: 'empty-state' },
-        el('h3', { text: 'Bienvenue dans What If Studio' }),
+        el('h3', { text: 'Bienvenue dans What If Studio 3D' }),
         el('p', { text: 'Crée ton premier projet avec le bouton « ＋ Nouveau » en haut à gauche pour démarrer un épisode.' }),
         el(
           'p',
@@ -468,6 +429,7 @@ function renderEmptyWorkspace() {
 
 // ------------------------------------------------------------------ header & archive banners
 function syncChannelHeader() {
+  renderFilmStages();
   const projName = $('#ch-project-name');
   const sep = $('#ch-sep');
   const threadName = $('#ch-thread-name');
@@ -662,6 +624,7 @@ function buildProjectItem(p) {
       'div',
       { class: 'item-body' },
       el('span', { class: 'item-title', text: p.name }),
+      stagePips(p.film),
       metaParts.length ? el('span', { class: 'item-meta', text: metaParts.join(' · ') }) : null,
     ),
     el('button', {
@@ -1332,32 +1295,60 @@ const slugify = (s) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
 
-function kickoffMessage({ episode, video, aspect }) {
-  if (S.settings?.studioMode === '3d') {
-    const fmt = aspect === '16:9' ? '16:9 paysage (1920×1080)' : '9:16 vertical (1080×1920)';
-    const sourceStep = video
-      ? `2. studio3d_create_episode({ slug: "${episode}", videoId: "${video}", prepareVoice: true, aspect: "${aspect || '9:16'}" }) pour importer la narration et préparer l'audio + words.json (ne traduis pas, ne raccourcis pas).`
-      : `2. studio3d_create_episode({ slug: "${episode}", aspect: "${aspect || '9:16'}" }) pour initialiser l'épisode.`;
-    return [
-      `Nouvel épisode 3D « ${episode} » (format ${fmt})${video ? ` à partir de la vidéo nouveau ${video}` : ''}. Fais tout, du début à la fin, sans me demander de validation.`,
-      `1. studio3d_status : vérifie la stack (:8787, :8005, Modal T4) et les salles/personnages disponibles.`,
-      sourceStep,
-      `3. studio3d_shot_words + studio3d_plan_shots + studio3d_episode_pin : découpe les plans sur les mots, puis studio3d_list_rooms / studio3d_list_kits et studio3d_list_characters / studio3d_create_character (visages et tenues distincts).`,
-      `4. studio3d_write_director (>= 200 chars), studio3d_stage_shots (actions physiques concrètes, cam/angle variés), studio3d_compile_rooms.`,
-      `5. studio3d_edit_shot plan par plan (C01..CN : pos distincts, yaw numériques, actions, gestes, beats, caméras et éclairages variés, dialogueSpans sur les vraies répliques), puis studio3d_render_board.`,
-      `6. Inspecte out/3d/board.png et out/3d/blocking_map.png avec view_image, passe studio3d_request_review (corrige uniquement les plans signalés via studio3d_edit_shot puis re-render board si refus), et termine par studio3d_render_video({ slug: "${episode}" }) jusqu'au MP4 final.`,
-    ].join('\n');
-  }
+function kickoffMessage({ video, aspect }) {
   if (!video) return null;
-  const fmt = aspect === '9:16' ? '9:16 vertical (1080×1920)' : '16:9 paysage (1920×1080)';
+  const fmt = aspect === '16:9' ? '16:9 paysage' : '9:16 vertical';
   return [
-    `Nouvel épisode « ${episode} » (format ${fmt}) à partir de la vidéo nouveau ${video}. Fais tout, du début à la fin, sans me demander de validation.`,
-    `1. whatif_run {step:"source", args:["--pick","hook","--apply"]} : récupère la proposition de narration du serveur :8005 (qu'elle soit en français ou en anglais) dans out/${episode}/source.fr.md et l'applique dans episode.json.script. Conserve la même langue et le même récit complet (ne traduis pas, ne raccourcis pas en résumé, et ne bloque jamais si c'est en anglais) ; règle "defaultSet" selon le lieu de l'histoire et conserve "aspect": "${aspect || '16:9'}".`,
-    `2. Écris out/${episode}/script-card.json et, si le texte importé ne respecte pas le contrat (ouverture par un acte précis, chute sans morale, clarté des dialogues, etc.), tu es AUTORISÉ à retoucher episode.json.script dans la même langue tout en gardant fidèlement l'histoire. Enchaîne ensuite voice (n'ajoute pas --force), puis shotlist et plan.`,
-    `3. Avant de coder les plans, écris une vraie note de réalisation et mise en scène dans src/episodes/${episode}/DIRECTOR.md : (a) Le décor du lieu de l'histoire en 3 couches de profondeur (arrière-plan, mobilier du plan moyen, premier plan) : pars d'un lieu du catalogue quand il correspond (place(), que tu adaptes à l'histoire), sinon compose-le pièce par pièce ; une table ou un bureau seulement si l'histoire en a besoin. (b) Casting et costumes (cast()). (c) Découpage plan par plan : varie les tailles et les angles, personnages de trois-quarts, de profil ou de dos (yaw), champs/contrechamps face à face, amorces floues, groupes étagés en profondeur ; chorégraphie précise des mains/bras quand un personnage prend, tient ou pose un objet (aucun accessoire ne doit flotter loin des mains).`,
-    `4. Pose les fiches de mise en scène avec stage_shots, écris le décor/casting partagé dans src/episodes/${episode}/shared.tsx puis chaque plan dans src/episodes/${episode}/shots/S<N>.tsx via edit_shot en suivant fidèlement DIRECTOR.md, lance stills et board, regarde les planches de contact (out/${episode}/sheets/) avec view_image, passe la checklist du guide du réalisateur plan par plan et corrige seulement les plans qui échouent.`,
-    `5. Puis sfx, render et master jusqu'au mp4 final en ${fmt}, et résume-moi le résultat (durée, orientation, LUFS, fichiers).`,
+    `Nouvel épisode en ${fmt} à partir de la vidéo ${video} du serveur :8005 (la source est déjà importée : film_status, puis film_words si tu as besoin de la feuille de mots).`,
+    `Écris le script de tournage tournage.json selon le guide du réalisateur, vérifie-le avec film_check_script et corrige jusqu'à OK, sans me demander de validation.`,
+    `Puis résume-moi le découpage : les lieux, la distribution (tailles, corpulences), le rythme, et les moments forts.`,
   ].join('\n');
+}
+
+// ------------------------------------------------------------------ the film's stages
+const STAGE_LABELS = {
+  source: 'Source', script: 'Script', cozy: 'CozyClay', motion: 'Mouvements', cast: 'Distribution',
+  dress: 'Décors', camera: 'Caméra', face: 'Visages', sound: 'Son', render: 'Rendu',
+};
+
+function stageState(film, s) {
+  if (film.stale.includes(s)) return 'stale';
+  if (film.done.includes(s)) return 'done';
+  if (film.next === s) return 'next';
+  return film.ready.includes(s) ? 'todo' : 'later';
+}
+
+/** the small progress line of a project in the sidebar: one pip per stage */
+function stagePips(film) {
+  if (!film) return null;
+  return el('span', { class: 'stage-pips', title: film.stages.map((s) => `${STAGE_LABELS[s] || s} : ${stageState(film, s)}`).join('\n') },
+    ...film.stages.map((s) => el('i', { class: `pip ${stageState(film, s)}` })));
+}
+
+function renderFilmStages() {
+  const box = $('#film-stages');
+  const film = S.project?.film;
+  if (!box) return;
+  if (!film) { box.hidden = true; return; }
+  box.hidden = false;
+  const facts = [
+    film.title ? `« ${film.title} »` : null,
+    film.video ? `vidéo ${film.video}` : film.started ? null : 'pas encore de source :8005 (donne l’ID vidéo à l’agent)',
+    film.aspect,
+    film.seconds ? `${Number(film.seconds).toFixed(1)} s` : null,
+    film.shots ? `${film.shots} plans` : null,
+  ].filter(Boolean).join(' · ');
+  const ask = (text) => () => fillPrompt(text, true);
+  const actions = [];
+  if (!film.started && film.video) actions.push(['📥 Importer la source', `Importe la source de la vidéo ${film.video} avec film_source.`]);
+  if (film.done.includes('source') && !film.done.includes('script')) actions.push(['🎬 Écrire le script', "Écris le script de tournage tournage.json, vérifie-le avec film_check_script jusqu'à OK, puis résume le découpage."]);
+  if (film.done.includes('script')) actions.push(['✏️ Retoucher le script', "Relis tournage.json et propose-moi des améliorations de réalisation (rythme, variété des plans, gestes, émotions) avant de les appliquer."]);
+  if (film.stale.length) actions.push(['🔁 Refaire les étapes périmées', `Refais les étapes périmées (${film.stale.join(', ')}) dans l'ordre.`]);
+  box.replaceChildren(
+    el('div', { class: 'film-facts', text: facts }),
+    el('ol', { class: 'stage-line' }, ...film.stages.map((s) => el('li', { class: `stage ${stageState(film, s)}`, title: film.ready.includes(s) ? '' : 'pas encore disponible dans le studio' }, el('span', { text: STAGE_LABELS[s] || s })))),
+    ...(actions.length ? [el('div', { class: 'stage-actions' }, ...actions.map(([label, text]) => el('button', { type: 'button', class: 'pill-btn', text: label, onclick: ask(text) })))] : []),
+  );
 }
 
 const CUSTOM_MODEL_SENTINEL = '__custom__';
@@ -1522,10 +1513,8 @@ async function openNewProject() {
   populateProviderSelect($('#np-rev-provider'), S.presets);
 
   $('#np-name').value = '';
-  $('#np-episode').value = '';
-  $('#np-episode').dataset.touched = '';
   $('#np-video').value = '';
-  if ($('#np-aspect')) $('#np-aspect').value = '16:9';
+  if ($('#np-aspect')) $('#np-aspect').value = '9:16';
   if ($('#np-provider-mode')) $('#np-provider-mode').value = '';
   await syncNewProjectModelFields();
   $('#np-kick').checked = true;
@@ -1537,20 +1526,12 @@ if (location.hash === '#nouveau') setTimeout(openNewProject, 300);
 
 $('#new-project').addEventListener('click', openNewProject);
 
-$('#np-name').addEventListener('input', (e) => {
-  const ep = $('#np-episode');
-  if (!ep.dataset.touched) ep.value = slugify(e.target.value);
-});
-$('#np-episode').addEventListener('input', (e) => {
-  e.target.dataset.touched = '1';
-});
 
 $('#np-create').addEventListener('click', async (e) => {
   e.preventDefault();
   const name = $('#np-name').value.trim();
-  const episode = slugify($('#np-episode').value.trim() || name);
   const video = $('#np-video').value.trim();
-  const aspect = ($('#np-aspect')?.value || '16:9').trim();
+  const aspect = ($('#np-aspect')?.value || '9:16').trim();
   const npProvider = ($('#np-provider-mode')?.value || '').trim();
   const npRevProvider = ($('#np-rev-provider')?.value || npProvider).trim();
   if (!name) return;
@@ -1562,7 +1543,6 @@ $('#np-create').addEventListener('click', async (e) => {
     const body = {
       name,
       id: slugify(name),
-      ...(episode ? { episode } : {}),
       ...(video ? { video } : {}),
       aspect,
       ...(npProvider
@@ -1581,12 +1561,12 @@ $('#np-create').addEventListener('click', async (e) => {
     await selectProject(enriched);
     const thread = await api('/api/threads', {
       method: 'POST',
-      body: JSON.stringify({ projectId: project.id, title: episode || 'Conversation principale' }),
+      body: JSON.stringify({ projectId: project.id, title: 'Conversation principale' }),
     });
     S.threads = [thread, ...S.threads];
     await selectThread(thread);
-    if (tool && !tool.ok) messagesBox().append(el('div', { class: 'think-row', text: `Scaffold : ${tool.summary}` }));
-    const kick = $('#np-kick').checked ? kickoffMessage({ episode, video, aspect }) : null;
+    if (tool && !tool.ok) messagesBox().append(el('div', { class: 'think-row', text: `Source :8005 : ${tool.summary}` }));
+    const kick = $('#np-kick').checked ? kickoffMessage({ video, aspect }) : null;
     if (kick) {
       const res = await api(`/api/threads/${thread.id}/messages`, { method: 'POST', body: JSON.stringify({ text: kick }) });
       S.running = true;

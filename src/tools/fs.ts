@@ -6,30 +6,20 @@ import type { Tool, ToolResult } from './types.js';
 import {
   exportedSymbols, globToRegExp, isBinaryPath, mimeOf, readText, relOf, safeJoin, walk,
 } from './paths.js';
-import {
-  normalizeSharedEpisodeFile,
-  normalizeShotTagJsx,
-  prepareModularShotFile,
-  readEpisodeShots,
-  replaceShotMonolithic,
-  syncShotsBarrel,
-} from './episode-source.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
- * Where the agent may write inside a project: its episodes, notes at the root (PROJECT.md…) and scratch files in out/.
- * Everything else (the engine, studio config, exports, package manifests, scripts, git internals, .env) is refused: a
- * model that mis-targets a path used to overwrite studio files (src/exports/, src/engine) and lose them.
- * Engine edits stay possible when the operator sets WHATIF_ALLOW_ENGINE_WRITES=1 (e.g. to extend a set on request).
+ * Where the agent may write inside a project (= one film episode): the files it authors (tournage.json, notes at the
+ * root, notes/) and scratch files in out/. What the studio's stages write (source.json, shots.json, studio.json, the
+ * voice...) is theirs: an agent that rewrote them would cut the shots on a voice that does not exist.
  */
-const WRITABLE_PATHS = [/^src\/episodes\//, /^[^/]+\.md$/, /^out\//];
-const ENGINE_PATHS = /^src\/(engine|exports)\//;
+const WRITABLE_PATHS = [/^tournage\.json$/, /^[^/]+\.md$/, /^notes\//, /^out\//];
 
 function assertWritableProjectPath(projectRoot: string, relPath: string): { abs: string; rel: string } {
   const raw = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (/\(exports:|\[compacted/i.test(raw)) {
-    throw new Error(`writing to "${raw}" is refused: pass the clean file path (e.g. "src/episodes/<slug>/shots.tsx") without annotations`);
+    throw new Error(`writing to "${raw}" is refused: pass the clean file path (e.g. "tournage.json") without annotations`);
   }
   const abs = safeJoin(projectRoot, relPath);
   const norm = relOf(projectRoot, abs);
@@ -48,11 +38,6 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
   ) {
     throw new Error(`writing to "${norm || raw}" is refused by security policy`);
   }
-  // Enforce uppercase S<N>.tsx inside shots/ so Linux case-sensitive imports never break the barrel
-  const shotCase = /^src\/episodes\/[^/]+\/shots\/(s\d+)\.tsx$/i.exec(norm);
-  if (shotCase && shotCase[1] !== shotCase[1]!.toUpperCase()) {
-    throw new Error(`shot file "${norm}" must use uppercase "${shotCase[1]!.toUpperCase()}.tsx"`);
-  }
   if (
     /^out\/[^/]+\/sheets\/opening\.json$/.test(norm) ||
     /^out\/[^/]+\/opening\//.test(norm) ||
@@ -63,10 +48,8 @@ function assertWritableProjectPath(projectRoot: string, relPath: string): { abs:
     throw new Error(`writing to "${norm}" is refused: review verdicts, pack tokens, and opening manifests are managed exclusively by the server.`);
   }
   if (WRITABLE_PATHS.some((re) => re.test(norm))) return { abs, rel: norm };
-  if (process.env.WHATIF_ALLOW_ENGINE_WRITES === '1' && ENGINE_PATHS.test(norm)) return { abs, rel: norm };
   throw new Error(
-    `writing to "${norm}" is refused: write inside src/episodes/<slug>/ (shots.tsx, index.tsx, DIRECTOR.md…), a root note like PROJECT.md, or out/. ` +
-      `The engine (src/engine) is shared by every episode and is not edited by the agent.`,
+    `writing to "${norm}" is refused: the agent writes tournage.json, notes (*.md at the root, notes/) and scratch files in out/; source.json, shots.json and studio.json belong to the studio's stages`,
   );
 }
 
@@ -84,77 +67,6 @@ function assertNotCompactedPlaceholder(text: string, toolName: string): void {
  * - `shared.tsx`: `<shot>` -> `<Shot>` + auto-export top-level shared places/cast/helpers
  * - `shots/S<N>.tsx`: auto-import `React`, `'../../../engine'`, `'../shared'` + `<shot>` -> `<Shot>`
  */
-function normalizeEpisodeTsx(projectRoot: string, relPath: string, code: string): string {
-  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (/^src\/episodes\/[^/]+\/shots\.tsx$/.test(norm)) {
-    return normalizeShotTagJsx(code);
-  }
-  if (/^src\/episodes\/[^/]+\/shared\.tsx$/.test(norm)) {
-    return normalizeSharedEpisodeFile(code);
-  }
-  const shotMatch = /^src\/episodes\/([^/]+)\/shots\/(S\d+)\.tsx$/i.exec(norm);
-  if (shotMatch) {
-    const epDir = path.join(projectRoot, 'src', 'episodes', shotMatch[1]!);
-    return prepareModularShotFile(projectRoot, epDir, shotMatch[2]!.toUpperCase(), code);
-  }
-  return code;
-}
-
-/** Auto-rebuild barrel `shots.tsx` (and `index.tsx` shot map) whenever `shared.tsx` or `shots/S<N>.tsx` changes. */
-function maybeSyncEpisodeBarrel(projectRoot: string, relPath: string): void {
-  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const m = /^src\/episodes\/([^/]+)\/(?:shared\.tsx|shots\/S\d+\.tsx)$/i.exec(norm);
-  if (!m) return;
-  const epDir = path.join(projectRoot, 'src', 'episodes', m[1]!);
-  const epSrc = readEpisodeShots(epDir);
-  if (epSrc.isModular) {
-    syncShotsBarrel(epDir);
-  }
-}
-
-/**
- * Fast local TypeScript check when an episode's shots, shared.tsx, or index.tsx is written/edited and node_modules exists.
- * Catches syntax/prop errors immediately before a slow Modal round-trip.
- */
-async function quickEpisodeTypecheck(projectRoot: string, relPath: string): Promise<string> {
-  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const m = /^src\/episodes\/([^/]+)\/(?:shots|shared|index|shots\/S\d+)\.tsx$/i.exec(norm);
-  if (!m) return '';
-  const slug = m[1]!;
-  if (!fs.existsSync(path.join(projectRoot, 'node_modules'))) return '';
-  const projTsc = path.join(projectRoot, 'node_modules', '.bin', 'tsc');
-  const appTsc = path.join(APP_ROOT, 'node_modules', '.bin', 'tsc');
-  const tscBin = fs.existsSync(projTsc) ? projTsc : fs.existsSync(appTsc) ? appTsc : '';
-  if (!tscBin) return '';
-
-  // Only run tsc once all timeline shots are exported (skip intermediate batches while shots are still being added)
-  try {
-    const epDir = path.join(projectRoot, 'src', 'episodes', slug);
-    const tl = JSON.parse(fs.readFileSync(path.join(epDir, 'timeline.json'), 'utf8'));
-    const epSrc = readEpisodeShots(epDir);
-    if (epSrc.isPlaceholder) return '';
-    const exported = new Set(epSrc.exportedShotIds);
-    const wanted: string[] = (tl?.shots ?? []).map((s: any) => String(s?.id ?? '')).filter(Boolean);
-    if (wanted.some((id) => !exported.has(id))) {
-      return '';
-    }
-  } catch {
-    /* run check anyway */
-  }
-
-  const res = await exec([tscBin, '-p', 'tsconfig.json', '--noEmit', '--pretty', 'false'], {
-    cwd: projectRoot,
-    timeoutMs: 25_000,
-  });
-  if (res.code === 0) return '\n[tsc] OK (0 TypeScript errors)';
-  const out = `${res.stdout}\n${res.stderr}`
-    .split('\n')
-    .filter((l) => l.includes(`src/episodes/${slug}/`) || /error TS\d+/.test(l))
-    .slice(0, 15)
-    .join('\n');
-  return out ? `\n[tsc] TypeScript errors detected — fix before running stills/render:\n${out}` : '';
-}
-
 const repoMap: Tool = {
   name: 'repo_map',
   description:
@@ -276,25 +188,21 @@ const writeFile: Tool = {
     if (input.append && existed) {
       const prev = fs.readFileSync(abs, 'utf8');
       const sep = prev.length > 0 && !prev.endsWith('\n') ? '\n' : '';
-      const combined = normalizeEpisodeTsx(ctx.projectRoot, normPath, prev + sep + input.content);
+      const combined = prev + sep + input.content;
       fs.writeFileSync(abs, combined, 'utf8');
-      maybeSyncEpisodeBarrel(ctx.projectRoot, normPath);
       const totalLines = combined.split('\n').length;
-      const tscNote = await quickEpisodeTypecheck(ctx.projectRoot, normPath);
       return {
         ok: true,
-        summary: `appended to ${normPath} (+${input.content.split('\n').length} lines, total ${totalLines} lines)${tscNote}`,
+        summary: `appended to ${normPath} (+${input.content.split('\n').length} lines, total ${totalLines} lines)`,
         data: { path: normPath, created: false, appended: true, lines: totalLines },
       };
     }
-    const content = normalizeEpisodeTsx(ctx.projectRoot, normPath, input.content);
+    const content = input.content;
     fs.writeFileSync(abs, content, 'utf8');
-    maybeSyncEpisodeBarrel(ctx.projectRoot, normPath);
     const lines = content.split('\n').length;
-    const tscNote = await quickEpisodeTypecheck(ctx.projectRoot, normPath);
     return {
       ok: true,
-      summary: `${existed ? 'replaced' : 'created'} ${normPath} (${lines} lines, ${Buffer.byteLength(content)} bytes)${tscNote}`,
+      summary: `${existed ? 'replaced' : 'created'} ${normPath} (${lines} lines, ${Buffer.byteLength(content)} bytes)`,
       data: { path: normPath, created: !existed, lines },
     };
   },
@@ -476,13 +384,11 @@ const editFile: Tool = {
           shotsTip,
       );
     }
-    const normalizedOut = normalizeEpisodeTsx(ctx.projectRoot, normPath, out);
+    const normalizedOut = out;
     fs.writeFileSync(abs, normalizedOut, 'utf8');
-    maybeSyncEpisodeBarrel(ctx.projectRoot, normPath);
-    const tscNote = await quickEpisodeTypecheck(ctx.projectRoot, normPath);
     return {
       ok: true,
-      summary: `${applied.length} edit(s) applied to ${normPath}${tscNote}`,
+      summary: `${applied.length} edit(s) applied to ${normPath}`,
       data: { path: normPath, edits: applied.length },
     };
   },
@@ -490,7 +396,7 @@ const editFile: Tool = {
 
 const glob: Tool = {
   name: 'glob',
-  description: 'List project files matching a glob (** and * supported), e.g. "src/episodes/**/shots.tsx".',
+  description: 'List project files matching a glob (** and * supported), e.g. "**/*.json".',
   policy: 'auto',
   schema: {
     type: 'object',
@@ -587,92 +493,4 @@ const viewImage: Tool = {
  * Replace one shot of shots.tsx by its id, or add it when it is missing: the model sends the new shot only and never
  * has to read the file back to quote it exactly. AST-aware so neighboring local helpers and comments are preserved.
  */
-export function replaceShot(src: string, id: string, code: string): { text: string; replaced: boolean } {
-  return replaceShotMonolithic(src, id, code);
-}
-
-const editShot: Tool = {
-  name: 'edit_shot',
-  description:
-    'Write or replace one shot S<N> of an episode by its id (e.g. "S7"). On modular episodes (with shared.tsx / shots/), writes isolated `src/episodes/<episode>/shots/S7.tsx` (auto-importing shared places/cast and engine helpers) and syncs the `shots.tsx` barrel + `index.tsx`. On legacy single-file episodes, replaces `S7` cleanly inside `shots.tsx`. Pass `export const S7 = ...` (optionally preceded by shot-local helpers).',
-  policy: 'auto',
-  mutating: true,
-  schema: {
-    type: 'object',
-    properties: {
-      episode: { type: 'string' },
-      id: { type: 'string', description: 'Shot id, e.g. "S7".' },
-      code: {
-        type: 'string',
-        description: 'The complete shot code exporting `export const S7 = ...` (local helpers like `const BEFORE = shot(...)` above `export const S7` are allowed).',
-      },
-    },
-    required: ['episode', 'id', 'code'],
-    additionalProperties: false,
-  },
-  validate: (input) => {
-    const slug = String(input.episode ?? '').trim();
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(slug)) return 'episode must be a clean slug (letters, digits, hyphens, underscores)';
-    const id = String(input.id ?? '');
-    if (!/^S\d+$/.test(id)) return 'id must be a shot id like "S7"';
-    const code = String(input.code ?? '');
-    if (!new RegExp(`^\\s*export\\s+(?:const|function)\\s+${id}\\b`, 'm').test(code)) {
-      return `code must start with \`export const ${id} =\` (optionally preceded by local helpers or imports)`;
-    }
-    for (const m of code.matchAll(/^\s*export\s+(?:const|function)\s+(S\d+)\b/gm)) {
-      if (m[1] !== id) {
-        return `edit_shot writes one shot at a time: found \`export const ${m[1]}\` inside edit_shot for ${id}. Make a separate edit_shot call per shot.`;
-      }
-    }
-    return null;
-  },
-  async run(input: { episode: string; id: string; code: string }, ctx): Promise<ToolResult> {
-    const slug = String(input.episode ?? '').trim();
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(slug)) {
-      throw new Error(`episode must be a clean slug, got "${slug}"`);
-    }
-    const epRel = `src/episodes/${slug}`;
-    assertWritableProjectPath(ctx.projectRoot, `${epRel}/shots.tsx`);
-    assertNotCompactedPlaceholder(input.code, 'edit_shot');
-    const epDir = safeJoin(ctx.projectRoot, epRel);
-    if (!fs.existsSync(epDir)) {
-      throw new Error(`${epRel} does not exist yet: scaffold the episode first`);
-    }
-
-    const epSrc = readEpisodeShots(epDir);
-    // Modular mode: write isolated `src/episodes/<episode>/shots/<id>.tsx` and sync barrel `shots.tsx` + `index.tsx`
-    if (epSrc.isModular || !epSrc.exists || epSrc.isPlaceholder) {
-      const shotsDir = path.join(epDir, 'shots');
-      fs.mkdirSync(shotsDir, { recursive: true });
-      // Remove scaffold S1 placeholder if another shot is written first
-      if (input.id !== 'S1') {
-        const stubS1 = path.join(shotsDir, 'S1.tsx');
-        if (fs.existsSync(stubS1) && fs.readFileSync(stubS1, 'utf8').includes('SHOT S1 — PLACEHOLDER')) {
-          fs.unlinkSync(stubS1);
-        }
-      }
-      const shotRel = `${epRel}/shots/${input.id}.tsx`;
-      const shotAbs = safeJoin(ctx.projectRoot, shotRel);
-      const existed = fs.existsSync(shotAbs) && !fs.readFileSync(shotAbs, 'utf8').includes('SHOT S1 — PLACEHOLDER');
-      const prepared = prepareModularShotFile(ctx.projectRoot, epDir, input.id, input.code);
-      fs.writeFileSync(shotAbs, prepared, 'utf8');
-      const allIds = syncShotsBarrel(epDir);
-      const tscNote = await quickEpisodeTypecheck(ctx.projectRoot, shotRel);
-      return {
-        ok: true,
-        summary: `${existed ? 'replaced' : 'added'} ${input.id} in ${shotRel} (${allIds.length} shot(s) synced in shots.tsx)${tscNote}`,
-        data: { path: shotRel, id: input.id, replaced: existed, modular: true },
-      };
-    }
-
-    // Legacy monolithic fallback: AST-safe single-shot replacement inside `shots.tsx`
-    const rel = `${epRel}/shots.tsx`;
-    const abs = safeJoin(ctx.projectRoot, rel);
-    const { text, replaced } = replaceShot(fs.readFileSync(abs, 'utf8'), input.id, input.code);
-    fs.writeFileSync(abs, normalizeEpisodeTsx(ctx.projectRoot, rel, text), 'utf8');
-    const tscNote = await quickEpisodeTypecheck(ctx.projectRoot, rel);
-    return { ok: true, summary: `${replaced ? 'replaced' : 'added'} ${input.id} in ${rel}${tscNote}`, data: { path: rel, id: input.id, replaced } };
-  },
-};
-
-export const fsTools: Tool[] = [repoMap, readFile, writeFile, editFile, editShot, glob, grep, viewImage];
+export const fsTools: Tool[] = [repoMap, readFile, writeFile, editFile, glob, grep, viewImage];

@@ -1,12 +1,8 @@
 import type { JsonSchema, Tool, ToolContext, ToolResult } from './types.js';
 import { coerceSchemaArgs, validateSchema } from './types.js';
 import { fsTools } from './fs.js';
-import { planShots } from './plan-shots.js';
-import { shotWords } from './shot-words.js';
-import { stageShots } from './staging.js';
 import { shellTools } from './shell.js';
-import { whatifTools } from './whatif.js';
-import { studio3dTools } from './studio3d.js';
+import { filmTools } from './film.js';
 
 export type OpenAIishToolSchema = {
   type: 'function';
@@ -68,15 +64,10 @@ export class ToolRegistry {
 }
 
 export function defaultRegistry(): ToolRegistry {
-  if ((process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d') {
-    return new ToolRegistry([...studio3dTools, ...fsTools.filter((t) => t.name === 'view_image')]);
-  }
-  return new ToolRegistry([...fsTools, planShots, shotWords, stageShots, ...shellTools, ...whatifTools]);
+  return new ToolRegistry([...fsTools, ...shellTools, ...filmTools]);
 }
 
 export * from './types.js';
 export { fsTools } from './fs.js';
-export { planShots } from './plan-shots.js';
 export { shellTools } from './shell.js';
-export { whatifTools } from './whatif.js';
-export { studio3dTools } from './studio3d.js';
+export { filmTools } from './film.js';

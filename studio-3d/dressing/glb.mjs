@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { getPolyPizzaModel, localModelPath, measureGlbBox } from '../src/polypizza-registry.mjs';
+import { getPolyPizzaModel, localModelPath, measureGlbBox } from './polypizza-registry.mjs';
 
 export const PP = 'pp:';
 export const isGlbId = (id) => String(id).startsWith(PP);

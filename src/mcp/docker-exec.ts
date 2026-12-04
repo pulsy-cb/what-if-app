@@ -13,7 +13,6 @@ import path from 'node:path';
 import { loadConfig } from '../orchestrator/config.js';
 import { Db } from '../orchestrator/db.js';
 import { Bus } from '../orchestrator/bus.js';
-import { ReviewVerdictStore } from '../orchestrator/review-verdicts.js';
 import { defaultRegistry } from '../tools/index.js';
 import { callMcpTool } from './service.js';
 
@@ -41,11 +40,6 @@ async function main(): Promise<void> {
   const db = new Db(config.dbPath);
   const bus = new Bus();
   const registry = defaultRegistry();
-  const verdictStore = new ReviewVerdictStore({
-    dataRoot: config.dataRoot,
-    reviewStateDir: config.reviewStateDir,
-    verdictSecret: config.reviewVerdictSecret,
-  });
 
   const argRoleIdx = process.argv.indexOf('--role');
   const argRole = argRoleIdx >= 0 ? String(process.argv[argRoleIdx + 1] ?? '').trim().toLowerCase() : '';
@@ -83,17 +77,12 @@ async function main(): Promise<void> {
         : 'coding-mcp';
 
     const res = await callMcpTool(
-      { db, bus, config, registry, callerRole, verdictStore },
+      { db, bus, config, registry, callerRole },
       String(body.name ?? ''),
       body.arguments && typeof body.arguments === 'object' ? (body.arguments as Record<string, unknown>) : {},
     );
     process.stdout.write(`\nRESULT_MCP_JSON:${JSON.stringify({ ...res, dataRoot: config.dataRoot })}\n`);
   } finally {
-    try {
-      verdictStore.close();
-    } catch {
-      /* ignore */
-    }
     try {
       db.raw.close();
     } catch {

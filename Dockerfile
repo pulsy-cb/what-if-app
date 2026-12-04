@@ -14,7 +14,7 @@ FROM node:22-bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive \
     NODE_ENV=production \
     WHATIF_DATA=/data \
-    WHATIF_SKILL_DIR=/skill \
+    WHATIF_STUDIO_DIR=/app/studio-3d \
     WHATIF_HOST=0.0.0.0 \
     WHATIF_PORT=3000
 
@@ -33,8 +33,6 @@ WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY pipeline ./pipeline
-COPY engine-overlay ./engine-overlay
 COPY web ./web
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh && mkdir -p /data

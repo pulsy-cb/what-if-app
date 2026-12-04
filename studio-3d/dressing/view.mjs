@@ -15,7 +15,7 @@ import { loadIndex } from './polyfork-index.mjs';
 import { creditsFor } from './glb.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-import { POLYPIZZA_MODELS_DIR } from '../src/polypizza-registry.mjs';
+import { POLYPIZZA_MODELS_DIR } from './polypizza-registry.mjs';
 const THREE_ROOT = path.resolve(here, '../node_modules/three');
 const POLYFORK = path.resolve(here, '../polyfork');
 const args = process.argv.slice(2);

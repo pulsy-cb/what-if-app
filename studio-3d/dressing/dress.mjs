@@ -74,8 +74,8 @@ export function dressTools(session) {
 if (process.argv[1]?.endsWith('dress.mjs') && process.argv[2]) {
   const [project, out = 'dressed-scene.json'] = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--auto');
   const auto = process.argv.includes('--auto') ? Number(process.argv[process.argv.indexOf('--auto') + 1]) : 0;
-  const { searchPolyforkLive, ensurePolyforkAssets } = await import('../src/polyfork-registry.mjs');
-  const { searchPolyPizza } = await import('../src/polypizza-registry.mjs'); const { fetchGlbEntry } = await import('./glb.mjs');
+  const { searchPolyforkLive, ensurePolyforkAssets } = await import('./polyfork-registry.mjs');
+  const { searchPolyPizza } = await import('./polypizza-registry.mjs'); const { fetchGlbEntry } = await import('./glb.mjs');
   const s = await startDress(project, { deps: { search: searchPolyforkLive, ensure: ensurePolyforkAssets, searchPizza: searchPolyPizza, fetchGlb: fetchGlbEntry } });
   for (const p of s.pieces().filter((x) => x.status !== 'ok')) {
     const c = await s.candidates(p.piece, { more: true });

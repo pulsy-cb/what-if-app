@@ -14,14 +14,7 @@ import {
   isValidInviteTokenFormat,
   normalizeExactOrigin,
 } from './invites.js';
-import {
-  REVIEW_STATE_DIRNAME,
-  REVIEW_VERDICTS_DB_FILENAME,
-  REVIEW_VERDICT_KEY_FILENAME,
-  ReviewVerdictStore,
-} from './review-verdicts.js';
 import { defaultRegistry, type ToolContext, type ToolRegistry } from '../tools/index.js';
-import { closeStudio3DMcpClient } from '../tools/studio3d.js';
 import {
   clearProvidersCatalogCache,
   discoverProviderModels,
@@ -36,6 +29,9 @@ import {
   reviewProviderConfig,
 } from './providers/index.js';
 import { runTurn } from './agent.js';
+import { createFilmProject } from './projects.js';
+import { filmProgress, FILM_STAGES } from './context.js';
+import { FILM_STAGES_READY, studioDir } from '../tools/film.js';
 import { callMcpTool, listMcpTools } from '../mcp/service.js';
 import { mimeOf, safeJoin, walk } from '../tools/paths.js';
 
@@ -303,13 +299,36 @@ export type App = {
   server: http.Server;
   db: Db;
   invites: OwnerInviteStore;
-  verdicts: ReviewVerdictStore;
   bus: Bus;
   config: Config;
   registry: ToolRegistry;
   approvals: Approvals;
   close: () => Promise<void>;
 };
+
+/** what the project list shows of a film: the stages and where it stands, its title, length and shot count */
+function filmCard(root: string) {
+  const readJsonOpt = (f: string): any => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(root, f), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  const src = readJsonOpt('source.json');
+  const shots = readJsonOpt('shots.json');
+  const md = fs.existsSync(path.join(root, 'PROJECT.md')) ? fs.readFileSync(path.join(root, 'PROJECT.md'), 'utf8') : '';
+  return {
+    ...filmProgress(root),
+    stages: FILM_STAGES,
+    ready: FILM_STAGES_READY,
+    video: /video :8005: (\S+)/.exec(md)?.[1] ?? src?.video?.id ?? null,
+    aspect: /format: (\S+)/.exec(md)?.[1] ?? null,
+    title: src?.proposal?.title ?? null,
+    seconds: shots?.total ?? src?.voice?.duration ?? null,
+    shots: Array.isArray(shots?.shots) ? shots.shots.length : null,
+  };
+}
 
 export function createApp(config: Config = loadConfig()): App {
   const allowedOrigins = new Set(
@@ -334,11 +353,6 @@ export function createApp(config: Config = loadConfig()): App {
 
   const db = new Db(config.dbPath);
   const invites = new OwnerInviteStore(config.dataRoot);
-  const verdicts = new ReviewVerdictStore({
-    dataRoot: config.dataRoot,
-    reviewStateDir: config.reviewStateDir,
-    verdictSecret: config.reviewVerdictSecret,
-  });
   // Expire any stale pending approvals left over from a previous crashed/restarted server process
   try {
     db.raw.prepare("UPDATE approvals SET status = 'timeout', decided_at = datetime('now') WHERE status = 'pending'").run();
@@ -462,9 +476,6 @@ export function createApp(config: Config = loadConfig()): App {
       skillDir: config.skillDir,
       log: (line) => bus.emit(threadId, 'log', { line }),
       signal,
-      reviewStateDir: verdicts.stateDir,
-      verdictStore: verdicts,
-      roleSeparationEnforced: !config.allowSharedMcpReview,
       reviewProvider: () => resolveReviewProvider(db, db.getProject(projectId)),
     };
   };
@@ -966,7 +977,6 @@ export function createApp(config: Config = loadConfig()): App {
           presets: getProviderPresets(process.env, config.dataRoot),
           skillDir: config.skillDir,
           maxSteps: config.maxSteps,
-          studioMode: (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d' ? '3d' : '2d',
         });
       }
       if (method === 'POST') {
@@ -994,7 +1004,7 @@ export function createApp(config: Config = loadConfig()): App {
       req.on('close', () => {
         if (!res.writableEnded) ac.abort();
       });
-      const result = await callMcpTool({ db, bus, config, registry, callerRole: mcpCallerRole, verdictStore: verdicts }, toolName, toolArgs, ac.signal);
+      const result = await callMcpTool({ db, bus, config, registry, callerRole: mcpCallerRole }, toolName, toolArgs, ac.signal);
       return json(res, 200, { ...result, dataRoot: config.dataRoot });
     }
 
@@ -1047,6 +1057,7 @@ export function createApp(config: Config = loadConfig()): App {
             reviewProvider: effRev?.provider ?? null,
             reviewModel: effRev?.model ?? null,
           },
+          film: filmCard(p.root),
           lastActivityAt: activityMap?.get(p.id) ?? p.created_at,
           threadCount: pThreads.length - archivedThreadCount,
           archivedThreadCount,
@@ -1098,38 +1109,22 @@ export function createApp(config: Config = loadConfig()): App {
       }
       if (method === 'POST' && parts.length === 2) {
         const body = await readJson(req);
-        const name = String(body.name ?? body.id ?? 'projet');
-        const id = slugify(String(body.id ?? name));
-        if (db.getProject(id)) return json(res, 409, { error: `project ${id} already exists` });
-        const root = path.join(config.projectsDir, id);
-        let toolResult = null;
-        const is3DMode = (process.env.WHATIF_STUDIO_MODE ?? '').toLowerCase() === '3d';
-        if (body.episode && !is3DMode && registry.get('whatif_new')) {
-          fs.mkdirSync(root, { recursive: true });
-          toolResult = await registry.run(
-            'whatif_new',
-            {
-              episode: String(body.episode),
-              force: true,
-              ...(body.video ? { video: String(body.video) } : {}),
-              ...(body.aspect ? { aspect: String(body.aspect) } : {}),
-            },
-            { projectId: id, projectRoot: root, dataRoot: config.dataRoot, skillDir: config.skillDir, log: () => {} },
-          );
-        } else {
-          fs.mkdirSync(root, { recursive: true });
-          if (!fs.existsSync(path.join(root, 'PROJECT.md'))) {
-            fs.writeFileSync(path.join(root, 'PROJECT.md'), `# ${name}\n\n- created ${new Date().toISOString()}\n`);
-          }
+        try {
+          const { project, source } = await createFilmProject(db, config, registry, {
+            name: String(body.name ?? body.id ?? 'projet'),
+            ...(body.id ? { id: String(body.id) } : {}),
+            ...(body.video ? { video: String(body.video).trim() } : {}),
+            ...(body.aspect ? { aspect: String(body.aspect) } : {}),
+            provider: typeof body.provider === 'string' ? body.provider : null,
+            model: typeof body.model === 'string' ? body.model : null,
+            reviewProvider: typeof body.reviewProvider === 'string' ? body.reviewProvider : null,
+            reviewModel: typeof body.reviewModel === 'string' ? body.reviewModel : null,
+          });
+          bus.emit('global', 'projects_changed', { id: project.id });
+          return json(res, 201, { project: enrichProject(project, db.projectLastActivityMap()), tool: source });
+        } catch (e: any) {
+          return json(res, e?.status ?? 500, { error: e instanceof Error ? e.message : String(e) });
         }
-        const project = db.createProject(id, name, root, {
-          provider: typeof body.provider === 'string' ? body.provider : null,
-          model: typeof body.model === 'string' ? body.model : null,
-          review_provider: typeof body.reviewProvider === 'string' ? body.reviewProvider : null,
-          review_model: typeof body.reviewModel === 'string' ? body.reviewModel : null,
-        });
-        bus.emit('global', 'projects_changed', { id });
-        return json(res, 201, { project: enrichProject(project, db.projectLastActivityMap()), tool: toolResult });
       }
       if (method === 'GET' && parts[2] && parts[3] === 'files') {
         const project = db.getProject(parts[2]);
@@ -1150,6 +1145,14 @@ export function createApp(config: Config = loadConfig()): App {
               })
               .sort((a, b) => b.mtime - a.mtime)
           : [];
+        // the film's own files at the root of the project: the voice, the script and its timed shots
+        for (const name of ['voice.mp3', 'voice.wav', 'tournage.json', 'shots.json', 'source.json']) {
+          const abs = path.join(project.root, name);
+          if (fs.existsSync(abs)) {
+            const st = fs.statSync(abs);
+            files.push({ path: name, name, size: st.size, mtime: st.mtimeMs });
+          }
+        }
         return json(res, 200, { files });
       }
       if (method === 'GET' && parts[2] && parts[3] === 'credits') {
@@ -1240,7 +1243,6 @@ export function createApp(config: Config = loadConfig()): App {
             config,
             registry,
             approvals,
-            verdictStore: verdicts,
             provider: () => resolveProvider(db, db.getProject(thread!.project_id)),
             reviewProvider: () => resolveReviewProvider(db, db.getProject(thread!.project_id)),
           },
@@ -1341,15 +1343,14 @@ export function createApp(config: Config = loadConfig()): App {
         baseName === '.mcp-reviewer-token' ||
         baseName === INVITE_STORE_FILENAME ||
         baseName.startsWith(`${INVITE_STORE_FILENAME}-`) ||
-        baseName === REVIEW_VERDICT_KEY_FILENAME ||
-        baseName === REVIEW_VERDICTS_DB_FILENAME ||
-        baseName.startsWith(`${REVIEW_VERDICTS_DB_FILENAME}-`) ||
+        baseName === '.verdict-key' ||
+        baseName.startsWith('verdicts.db') ||
         baseName === '.review-pack.json' ||
         baseName === '.modal.toml' ||
         baseName.toLowerCase() === 'providers.json' ||
         abs.split(path.sep).includes('.git') ||
         abs.split(path.sep).includes('.review-packs') ||
-        abs.split(path.sep).includes(REVIEW_STATE_DIRNAME) ||
+        abs.split(path.sep).includes('.review-state') ||
         abs.split(path.sep).includes('.locks') ||
         abs.split(path.sep).includes('.render-staging')
       ) {
@@ -1413,13 +1414,11 @@ export function createApp(config: Config = loadConfig()): App {
       ]);
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    closeStudio3DMcpClient();
-    verdicts.close();
     invites.close();
     db.close();
   };
 
-  return { server, db, invites, verdicts, bus, config, registry, approvals, close };
+  return { server, db, invites, bus, config, registry, approvals, close };
 }
 
 export async function main(): Promise<void> {
@@ -1429,10 +1428,10 @@ export async function main(): Promise<void> {
   const config = loadConfig();
   const app = createApp(config);
   await new Promise<void>((resolve) => app.server.listen(config.port, config.host, resolve));
-  const skill = config.skillDir ? config.skillDir : '(not found — set WHATIF_SKILL_DIR)';
-  console.log(`what-if-app  http://${config.host}:${config.port}`);
+  const studio = fs.existsSync(path.join(studioDir(), 'film')) ? studioDir() : `(no film/ in ${studioDir()} — set WHATIF_STUDIO_DIR)`;
+  console.log(`what-if-studio-3d  http://${config.host}:${config.port}`);
   console.log(`  data      ${config.dataRoot}`);
-  console.log(`  skill     ${skill}`);
+  console.log(`  studio    ${studio}`);
   console.log(`  provider  ${providerConfig(app.db).provider} / ${providerConfig(app.db).model}`);
   if (!config.authToken && !config.allowUnauthenticatedLocal) {
     console.log(`  auth      fail-closed token file at ${path.join(config.dataRoot, '.auth-token')} (paste into UI ⚙ or set WHATIF_AUTH_TOKEN)`);

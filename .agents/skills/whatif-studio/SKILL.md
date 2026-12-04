@@ -1,72 +1,24 @@
 ---
 name: whatif-studio
 description: >-
-  End-to-end 2D animated video production (9:16 Shorts or 16:9 episodes, in French or English) using the What If Studio MCP tools, :8005 TTS/ASR, Modal cloud rendering, and a mandatory Independent Reviewer subagent. Use this skill whenever the user asks to create, generate, edit, review, or render a What If animated video, Short, or :8005 video ID episode directly from Antigravity CLI.
+  What If Studio 3D: turn a :8005 video id into a film episode (voice cut into shots, played in CozyClay, dressed with
+  VRM characters and real sets, rendered). Use it whenever the user asks to create, continue or check a What If 3D
+  episode from a :8005 video id, through the whatif-studio MCP server.
 ---
 
-# What If Studio — End-to-End Video Production (`agy` CLI + Subagent Reviewer)
+# What If Studio 3D — par MCP
 
-Produce complete 2D SVG + Remotion episodes (`out/<episode>/<episode>-final.mp4` mastered at `-14 LUFS`, `9:16` `1080×1920` or `16:9` `1920×1080` @ 30fps) unattended from start to finish using the **`whatif-studio` MCP server** and an **Independent Reviewer subagent**.
+Un projet = un épisode. Les mêmes outils que l'agent du studio (page web `http://127.0.0.1:3030`) ; chaque appel est
+journalisé dans le fil « MCP · journal » du projet.
 
-Before coding any shot (`shared.tsx` or `whatif_edit_shot`), you **MUST** read [references/director-guide.md](./references/director-guide.md) once for the exact `shot()`, `cast()`, `place()`, `phoneShot()`, `tabletopShot()`, 6-wall perspective (`view`), `ots`/`pov`, and 9:16 framing rules.
+1. `studio_create_project { name, video, aspect: "9:16" | "16:9" }` — crée le projet et importe tout de suite la source
+   :8005 (texte choisi, voix, minutage de chaque mot — la voix manquante y est générée, Léa ou Hugo selon le texte, puis minutée) ; la réponse contient la feuille de mots `[index@secondes] mot`.
+2. Écris `tournage.json` avec `write_file { project, path: "tournage.json", content }` selon le guide du réalisateur
+   (`studio-3d/film/agents/realisateur.md` : distribution avec taille et corpulence, lieux avec tout ce que le décor
+   contient, plans coupés sur les mots avec cadre, mouvement, gestes des mains, visages, sons, effets).
+3. `film_check_script { project }` — corrige jusqu'à `OK` (rythme What If : accroche < 2,45 s, variété des cadres et
+   des mouvements, pas de coupe après « le / la / un », du son sur 40 % des plans).
+4. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
 
----
-
-## Mandatory Pipeline Order (Run End-to-End Without Stopping)
-
-Never stop halfway to ask "should I continue?". Run every step in order until `<episode>-final.mp4` is mastered:
-
-### 1. Create Project & Import `:8005` Source (or Write Standalone Script)
-1. Call MCP `whatif_create_project`:
-   - Pass `{ episode: "<slug>", video: "<videoId>", aspect: "9:16" | "16:9" }` (default `"9:16"` for Shorts, `"16:9"` for long-form).
-   - Note the returned `hostProjectRoot` (`/home/azy/Musique/2d/what-if-app/data/projects/<slug>`).
-2. **If a `:8005` `video` ID was provided**:
-   - Call MCP `whatif_run` with `{ episode: "<slug>", step: "source", args: ["--apply"] }` (respects the exact proposal selected on `:8005` without overwriting it; pass `--pick <id|kind>` only if explicitly requested).
-   - **CRITICAL**: NEVER translate, shorten, summarize, or rewrite the `:8005` proposal — whether it is in **French (`fr`)** or **English (`en`)**, keep 100% of the proposal text and continue in that same language!
-   - Read `src/episodes/<slug>/episode.json` via `whatif_read_file` and set `"defaultSet"` to a clean short `place()` recipe slug (`"classroom"`, `"living"`, `"hospital"`, `"corridor"`, `"auditorium"`, `"street"`, `"office"`, `"bedroom"`, `"restaurant"`, etc.) via `whatif_write_file` (preserving `script`, `lang`, `voice`, `title`, and `aspect`).
-3. **If standalone (no `:8005` video ID)**:
-   - Write `src/episodes/<slug>/episode.json` following the 7-beat What If formula with sourced `science: [{ claim, working, source }]`, clean `"defaultSet"` slug, and `"lang": "fr"` or `"en"`.
-
-### 2. Voice, Agent-Directed Cut (`whatif_plan_shots`) & Timeline Plan
-1. `whatif_run { episode: "<slug>", step: "voice" }` (do **NOT** pass `--force`: it automatically picks **Léa** or **Hugo** from the FR/EN script content, reuses matching `:8005` audio, aligns word timestamps via Deepgram in `fr` or `en`, and returns the indexed spoken words `[0@0.0s] ...` right in the output!).
-2. **Direct the cut, atmosphere, locations, FX & SFX yourself** via `whatif_plan_shots` (replaces brittle Python keyword heuristics and builds `timeline.json` automatically):
-   - Short episodes (≤ 280 words): call `whatif_plan_shots({ episode: "<slug>", mood, time, defaultSet, shots: [{ fromWord: 0, set, size, view?, move?, look?, fx?, sfx? }, ...] })` in ONE call! (Music is OFF by default — omit `music` unless explicitly requested.)
-   - Long episodes (> 280 words / 3–15 min): cut window-by-window (~200 words) using `finalize: false` on earlier windows (the tool automatically returns the next window's indexed words, or fetch any window via `whatif_shot_words { episode, mode: "script", window }`) and `append: true, finalize: true` on the final window.
-   - Use library SFX clip names OR custom ElevenLabs SFX prompts (`{ at: "+6", clip: "custom_slug", prompt: "...", secs: 1.2, vol: 0.24 }`). *(Legacy 1-click fallback: `whatif_run { step: "shotlist" }` + `whatif_run { step: "plan" }` remain available if explicitly requested.)*
-3. Call `whatif_episode_pin { episode: "<slug>", includeEngineDigest: true }` and `whatif_shot_words { episode: "<slug>" }` to read the language lock (`fr`/`en`), narrator gender/POV lock (`first` vs `third`), exact `word@frame` timings per shot, and every shot's `len / size / view / accent / look`.
-
-### 3. `DIRECTOR.md` & Mandatory Staging Cards (`whatif_stage_shots`)
-1. Read [references/director-guide.md](./references/director-guide.md) before designing sets, cast, or shots.
-2. Write `src/episodes/<slug>/DIRECTOR.md` (`>= 200` chars) via `whatif_write_file`:
-   - 2–3 `place()` spaces with custom `mood` + `palette` in 3 depth layers,
-   - Custom `cast()` characters (explicit `skin`, `body: 'adult' | 'teen'`, `hair`, `outfit` — never default `as: 'heroine'`; match `narratorGender` on `pov="first"`, never invent a narrator character on `pov="third"`, never place deceased/absent people standing alive in the present),
-   - Match ALL on-screen text (`title`, `stamp`, `tag`, `phoneShot`, `tabletopShot`) strictly to `episode.json.lang` (French only in FR, English only in EN — never mix languages!).
-3. Call `whatif_stage_shots { episode: "<slug>", cards: [...] }` for ALL shots (in batches of ~10–15). Fix any anti-monotony or vague-verb feedback before coding!
-
-### 4. Code `shared.tsx` + Modular Shots (`whatif_edit_shot`) -> `stills` -> `board`
-1. Write `src/episodes/<slug>/shared.tsx` via `whatif_write_file` with shared `place(...)` constants, `cast(...)` characters, and custom SVG props (`defineAction`, `definePiece` if needed).
-2. Code every shot (`S1..S<N>`) in batches of 6–8 calls using `whatif_edit_shot { episode: "<slug>", id: "S1", code: "export const S1 = ..." }`:
-   - Align person `beats` and camera `beats` (mandatory on character shots `> 90f`) to the exact `word@frame` from `whatif_shot_words`.
-   - Vary perspectives (`view: 'front' | 'reverse' | '3/4-left' | '3/4-right' | 'left' | 'right'`), depth (`cam: 'ots' | 'deep' | 'pov'`, `foreground: 'auto'`), and inserts (`phoneShot`, `tabletopShot`).
-3. Run `whatif_run { episode: "<slug>", step: "stills" }` (fix only failed shot IDs if an audit or layout check flags any), then `whatif_run { episode: "<slug>", step: "board" }`.
-
-### 5. Mandatory Independent Reviewer (Before `render`)
-**NEVER review your own storyboard in the main conversation, and NEVER call `render` before an independent authoritative verdict is recorded** (`whatif_run render` mechanically verifies a server-signed HMAC-SHA256 verdict stored outside the editable project and bound to the exact hash of all reviewed code, assets, and board images; `out/<slug>/review.json` is a non-authoritative mirror only!).
-
-By default, the Studio enforces fail-closed dual-role MCP separation: the coding server (`whatif-studio`, `.mcp-token`) has **no** reviewer credential and cannot call `whatif_review_pack` or `whatif_save_review`.
-
-#### Mode A (Recommended for `agy` coding sessions): Server-Side Independent Reviewer via `whatif_request_review`
-1. After `whatif_run { episode: "<slug>", step: "board" }` completes, call:
-   - `whatif_request_review({ episode: "<slug>" })`
-2. The Studio server acquires an exclusive per-episode lock, runs its own fresh-context Independent Reviewer (`WHATIF_REVIEW_PROVIDER` / project `review_provider`), verifies that zero episode files mutated during review, persists the HMAC-signed authoritative verdict outside the project, and returns the verdict + exact shot-by-shot issues.
-3. Act on the returned verdict:
-   - If `pass: true` (or `blocking: false` on final round): proceed immediately to Step 6!
-   - If `blocking: true` (`pass: false`): fix **ONLY** the flagged shots with `whatif_edit_shot`, re-render **ONLY** those shots (`whatif_run { episode: "<slug>", step: "stills", args: ["S3", ...] }`), rebuild `board` (`whatif_run { episode: "<slug>", step: "board" }`), and call `whatif_request_review({ episode: "<slug>" })` again for the **Round 2 High-Res Delta Review**!
-
-#### Mode B (Only when a separately isolated Reviewer principal holds `WHATIF_MCP_REVIEWER_TOKEN`):
-Only use `whatif_review_pack` + `whatif_save_review` from a separate reviewer principal/service that has its own `whatif-reviewer` MCP connection (`X-Whatif-Reviewer-Token` / `node dist/mcp/stdio.js --role reviewer`) and **never** expose `.mcp-reviewer-token` or `whatif-reviewer` to the coding agent itself.
-
-### 6. Mix Audio, Render on Modal & Master (`-14 LUFS`)
-1. `whatif_run { episode: "<slug>", step: "sfx" }` *(server-executed `sfx` safely rebinds the authoritative verdict when ONLY `sfx.wav`/`music.wav`, `episode.json.sound`, and `timeline.json.(audio|subtitles)` change; any other file change invalidates the verdict and requires a fresh review!)*
-2. `whatif_run { episode: "<slug>", step: "render" }` *(verifies the signed verdict, builds an immutable staging snapshot outside the project, re-hashes the snapshot itself to prevent TOCTOU, renders on Modal, and auto-masters `out/<slug>/<slug>-final.mp4` at `-14 LUFS` + `out/<slug>/report.json`).*
-3. Update `PROJECT.md` via `whatif_write_file` and report the final result concisely: duration, aspect ratio, voice, LUFS, and clickable path to `/home/azy/Musique/2d/what-if-app/data/projects/<slug>/out/<slug>/<slug>-final.mp4` (plus any unresolved defects if `DEFAUTS-NON-CORRIGES.md` was written).
+Ne réécris jamais le texte de la voix. Les étapes suivantes (CozyClay, mouvements, distribution VRM, décors, caméra,
+visages, son, rendu) arrivent dans le studio une par une.

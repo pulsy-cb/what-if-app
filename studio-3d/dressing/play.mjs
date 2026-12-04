@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { POLYPIZZA_MODELS_DIR } from '../src/polypizza-registry.mjs';
+import { POLYPIZZA_MODELS_DIR } from './polypizza-registry.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO = path.resolve(here, '..'), CHARS = path.resolve(STUDIO, '../data/characters');
 const args = process.argv.slice(2);

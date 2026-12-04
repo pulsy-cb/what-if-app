@@ -10,16 +10,10 @@ services:
     # If you prefer a bridge, run uvicorn on 0.0.0.0:8005 and use extra_hosts + WHATIF_NOUVEAU_URL.
     network_mode: host
     environment:
-      WHATIF_SKILL_DIR: /skill
+      WHATIF_STUDIO_DIR: /app/studio-3d
       WHATIF_DATA: /data
       WHATIF_HOST: 127.0.0.1
       WHATIF_PORT: ${WHATIF_PORT:-3030}
-      WHATIF_STUDIO_MODE: ${WHATIF_STUDIO_MODE:-3d}
-      WHATIF_3D_REPO_ROOT: /app
-      STUDIO3D_EPISODES_DIR: /data/episodes-3d
-      STUDIO3D_CHARS_DIR: /data/characters
-      STUDIO3D_ROOMS_DIR: /data/rooms-3d
-      STUDIO3D_PROPS_DIR: /data/props-3d
       VROID_STUDIO_URL: ${VROID_STUDIO_URL:-http://127.0.0.1:8787}
       WHATIF_ALLOWED_ORIGINS: ${WHATIF_ALLOWED_ORIGINS:-}
       WHATIF_AUTH_TOKEN: ${WHATIF_AUTH_TOKEN:-}
@@ -29,7 +23,6 @@ services:
       # and pass WHATIF_REVIEW_VERDICT_SECRET as a server-only env/secret to keep secrets off the host ./data bind mount)
       WHATIF_REVIEW_STATE_DIR: ${WHATIF_REVIEW_STATE_DIR:-}
       WHATIF_REVIEW_VERDICT_SECRET: ${WHATIF_REVIEW_VERDICT_SECRET:-}
-      WHATIF_3D_REVIEW_SECRET: ${WHATIF_3D_REVIEW_SECRET:-}
       WHATIF_ALLOW_UNAUTH_LOCAL: ${WHATIF_ALLOW_UNAUTH_LOCAL:-}
       WHATIF_ALLOW_SHARED_MCP_REVIEW: ${WHATIF_ALLOW_SHARED_MCP_REVIEW:-}
       WHATIF_SFX_LIB_DIR: ${WHATIF_SFX_LIB_DIR:-}
@@ -63,33 +56,14 @@ services:
       WHATIF_MODAL_APP: ${WHATIF_MODAL_APP:-whatif-app-render}
       # ElevenLabs is only used by the SFX step now
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
-      # Poly Pizza low-poly GLB prop search/download (used by studio-3d MCP spawned by studio)
-      POLY_PIZZA_API_KEY: ${POLY_PIZZA_API_KEY:-}
       # Persist Google Antigravity (agy) OAuth token on disk (/data/.gemini) instead of desktop keyring
       GEMINI_FORCE_FILE_STORAGE: "true"
     volumes:
       - ./data:/data                                   # projects, sqlite, git checkpoints (+ data/providers.json)
-      - ./studio-3d:/app/studio-3d                     # 3D VRM studio runtime, MCP server & kits
       - ./providers.json:/app/providers.json:ro        # multi-provider & multi-model catalog (hot-reloaded)
-      - ../what-if-animation:/skill:ro                 # the skill: engine, scripts, references
+      - ./studio-3d:/app/studio-3d                     # the film studio: stages, dressing, renders
       - ${HOME}/.modal.toml:/home/node/.modal.toml:ro  # Modal credentials, if not passed as env
       - ${HOME}/.codex:/home/node/.codex               # ChatGPT / Codex OAuth session (auth.json)
       - ${HOME}/.local/bin/agy:/usr/local/bin/agy:ro   # Google Antigravity CLI binary
     shm_size: "1gb"
-    restart: unless-stopped
-
-  studio-3d:
-    image: node:24-slim
-    working_dir: /app/studio-3d
-    command: ["node", "server.mjs"]
-    network_mode: host
-    environment:
-      STUDIO3D_HOST: 127.0.0.1
-      STUDIO3D_PORT: 3105
-      STUDIO3D_CHARS_DIR: /app/data/characters
-      STUDIO3D_EPISODES_DIR: /app/data/episodes-3d
-      POLY_PIZZA_API_KEY: ${POLY_PIZZA_API_KEY:-}
-    volumes:
-      - ./studio-3d:/app/studio-3d
-      - ./data:/app/data
     restart: unless-stopped
