@@ -5,35 +5,28 @@ import * as THREE from 'three';
 import { takesOf, retargetTake } from './retarget.mjs';
 import { readCozyClayScene } from './read-scene.mjs';
 import { sceneMotions, groupMotion, holdsOf } from './motion.mjs';
+import { shotCamera, chestOf } from './camera.mjs';
 
 const DEG = Math.PI / 180;
-/** A key's framing as the player needs it: position, the point it looks at is given by yaw/pitch (three.js YXZ free look). */
-const framing = (k) => ({ pos: [k.framing.pos.x, k.framing.pos.y, k.framing.pos.z], yaw: k.framing.yaw, pitch: k.framing.pitch, fovDeg: k.framing.fovDeg });
 
 export function previewData(projectPath, dressed, { vrm = {} } = {}) {
   const project = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
   const scene = project.scenes.scenes[0], doc = scene.shotDocument;
   const warnings = [];
-  const characters = takesOf(scene).map(({ id, take, placement }) => ({ id, placement, vrm: vrm[id] ?? null, take: retargetTake(take) }));
-  // until the rail and follow cameras are computed (phase C), a shot without keys holds the rail's start, aimed at its subjects
-  const aimAt = (ids, frame, height) => {
-    const pts = (ids || []).map((id) => characters.find((c) => c.id === id)).filter(Boolean).map((c) => c.take.root[Math.min(frame, c.take.frames - 1)]);
-    if (!pts.length) return null;
-    return [pts.reduce((a, p) => a + p[0], 0) / pts.length, height ?? 1.2, pts.reduce((a, p) => a + p[1], 0) / pts.length];
-  };
+  const characters = takesOf(scene).map(({ id, take, placement }) => ({ id, placement, vrm: vrm[id] ?? null, take: retargetTake(take, { charScale: placement.scale }) }));
+  // the cameras (phase C): every frame of every shot, keys, rail or follow, aimed at the cast where the takes put it
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const aspectOf = (a) => { const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(a)); return m ? m[1] / m[2] : Number(a) > 0 ? Number(a) : 16 / 9; };
+  const film = { aspect: aspectOf(scene.stage.shotAspect), sensor: scene.stage.sensorId };
+  const aimAt = (id, f) => { const c = characters.find((x) => x.id === id); return c ? chestOf(c.take, f) : null; };
   const shots = doc.shots.map((s) => {
-    const mode = s.camera?.mode ?? 'keys';
-    if (s.cameraKeys.length) {
-      if (mode !== 'keys') warnings.push(`shot "${s.name}": camera mode ${mode} is not played yet: its first key is held`);
-      if (s.cameraKeys.length > 1) warnings.push(`shot "${s.name}": ${s.cameraKeys.length} keys, only the first is held`);
-      return { name: s.name, from: s.startFrame, to: s.endFrame, camera: framing(s.cameraKeys[0]), subjects: s.subjectIds };
-    }
-    const rail = s.camera?.cameraRail, h = s.camera?.craneHeight?.points?.[0]?.height ?? 1.6;
-    const pos = rail?.length ? [rail[0].x, h, rail[0].z] : [0, 1.6, -4];
-    const target = aimAt(s.camera?.aim?.ids ?? s.subjectIds, s.startFrame, s.camera?.aim?.height) || [pos[0], 1.2, pos[2] + 1];
-    const d = target.map((v, i) => v - pos[i]), yaw = Math.atan2(-d[0], -d[2]), pitch = Math.atan2(d[1], Math.hypot(d[0], d[2]));
-    warnings.push(`shot "${s.name}": ${mode} camera held at the rail's start, aimed at its subjects (the dolly comes in phase C)`);
-    return { name: s.name, from: s.startFrame, to: s.endFrame, camera: { pos, yaw, pitch, fovDeg: s.camera?.fovDeg ?? 45 }, subjects: s.subjectIds };
+    const ids = s.subjectIds?.length ? s.subjectIds : characters.slice(0, 1).map((c) => c.id);
+    const subjectAt = (f) => { const pts = ids.map((id) => aimAt(id, f)).filter(Boolean); if (!pts.length) return null; const m = (k) => pts.reduce((t, q) => t + q[k], 0) / pts.length; return { x: m('x'), y: m('y'), z: m('z') }; };
+    const first = scene.stage.characters.find((c) => c.id === ids[0]);
+    const { frames, notes } = shotCamera(s, { fps: 24, film, aimAt, subjectAt, fovDeg: s.cameraKeys[0]?.framing.fovDeg ?? 45, yawDeg: first?.rot ?? 0 });
+    warnings.push(...notes.map((n) => `shot "${s.name}": ${n}`));
+    const cams = frames.map((k) => (k ? [r4(k.pos.x), r4(k.pos.y), r4(k.pos.z), r4(k.yaw), r4(k.pitch), r4(k.fovDeg ?? 45), r4(k.rollDeg ?? 0)] : null));
+    return { name: s.name, from: s.startFrame, to: s.endFrame, mode: s.camera?.mode ?? 'keys', cams, subjects: s.subjectIds };
   });
   // where each sitter's pelvis goes: over the middle of the seat piece (the hands and the feet follow the pose)
   const sheet = readCozyClayScene(projectPath);

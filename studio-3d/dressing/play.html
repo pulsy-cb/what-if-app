@@ -94,7 +94,7 @@ for (const c of P.characters) {
   const vrm = gltf.userData.vrm; VRMUtils.rotateVRM0(vrm); scene.add(vrm.scene);
   const nroot = vrm.humanoid.normalizedHumanBonesRoot; if (nroot && !nroot.parent) vrm.scene.add(nroot);   // world positions of the normalized rig must follow the model
   const hips = vrm.humanoid.getNormalizedBoneNode('hips'); const rest = hips.position.clone();
-  chars.push({ c, vrm, hips, rest, k: rest.y / (1.04 * (c.placement.scale || 1)) });
+  chars.push({ c, vrm, hips, rest, k: rest.y / (1.04 * (c.take.bodyScale || c.placement.scale || 1)) });         // the take's hips height over the CozyClay body's
 }
 const FPS = P.fps, N = P.frameCount; let frame = 0, playing = true, speed = 1, last = performance.now(), acc = 0;
 function pose(f) { posePeople(f); moveThings(f); }
@@ -142,7 +142,8 @@ const freeBox = document.getElementById('free');
 if (q.has('t')) { frame = Math.round(Number(q.get('t')) * FPS); playing = false; document.getElementById('play').textContent = '▶'; }
 if (q.has('free')) freeBox.checked = true;
 if (q.has('cam')) { const v = q.get('cam').split(',').map(Number); free.position.set(v[0], v[1], v[2]); ctl.target.set(v[3], v[4], v[5]); ctl.update(); freeBox.checked = true; }
-function frameCam(s) { const k = s.camera; cam.position.set(...k.pos); cam.rotation.set(k.pitch, k.yaw, 0, 'YXZ'); cam.fov = k.fovDeg; cam.updateProjectionMatrix(); }
+// the shot's camera at this frame: [x, y, z, yaw, pitch, fovDeg, rollDeg] (three.js YXZ free look; roll about the lens axis)
+function frameCam(s, f = frame) { const k = s.cams[Math.max(0, Math.min(f - s.from, s.cams.length - 1))] || s.cams.find(Boolean); if (!k) return; cam.position.set(k[0], k[1], k[2]); cam.rotation.set(k[4], k[3], -(k[6] || 0) * DEG, 'YXZ'); cam.fov = k[5]; cam.updateProjectionMatrix(); }
 function tick(now) {
   const dt = (now - last) / 1000; last = now;
   if (playing) { acc += dt * speed * FPS; const adv = Math.floor(acc); acc -= adv; frame = (frame + adv) % N; }
@@ -152,7 +153,7 @@ function tick(now) {
   info.textContent = `${s.name} · image ${frame}`;
   r.render(scene, freeBox.checked ? free : cam); requestAnimationFrame(tick);
 }
-window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; pose(f); frameCam(shotAt(f)); r.render(scene, cam); };
+window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; pose(f); frameCam(shotAt(f), f); r.render(scene, cam); };
 window.__frame = (f) => { window.__seek(f); return r.domElement.toDataURL('image/jpeg', 0.94); };   // the Modal renderer's per-frame hook
 window.__ready = true; window.__READY__ = true; requestAnimationFrame(tick);
 </script>

@@ -19,12 +19,22 @@ const r4 = (v) => Math.round(v * 10000) / 10000;
 export function takesOf(sceneDoc) { return sceneDoc.stage.characters.filter((c) => c.motionTake).map((c) => ({ id: c.id, take: c.motionTake, placement: { x: c.x ?? 0, y: c.y ?? 0, z: c.z ?? 0, rotDeg: c.rot ?? 0, scale: c.scale ?? 1 } })); }
 
 /**
+ * A raw track (cozyclay.raw-track.v1) is in the units of the body it was made for (raw.scale): CozyClay places it at the take's
+ * placement `at` and draws it at the character's body scale (its scale × that body), so a raw point p lands in the world at
+ * at·(1 − scale) + scale · raw.scale · p. (Object tracks are world already.)
+ */
+export function toWorld(take, charScale = 1) {
+  const s = take.spec.raw.scale ?? 1, at = take.placement?.position ?? [0, 0, 0];
+  return { k: charScale * s, map: (p) => p.map((v, i) => (at[i] ?? 0) * (1 - charScale) + charScale * s * v) };
+}
+
+/**
  * Where some of the CozyClay rig's bones are in the world, every frame (forward kinematics from the take's hips position and
  * local rotations, bone offsets from the rig in cm at the take's scale): name → [{ pos: [x,y,z], q: [x,y,z,w] }] with q the
  * bone's turn from its rest pose (world-aligned, what a VRM normalized bone's world rotation is).
  */
-export function bonesWorld(take, names) {
-  const raw = take.spec.raw, N = raw.frames, B = raw.bones.length, k = 0.01;
+export function bonesWorld(take, names, { charScale = 1 } = {}) {
+  const raw = take.spec.raw, N = raw.frames, B = raw.bones.length, k = 0.01, world = toWorld(take, charScale);
   const rig = JSON.parse(fs.readFileSync(path.join(CC, 'src/motion3/rigs/x-bot-tpose.json'), 'utf8'));
   const idx = Object.fromEntries(rig.bones.map((b, i) => [b.name, i])), parent = rig.bones.map((b) => b.parent);
   const restInv = rig.bones.map((b) => new THREE.Quaternion(...b.worldQuat).invert());
@@ -37,14 +47,14 @@ export function bonesWorld(take, names) {
       if (parent[b] < 0) { W[b] = l; P[b] = new THREE.Vector3(hips[f * 3], hips[f * 3 + 1], hips[f * 3 + 2]); }
       else { W[b] = W[parent[b]].clone().multiply(l); P[b] = P[parent[b]].clone().add(off[b].clone().applyQuaternion(W[parent[b]])); }
     }
-    for (const n of names) { const b = idx[n], q = W[b].clone().multiply(restInv[b]); out[n].push({ pos: P[b].toArray(), q: q.toArray() }); }
+    for (const n of names) { const b = idx[n], q = W[b].clone().multiply(restInv[b]); out[n].push({ pos: world.map(P[b].toArray()), q: q.toArray() }); }
   }
   return out;
 }
 
 /** @returns {{fps, frames, bones: {vrmBone: number[][4] per frame}, hipsY: number[], root: [x,z][], yaw0Deg}} */
-export function retargetTake(take) {
-  const raw = take.spec.raw, fps = raw.fps, N = raw.frames, B = raw.bones.length;
+export function retargetTake(take, { charScale = 1 } = {}) {
+  const world = toWorld(take, charScale), raw = take.spec.raw, fps = raw.fps, N = raw.frames, B = raw.bones.length;
   const rig = JSON.parse(fs.readFileSync(path.join(CC, 'src/motion3/rigs/x-bot-tpose.json'), 'utf8'));
   const idx = Object.fromEntries(rig.bones.map((b, i) => [b.name, i]));
   const rot = f32(raw.rot), hips = f32(raw.hips);
@@ -67,7 +77,8 @@ export function retargetTake(take) {
       const q = parentWorld.invert().multiply(world);
       (bones[vrm] ??= []).push([r4(q.x), r4(q.y), r4(q.z), r4(q.w)]);
     }
-    hipsY.push(hips[f * 3 + 1]); root.push([hips[f * 3], hips[f * 3 + 2]]);
+    const [hx, hy, hz] = world.map([hips[f * 3], hips[f * 3 + 1], hips[f * 3 + 2]]);
+    hipsY.push(hy); root.push([hx, hz]);
   }
-  return { fps, frames: N, bones, hipsY: hipsY.map(r4), root: root.map(([x, z]) => [r4(x), r4(z)]), yaw0Deg: (yaw0 * 180) / Math.PI };
+  return { fps, frames: N, bones, hipsY: hipsY.map(r4), root: root.map(([x, z]) => [r4(x), r4(z)]), yaw0Deg: (yaw0 * 180) / Math.PI, bodyScale: world.k };
 }
