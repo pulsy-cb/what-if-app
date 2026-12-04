@@ -108,7 +108,42 @@ for (const c of P.characters) {
   const hips = vrm.humanoid.getNormalizedBoneNode('hips'); const rest = hips.position.clone();
   // hair, chest and cloth springs simulate in the character's own space: carrying it (a car, a cut) does not fling them
   for (const j of vrm.springBoneManager?.joints ?? []) j.center = vrm.scene;
-  chars.push({ c, vrm, hips, rest, k: c.take ? rest.y / (1.04 * (c.take.bodyScale || c.placement.scale || 1)) : 1, lastF: null });         // the take's hips height over the CozyClay body's
+  const torso = measureTorso(vrm);
+  chars.push({ c, vrm, hips, rest, torso, k: c.take ? rest.y / (1.04 * (c.take.bodyScale || c.placement.scale || 1)) : 1, lastF: null });         // the take's hips height over the CozyClay body's
+}
+// The torso as this model really is (clothes included): vertices that the spine bones own, their distance to the hips→chest
+// axis; the 85th percentile is the radius arms must stay out of. Measured once, in the rest pose, so any VRM adapts.
+function measureTorso(vrm) {
+  const h = vrm.humanoid, TORSO_BONE = /(Hips|Spine|Chest)$/;   // VRoid skins the body on its J_Adj_* helper bones too
+  vrm.scene.updateMatrixWorld(true);
+  const a = wp(h.getNormalizedBoneNode('hips')), b = wp(h.getNormalizedBoneNode(h.getNormalizedBoneNode('upperChest') ? 'upperChest' : 'chest')), ab = b.clone().sub(a), len2 = ab.lengthSq();
+  const d = [], v = new THREE.Vector3();
+  vrm.scene.traverse((m) => {
+    if (!m.isSkinnedMesh || /hair|eye|face|brow|lash|mouth/i.test(m.material?.name || m.name)) return;
+    const pos = m.geometry.attributes.position, si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight; if (!si) return;
+    for (let i = 0; i < pos.count; i += 3) {
+      let best = 0, bw = 0; for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); best = si.getComponent(i, k); }
+      if (bw < 0.6 || !TORSO_BONE.test(m.skeleton.bones[best].name)) continue;
+      m.localToWorld(v.fromBufferAttribute(pos, i)); const t = Math.max(0, Math.min(1, v.clone().sub(a).dot(ab) / len2));
+      d.push(v.distanceTo(a.clone().addScaledVector(ab, t)));
+    }
+  });
+  d.sort((x, y) => x - y);
+  return { radius: d.length ? d[Math.floor(d.length * 0.85)] : 0.12 };
+}
+/** Arms never enter the torso: the elbow, the middle of the forearm and the wrist are held outside the (measured) capsule hips→chest, by swinging the arm */
+function keepArmsOut(o) {
+  const h = o.vrm.humanoid, g = (n) => h.getNormalizedBoneNode(n), a = wp(g('hips')), b = wp(g(g('upperChest') ? 'upperChest' : 'chest')), ab = b.clone().sub(a), len2 = ab.lengthSq(), R = o.torso.radius + 0.025;
+  for (const side of ['left', 'right']) for (let it = 0; it < 3; it++) {
+    const el = wp(g(`${side}LowerArm`)), wr = wp(g(`${side}Hand`)), mid = el.clone().lerp(wr, 0.5);
+    let push = null, worst = 0;
+    for (const p of [el, mid, wr]) {
+      const t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / len2)), on = a.clone().addScaledVector(ab, t), out = p.clone().sub(on), dist = out.length();
+      if (dist < R && R - dist > worst) { worst = R - dist; push = out.lengthSq() < 1e-8 ? new THREE.Vector3(Math.sin(o.vrm.scene.rotation.y), 0, Math.cos(o.vrm.scene.rotation.y)) : out.normalize(); }
+    }
+    if (!push) break;
+    armIK(h, side, wr.clone().addScaledVector(push, worst * 1.6), 1);
+  }
 }
 // a character grouped under something that moves goes with it: D(f) of its parent applied to where it was placed
 function carry(o, f) {
@@ -142,14 +177,14 @@ function stepSprings(o, f) {
   if (gap > 0 && gap <= 4) { for (let k = 0; k < gap; k++) sb.update(1 / FPS); }
   else {
     const from = Math.max(0, f - PREROLL);
-    for (let g = from; g < f; g++) { posePerson(o, g); bodyUpdate(o); if (g === from) sb.reset(); else sb.update(1 / FPS); }
-    posePerson(o, f); bodyUpdate(o); if (from < f) sb.update(1 / FPS); else sb.reset();
+    for (let g = from; g < f; g++) { posePerson(o, g); if (o.torso) keepArmsOut(o); bodyUpdate(o); if (g === from) sb.reset(); else sb.update(1 / FPS); }
+    posePerson(o, f); if (o.torso) keepArmsOut(o); bodyUpdate(o); if (from < f) sb.update(1 / FPS); else sb.reset();
   }
   o.lastF = f;
 }
 /** pose everyone at f; springs: step the springs too (false when the pose is only being measured) */
 function posePeople(f, springs = false) {
-  for (const o of chars) { posePerson(o, f); bodyUpdate(o); if (springs) stepSprings(o, f); }
+  for (const o of chars) { posePerson(o, f); if (o.torso) { keepArmsOut(o); o.vrm.scene.updateMatrixWorld(true); } bodyUpdate(o); if (springs) stepSprings(o, f); }
   room.setTime(f / FPS); room.setFrame?.(f, P.doors);
 }
 function posePerson(o, f) {
