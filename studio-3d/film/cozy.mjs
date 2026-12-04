@@ -158,7 +158,7 @@ export function checkPlateau(plateau, script) {
 }
 
 /** plateau.shots is global in the file; each place's plan sees it */
-function planOf(plateau, placeId) { return { ...(plateau.places?.[placeId] || {}), shots: plateau.shots || {} }; }
+export function planOf(plateau, placeId) { return { ...(plateau.places?.[placeId] || {}), shots: plateau.shots || {} }; }
 
 // ---------------------------------------------------------------- building through CozyClay's MCP
 
@@ -442,12 +442,14 @@ async function frameShots(ed, place, plan, shots, built, script) {
 }
 
 /** what each shot shows, seen by the editor's own renderer: a picture per shot and what CozyClay measured in it */
-async function captureShots(ed, place, plan, script, shots, built, timing, outDir) {
+/** opts.at: where in each shot (0 = its first frame, 0.5 its middle); opts.standIn: who sits is drawn seated-sized
+ *  (stage 2, before any motion sits them) */
+export async function captureShots(ed, place, plan, script, shots, built, timing, outDir, { at = 0, standIn = true } = {}) {
   await ed.cc.call('switch_scene', { name: built.sceneName });
   const seen = [], problems = [];
   // the project is saved: for the pictures alone, who sits is brought down to a seated body's height (CozyClay keeps feet
   // on the floor, so the figure is drawn smaller: head and chest where they will be) — the rig sits for real at stage 3
-  for (const [id, m] of Object.entries(plan.cast || {})) {
+  for (const [id, m] of Object.entries(standIn ? plan.cast || {} : {})) {
     const H = script.cast.find((c) => c.id === id)?.heightM || RIG_STAND_M, drop = seatedDrop(H, seatTopOf(m, plan.objects || []));
     if (!drop || !built.cast[id]) continue;
     await ed.run('character.set', { id: built.cast[id], set: { scale: r3(Math.max(SCALE.min, (H - drop) / RIG_STAND_M)) } })
@@ -455,7 +457,8 @@ async function captureShots(ed, place, plan, script, shots, built, timing, outDi
   }
   const nameOf = (oid) => built.objects.find((o) => o.id === oid)?.name || Object.entries(built.cast).find(([, c]) => c === oid)?.[0] || oid;
   for (const s of shots) {
-    await ed.run('timeline.seek', { frame: timing[s.id][0] });
+    const [f0, f1] = timing[s.id];
+    await ed.run('timeline.seek', { frame: Math.min(f1 - 1, f0 + Math.round(at * (f1 - f0))) });
     let shot;
     try { shot = await ed.capture(); } catch (e) { problems.push(`${s.id}: no picture (${e.message.slice(0, 120)})`); continue; }
     const file = path.join(outDir, `${s.id}.png`);
@@ -475,7 +478,7 @@ async function captureShots(ed, place, plan, script, shots, built, timing, outDi
 }
 
 /** the shots side by side in one picture, drawn in the editor's page (its canvas is right there) */
-async function contactSheet(ed, seen, aspect, file) {
+export async function contactSheet(ed, seen, aspect, file) {
   if (!seen.length) return null;
   const pics = seen.map((x) => ({ label: `${x.shot} · ${x.place}`, src: `data:image/png;base64,${fs.readFileSync(x.file).toString('base64')}` }));
   const png = await ed.page.evaluate(async (pics, tall) => {

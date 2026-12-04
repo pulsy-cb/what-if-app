@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { chromePath } from '../studio-3d/film/cozy-editor.mjs';
 import { checkPlateau, intoRoom, clearLine, seatedDrop, buildCozy, report, RIG_STAND_M } from '../studio-3d/film/cozy.mjs';
+import { buildMotion, report as motionReport } from '../studio-3d/film/motion.mjs';
 import { cozyDir } from '../studio-3d/film/cozy-mcp.mjs';
 import { checkScript } from '../studio-3d/film/script.mjs';
 import { readCozyClayScene } from '../studio-3d/dressing/read-scene.mjs';
@@ -114,7 +115,7 @@ test('a seated body is framed lower than CozyClay\'s standing figure, and a seat
   assert.match(checkPlateau(p, SCRIPT).warnings.join('\n'), /ana: sits in "canapé", a block 1.2 m tall/);
 });
 
-test('built live in CozyClay\'s editor: a scene per place, closed and lit, the shots timed, keyed and pictured, read back by the dressing', { skip: (!fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here') || (!chromePath() && 'no Chrome here'), timeout: 600_000 }, async () => {
+test('built live in CozyClay\'s editor: a scene per place, closed and lit, the shots timed, keyed and pictured, read back by the dressing', { skip: (!fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here') || (!chromePath() && 'no Chrome here'), timeout: 900_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'film-cozy-'));
   const env = process.env.STUDIO_EPISODES_DIR;
   process.env.STUDIO_EPISODES_DIR = dir;
@@ -164,6 +165,19 @@ test('built live in CozyClay\'s editor: a scene per place, closed and lit, the s
     // the editor keyed each shot where we framed it, and pictured it
     for (const f of ['out/cozy-plan.png', 'out/cozy-shots.png', ...cozy.shots.map((s) => `out/cozy/${s.shot}.png`)]) assert.ok(fs.statSync(path.join(ep, f)).size > 1000, f);
     assert.deepEqual(r.images, ['out/cozy-plan.png', 'out/cozy-shots.png']);
+
+    // stage 3 on top: Ana sits on the sofa from the start (the seat at stage 2), looks at Léo who comes in; outside they walk
+    fs.writeFileSync(path.join(ep, 'jeu.json'), JSON.stringify({ places: {
+      salon: { cast: { leo: [['S1+2', 'pose', { R: { on: 'porte' }, over: 8 }], ['S2', 'walk', { to: [0.6, 0.4], heading: 180 }]], ana: [['S2', 'pose', { look: 'leo', over: 6 }]] } },
+      rue: { cast: { leo: [['S6', 'walk', { to: [0, -0.5] }]], ana: [['S6', 'walk', { to: [0.8, -0.5] }]] } },
+    } }));
+    const m = await buildMotion('pluie');
+    assert.equal(m.ok, true, motionReport(m));
+    const played = JSON.parse(fs.readFileSync(path.join(ep, 'pluie.cclayproject'), 'utf8')).scenes.scenes;
+    for (const sc of played) for (const c of sc.stage.characters) assert.ok(c.motionTake, `${sc.name} ${c.subject} has a take`);
+    assert.ok(fs.statSync(path.join(ep, 'out/motion-shots.png')).size > 1000);
+    assert.equal(m.images[0], 'out/motion-shots.png');
+    assert.ok(JSON.parse(fs.readFileSync(path.join(ep, 'studio.json'), 'utf8')).stages.motion);
   } finally {
     process.env.STUDIO_EPISODES_DIR = env;
     fs.rmSync(dir, { recursive: true, force: true });

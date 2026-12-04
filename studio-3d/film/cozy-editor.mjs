@@ -43,9 +43,24 @@ export function ensureEditorBuild({ log = () => {} } = {}) {
 }
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.woff2': 'font/woff2', '.hdr': 'application/octet-stream', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
-function serve(dir) {
+const PROJECT_ROUTE = '/__whatif_project/';
+function serve(dir, projectRoot) {
   const server = http.createServer((req, res) => {
     let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    // the project files the page's host bridge reads and writes: only .cclayproject files of this episode, by name
+    if (rel.startsWith(PROJECT_ROUTE) && projectRoot) {
+      const name = path.basename(rel.slice(PROJECT_ROUTE.length)), file = path.join(projectRoot, name);
+      if (!name.endsWith('.cclayproject')) { res.writeHead(403); return res.end(); }
+      if (req.method === 'PUT') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => { fs.writeFileSync(file, Buffer.concat(chunks)); res.writeHead(204); res.end(); });
+        return;
+      }
+      if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': 'application/json', 'x-last-modified': String(fs.statSync(file).mtimeMs) });
+      return res.end(fs.readFileSync(file));
+    }
     if (rel.endsWith('/')) rel += 'index.html';
     const file = path.join(dir, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -72,11 +87,16 @@ export function withEditor(opts, fn) {
   return run;
 }
 
-export async function openEditor({ projectRoot, log = () => {}, timeoutMs = 120_000 } = {}) {
+/**
+ * opts.open: a .cclayproject of projectRoot the editor opens as it starts — handed to it the way CozyClay's desktop app
+ * does, through the host bridge it documents (window.cozyclayHost.projectFiles, src/host-project-files.js: the host
+ * asks the Studio to open a file it names by a token, and reads and writes it for the Studio).
+ */
+export async function openEditor({ projectRoot, open = null, log = () => {}, timeoutMs = 120_000 } = {}) {
   const chrome = chromePath();
   if (!chrome) throw new Error('no Chrome / Chromium here (set CHROME_PATH): the stage needs CozyClay\'s editor');
   const dist = ensureEditorBuild({ log });
-  const server = await serve(dist);
+  const server = await serve(dist, projectRoot);
   const cc = await openCozy({ projectRoot, timeoutMs: 300_000 });
   const { default: puppeteer } = await import('puppeteer-core');
   let browser;
@@ -93,6 +113,18 @@ export async function openEditor({ projectRoot, log = () => {}, timeoutMs = 120_
     page.on('console', (m) => m.type() === 'error' && !noise.test(m.text()) && errors.push(m.text().slice(0, 300)));
     // what CozyClay's own launcher hands a built editor: live control on, and the port to call
     await page.evaluateOnNewDocument((port) => { window.__COZYCLAY_LIVE__ = true; window.__COZYCLAY_LIVE_PORT__ = port; }, LIVE_PORT());
+    if (open) {
+      await page.evaluateOnNewDocument((name, route) => {
+        const url = (token) => route + encodeURIComponent(token);
+        window.cozyclayHost = { projectFiles: {
+          pickForOpen: async () => null,
+          pickForSave: async () => null,
+          read: async (token) => { const r = await fetch(url(token)); return { text: await r.text(), lastModified: Number(r.headers.get('x-last-modified')) || undefined }; },
+          write: async (token, text) => { await fetch(url(token), { method: 'PUT', body: text }); },
+          onOpen: (listener) => { listener({ token: name, name }); return () => {}; },
+        } };
+      }, path.basename(open), PROJECT_ROUTE);
+    }
     await page.goto(`http://127.0.0.1:${server.address().port}/app/`, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     const t0 = Date.now();
     let st = '';
@@ -103,6 +135,18 @@ export async function openEditor({ projectRoot, log = () => {}, timeoutMs = 120_
     }
     if (!/Live editor connected/.test(st)) throw new Error(`CozyClay's editor did not connect on live port ${LIVE_PORT()} (is another session holding it?): ${st.slice(0, 200)} ${errors.slice(0, 2).join('; ')}`);
     log('CozyClay editor connected');
+    if (open) {
+      // opened when the scene the editor describes is one of the file's
+      const want = JSON.parse(fs.readFileSync(path.join(projectRoot, path.basename(open)), 'utf8')).scenes.scenes.map((x) => x.name);
+      let d = '';
+      for (const t1 = Date.now(); Date.now() - t1 < timeoutMs; await new Promise((r) => setTimeout(r, 750))) {
+        d = await cc.call('describe_scene', { limit: 1 }).catch(() => '');
+        const scene = (d.match(/^Scene: (.+?)\s{2}/m) || [])[1];
+        if (scene && want.includes(scene) && new RegExp(`\\(${want.length} scenes? in project\\)`).test(d)) break;
+      }
+      if (!/scenes? in project/.test(d) || !want.includes((d.match(/^Scene: (.+?)\s{2}/m) || [])[1])) throw new Error(`CozyClay's editor did not open ${open}: ${d.slice(0, 200)} ${errors.slice(-2).join('; ')}`);
+      log(`opened ${path.basename(open)}`);
+    }
     return {
       cc, page, errors,
       /** an editor command by id, its receipt as JSON; a refusal throws with its code and message */

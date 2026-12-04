@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const READS = new Set(['describe_scene', 'describe_shot', 'live_status', 'describe_camera_move', 'studio_commands']);
+const READS = new Set(['describe_scene', 'motion_scene', 'describe_shot', 'live_status', 'describe_camera_move', 'studio_commands']);
 
 export const cozyDir = () => path.resolve(process.env.COZYCLAY_DIR || path.join(os.homedir(), 'Musique', '2d', 'CozyClay'));
 

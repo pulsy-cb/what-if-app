@@ -20,7 +20,7 @@ async function film<T = any>(ctx: Pick<ToolContext, 'projectRoot'>, file: string
 }
 
 /** the stages the studio can run today; the others are shown but not owed yet */
-export const FILM_STAGES_READY = ['source', 'script', 'cozy'];
+export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion'];
 
 export type FilmStatus = { slug: string; done: string[]; stale: string[]; next: string | null; stages: string[]; ready: string[] };
 
@@ -147,10 +147,37 @@ const filmCozy: Tool = {
   },
 };
 
-export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy];
+const filmMotion: Tool = {
+  name: 'film_motion',
+  description:
+    'Stage 3: check jeu.json (the acting you wrote with write_file: per place, what each character does, keyed by shot) against ' +
+    'the script and the sets, compile each place with CozyClay\'s motion engine, and when every place compiles install the motion ' +
+    'in the project and picture the middle of every shot. Returns the errors, the engine\'s measures per place (feet sliding, a ' +
+    'body inside furniture, a held prop slipping...) and pictures: out/motion-shots.png (every shot as it now plays) and the ' +
+    'engine\'s sheets. Look at them. { manual: true } returns the engine\'s full manual instead (every verb and option).',
+  policy: 'auto',
+  mutating: true,
+  schema: { type: 'object', properties: { manual: { type: 'boolean', description: 'only read the motion engine manual' } }, additionalProperties: false },
+  async run(input, ctx) {
+    if ((input as { manual?: boolean }).manual) {
+      const { mod } = await film<any>(ctx, 'cozy-mcp.mjs');
+      const cc = await mod.openCozy({ projectRoot: ctx.projectRoot });
+      try { return { ok: true, summary: await cc.call('motion_manual', {}) }; } finally { cc.close(); }
+    }
+    const { mod, slug } = await film<any>(ctx, 'motion.mjs');
+    const r = await mod.buildMotion(slug);
+    return {
+      ok: r.ok,
+      summary: mod.report(r),
+      artifacts: (r.images || []).slice(0, 3).map((p: string) => ({ kind: 'image', path: p, mime: 'image/png', note: p.includes('motion-shots') ? 'every shot as it plays' : 'the motion engine\'s sheet' })),
+    };
+  },
+};
+
+export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion];
 
 /** the guide of the stage at hand (studio-3d/film/agents/*.md): the director's until the script passes, then the set designer's */
-const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md' };
+const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md' };
 function guideFor(next: string | null | undefined): string {
   const file = GUIDES[next ?? ''];
   if (!file) return '';
@@ -174,8 +201,10 @@ l'utilisateur de lancer des commandes. Réponds en français.
 2. script : écris tournage.json (write_file) selon le guide du réalisateur, puis film_check_script ; corrige jusqu'à OK.
 3. cozy : écris plateau.json (write_file) selon le guide du décorateur, puis film_cozy ; regarde les deux images qu'il rend
    (plan vu de dessus, planche des plans) et corrige plateau.json jusqu'à OK sans avertissement qui se voit à l'image.
-   Les étapes suivantes (mouvements, distribution VRM, habillage, caméra, visage, son, rendu) arrivent : quand les
-   décors sont construits, résume-les à l'utilisateur et arrête-toi.
+4. motion : écris jeu.json (write_file) selon le guide de l'acteur, puis film_motion ; regarde out/motion-shots.png et les
+   planches du moteur, corrige jeu.json (ou plateau.json + film_cozy quand c'est le décor qui gêne) jusqu'à ce que le jeu se lise.
+   Les étapes suivantes (distribution VRM, habillage, caméra, visage, son, rendu) arrivent : quand le jeu est installé,
+   résume-le à l'utilisateur et arrête-toi.
 
 Ne réécris jamais le texte de la voix. Quand une étape est « stale », refais-la avant la suivante.
 

@@ -58,9 +58,22 @@ Mètres. `x` vers la droite, `z` vers l'avant de la pièce (la caméra par défa
 - Tout ce que la voix ou les plans citent dans ce lieu (`props` des plans, ce que dit `see`) existe dans le décor, sauf
   ce qu'on tient à la main (téléphone, tasse en main : il vient avec les mouvements).
 
+## L'ambiance et ce qui entoure (automatique, à corriger si besoin)
+Le studio ferme et éclaire chaque lieu : un plafond, un dehors derrière les fenêtres, le sol jusqu'à l'horizon et un
+entourage en extérieur, la lumière de l'heure (`time`, `light`, `mood` du script). Tu peux préciser dans le lieu :
+- `"room": { ..., "outside": "ville" }` ou `"ground": { ..., "around": "parc" }` — ce qu'on voit autour : ville,
+  banlieue, campagne, parc, foret, parking, plage (sinon lu dans le nom du lieu) ; `"fill": false` = rien autour.
+- `"look": { "time": "nuit", "preset": "night", "exposure": 1.2, "fog": 0.2, "key": { "color": "#9db8ff", "intensity": 0.4 } }`.
+- `"lights": [{ "name": "lumière bougie", "at": [x, z], "y": 0.9, "light": { "type": "point", "color": "#ff9a40", "intensity": 2, "range": 3 } }]`.
+Les lampes, écrans, néons, lampadaires, bougies, enseignes **du décor** deviennent des lumières d'eux-mêmes : une scène
+de nuit vit de ses lampes, mets-les (« lampe de bureau », « lampe de chevet »). Si le script nomme une lampe que le
+décor n'a pas, le retour le dit (« chambre: lampe »).
+
 ## Le retour de `film_cozy`
 NOT BUILT + la liste exacte de ce qui manque ou ne tient pas. OK : le projet est construit ; les notes disent les plans
 dont la caméra a été avancée (elle serait sortie de la pièce, ou un meuble la gênait) — pour un plan large, agrandis la
 pièce ou recule le sujet. Les « warnings » sont à corriger aussi : deux meubles l'un dans l'autre, un personnage dans un
 meuble ou dans un siège trop haut, et surtout « X stands between the camera and ... » (la caméra ne peut pas filmer ce
-plan : tourne le personnage, déplace le meuble, ou laisse de la place du côté où le plan le filme).
+plan : tourne le personnage, déplace le meuble, ou laisse de la place du côté où le plan le filme). Les images rendues
+(`out/cozy-plan.png` vu de dessus, `out/cozy-shots.png` chaque plan) font foi : regarde-les, et « X is hidden by Y » /
+« out of the picture » disent ce que CozyClay a mesuré dans le plan.

@@ -15,8 +15,8 @@ quand elle a tourné, ce qu'elle a écrit et l'empreinte de ce qu'elle a lu. Rel
 |---|---|---|---|
 | 1a | source :8005 (voix générée et minutée si absente) | `node film/source.mjs <slug> --video <id>` | `source.json`, `voice.mp3` |
 | 1b | script de tournage (agent `agents/realisateur.md`, puis vérification) | `node film/script.mjs <slug>` | `tournage.json` → `shots.json` |
-| 2 | décors CozyClay par son MCP (agent `agents/decorateur.md`, puis construction) | `node film/cozy.mjs <slug>` | `plateau.json` → `<slug>.cclayproject`, `cozy.json` |
-| 3 | mouvements (CozyClay ouvert) | à venir | |
+| 2 | décors construits, éclairés et cadrés dans l'éditeur CozyClay (agent `agents/decorateur.md`) | `node film/cozy.mjs <slug>` | `plateau.json` → `<slug>.cclayproject`, `cozy.json`, `out/cozy-plan.png`, `out/cozy-shots.png` |
+| 3 | le jeu : mouvements par le moteur de CozyClay (agent `agents/acteur.md`) | `node film/motion.mjs <slug>` | `jeu.json` → mouvement dans le projet, `motion.json`, `out/motion-shots.png` |
 | 4 | distribution VRM (taille, corpulence) | à venir | |
 | 5 | habillage + trous visuels | `dressing/` | |
 | 6 | caméra et mouvements adaptés | `dressing/` | |
@@ -34,14 +34,25 @@ règles de rythme du studio What If (`src/tools/plan-shots.ts`) et écrit `shots
 
 `plateau.json` : pour chaque lieu, la pièce (`room`) ou le sol (`ground`), les objets du décor (nom, élément du `set`
 qu'ils construisent, centre au sol, taille réelle, hauteur, orientation, couleur) et la place de chaque personnage.
-`film/cozy.mjs` le vérifie contre le script, puis le construit **par le serveur MCP de CozyClay** (sans éditeur, sur son
-propre port 5199 : un éditeur ouvert sur 5184 n'est jamais touché) : une scène par lieu, chaque plan cadré par
-`frame_shot` (ramené dans la pièce si CozyClay le met derrière un mur, focale élargie d'autant). Il ajoute ensuite ce que
-le MCP ne sait pas écrire : la taille de chaque personnage (taille ÷ 1,7524 m, la figure de CozyClay à l'échelle 1) et
-les plans minutés sur la voix (24 i/s, les plans d'un lieu bout à bout ; `cozy.json` dit où chaque plan tombe dans
-l'épisode). CozyClay est cherché dans `~/Musique/2d/CozyClay` (`COZYCLAY_DIR`, monté en lecture seule dans le Docker).
+`film/cozy.mjs` le vérifie contre le script, puis le construit **dans l'éditeur de CozyClay, sans écran**
+(`film/cozy-editor.mjs` : l'éditeur compilé une fois dans `studio-3d/.cozy-editor/`, ouvert dans Chromium/SwiftShader,
+relié au serveur MCP de CozyClay sur son propre port 5199 : un éditeur ouvert sur 5184 n'est jamais touché). Une scène
+par lieu, fermée et éclairée par `film/atmosphere.mjs` : plafond, dehors derrière les fenêtres, sol jusqu'à l'horizon et
+entourage selon le lieu (ville, banlieue, parc, forêt, parking, plage, campagne), lumière de l'heure (la clé par la
+fenêtre, ciel, brume), lampes / écrans / néons du décor en vraies lumières. Chaque plan est créé dans la timeline de
+l'éditeur à sa durée (24 i/s, les plans d'un lieu bout à bout ; `cozy.json` dit où chaque plan tombe dans l'épisode),
+cadré par `frame_shot` puis gardé dans la pièce et en vue dégagée, et posé par `shot.frame` exact ; chaque personnage à sa
+taille (taille ÷ 1,7524 m). Puis une photo de chaque plan par l'éditeur (`out/cozy/S#.png`, planche `out/cozy-shots.png`,
+plans vus de dessus `out/cozy-plan.png`) et ce que CozyClay y mesure (qui est caché par quoi, hors champ). CozyClay est cherché dans `~/Musique/2d/CozyClay` (`COZYCLAY_DIR`, monté en lecture seule dans le Docker).
 
-Pour **regarder** l'étape 2 sans ouvrir CozyClay : `node film/cozy-preview.mjs <slug>` → `out/cozy-preview.png`, chaque
+Étape 3 : `jeu.json` dit ce que fait chacun, plan par plan (`"S21+8"`), dans la langue du moteur de mouvement de CozyClay
+(lowvis : marcher, s'asseoir, mains, prendre, regarder…), les choses par leur nom au décor ; qui est assis au plateau
+commence assis. `film/motion.mjs` rouvre le projet dans l'éditeur (par le pont hôte que CozyClay documente,
+`window.cozyclayHost.projectFiles`), compile chaque lieu (`motion_compile` : mesures et planches), l'installe
+(`motion_install`), sauvegarde, et photographie le milieu de chaque plan (`out/motion-shots.png`). Relancer l'étape 2
+remet le jeu à refaire.
+
+Pour une vue rapide de l'étape 2 sans l'éditeur : `node film/cozy-preview.mjs <slug>` → `out/cozy-preview.png`, chaque
 plan vu par sa caméra (décor en boîtes, personnages en capsules à leur taille, assis s'ils ont un `on`, un nez rouge
 du côté où ils regardent) et le plan de chaque lieu vu de dessus avec les caméras. Les caméras sont gardées dans la
 pièce et en vue dégagée (avancées devant un meuble qui gêne, focale élargie d'autant ; signalé quand il faudrait

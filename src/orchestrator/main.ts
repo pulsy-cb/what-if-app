@@ -1146,7 +1146,7 @@ export function createApp(config: Config = loadConfig()): App {
               .sort((a, b) => b.mtime - a.mtime)
           : [];
         // the film's own files at the root of the project: the voice, the script and its timed shots, the sets and their CozyClay project
-        for (const name of ['voice.mp3', 'voice.wav', 'tournage.json', 'shots.json', 'source.json', 'plateau.json', 'cozy.json', `${project.id}.cclayproject`]) {
+        for (const name of ['voice.mp3', 'voice.wav', 'tournage.json', 'shots.json', 'source.json', 'plateau.json', 'cozy.json', 'jeu.json', 'motion.json', `${project.id}.cclayproject`]) {
           const abs = path.join(project.root, name);
           if (fs.existsSync(abs)) {
             const st = fs.statSync(abs);
