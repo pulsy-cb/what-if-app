@@ -140,10 +140,27 @@ export function sceneMotions(sceneDoc, { frameCount, fps = 24 } = {}) {
     const at = routeAt(o.path, f, timeline); if (!at) return null;
     return compose(at.x, at.y, at.z, num(o.rotX) - at.pitch, at.rot ?? num(o.rot), num(o.rotZ) + at.bank, o, 'YXZ');
   };
+  // a group (an empty) without a route of its own rides its nearest routed descendant — the car's empty goes where its
+  // chassis drives, and so does everything else under the empty (breadth-first, first in record order, not on a character)
+  const kids = new Map();
+  for (const o of objects) if (typeof o.parent === 'string') (kids.get(o.parent) || kids.set(o.parent, []).get(o.parent)).push(o);
+  const rides = new Map();
+  const riddenBy = (o) => {
+    if (o.renderer !== 'empty' || o.path || o.attach) return null;
+    if (rides.has(o.id)) return rides.get(o.id);
+    let level = [o], found = null; const seen = new Set([o.id]);
+    while (level.length && !found) {
+      const next = [];
+      for (const n of level) for (const c of kids.get(n.id) || []) { if (seen.has(c.id)) continue; seen.add(c.id); next.push(c); if (!found && !c.attach && readRoute(c.path)) found = c; }
+      level = next;
+    }
+    rides.set(o.id, found); return found;
+  };
   const how = (o, seen = new Set()) => {
     if (!o || seen.has(o.id)) return null; seen.add(o.id);
     if (tracks.get(o.id)?.pos) return 'track';
     if (readRoute(o.path)) return 'path';
+    if (riddenBy(o)) return 'path';
     if (o.attach) return null;                                                          // rides a character: its take track places it
     return how(byId.get(o.parent), seen) ? 'carried' : null;
   };
@@ -151,8 +168,8 @@ export function sceneMotions(sceneDoc, { frameCount, fps = 24 } = {}) {
   const delta = (id, f, seen = new Set()) => {
     const o = byId.get(id); if (!o || seen.has(id)) return null; seen.add(id);
     const key = `${id}@${f}`; if (cache.has(key)) return cache.get(key);
-    const mine = own(o, f);
-    const d = mine ? mine.multiply(authored(o).invert()) : (!o.attach && o.parent ? delta(o.parent, f, seen) : null);
+    const mine = own(o, f), owner = !mine && riddenBy(o);
+    const d = mine ? mine.multiply(authored(o).invert()) : owner ? delta(owner.id, f, new Set()) : (!o.attach && o.parent ? delta(o.parent, f, seen) : null);
     cache.set(key, d); return d;
   };
   const shown = (id, f) => { const t = tracks.get(id); return t?.vis ? t.vis[clamp(Math.round(f), 0, t.frames - 1)] === 1 : null; };

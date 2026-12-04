@@ -97,12 +97,32 @@ for (const c of P.characters) {
   const vrm = gltf.userData.vrm; VRMUtils.rotateVRM0(vrm); scene.add(vrm.scene);
   const nroot = vrm.humanoid.normalizedHumanBonesRoot; if (nroot && !nroot.parent) vrm.scene.add(nroot);   // world positions of the normalized rig must follow the model
   const hips = vrm.humanoid.getNormalizedBoneNode('hips'); const rest = hips.position.clone();
-  chars.push({ c, vrm, hips, rest, k: rest.y / (1.04 * (c.take.bodyScale || c.placement.scale || 1)) });         // the take's hips height over the CozyClay body's
+  chars.push({ c, vrm, hips, rest, k: c.take ? rest.y / (1.04 * (c.take.bodyScale || c.placement.scale || 1)) : 1 });         // the take's hips height over the CozyClay body's
 }
+// a character grouped under something that moves goes with it: D(f) of its parent applied to where it was placed
+function carry(o, f) {
+  if (!o.c.carry) return;
+  const m = deltaAt(o.c.carry, f).multiply(o.vrm.scene.matrix);
+  m.decompose(o.vrm.scene.position, o.vrm.scene.quaternion, new THREE.Vector3()); o.vrm.scene.updateMatrixWorld(true);
+}
+// a character with no take: one still pose (seated or standing), its soles on the height it was placed at
+function poseStill(o, f) {
+  const pl = o.c.placement;
+  for (const n of Object.values(VRM_BONES)) { const b = o.vrm.humanoid.getNormalizedBoneNode(n); if (b) b.quaternion.identity(); }
+  for (const [bone, q] of Object.entries(o.c.still.bones)) o.vrm.humanoid.getNormalizedBoneNode(bone)?.quaternion.fromArray(q);
+  o.hips.position.copy(o.rest);
+  o.vrm.scene.position.set(pl.x, pl.y, pl.z); o.vrm.scene.rotation.set(0, pl.rotDeg * DEG, 0); o.vrm.scene.scale.setScalar(1);
+  o.vrm.scene.updateMatrixWorld(true);
+  const feet = ['leftFoot', 'rightFoot'].map((n) => wp(o.vrm.humanoid.getNormalizedBoneNode(n)));
+  o.vrm.scene.position.y += pl.y + SOLE - Math.min(...feet.map((p) => p.y)); o.vrm.scene.updateMatrixWorld(true);
+  carry(o, f); o.vrm.update(1 / FPS);
+}
+const VRM_BONES = ['hips', 'spine', 'chest', 'upperChest', 'neck', 'head', ...['left', 'right'].flatMap((s) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand', 'UpperLeg', 'LowerLeg', 'Foot'].map((b) => s + b))];
 const FPS = P.fps, N = P.frameCount; let frame = 0, playing = true, speed = 1, last = performance.now(), acc = 0;
 function pose(f) { posePeople(f); moveThings(f); }
 function posePeople(f) {
   for (const o of chars) {
+    if (o.c.still) { poseStill(o, f); continue; }
     const t = o.c.take, i = Math.min(f, t.frames - 1), pl = o.c.placement;
     for (const [bone, arr] of Object.entries(t.bones)) { const n = o.vrm.humanoid.getNormalizedBoneNode(bone); if (n) n.quaternion.fromArray(arr[i]); }
     o.hips.position.set(o.rest.x, t.hipsY[i] * o.k, o.rest.z);          // the take's hips are world coordinates: height scaled to this model's proportions
@@ -119,6 +139,7 @@ function posePeople(f) {
     const feet = ['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()));
     const gap = Math.min(...feet.map((p) => p.y - groundAt(p.x, p.z)));
     o.vrm.scene.position.y += SOLE - gap; o.vrm.scene.updateMatrixWorld(true);
+    carry(o, f);
     // hands on a surface: two-bone IK from the shoulder, blended in and out over a few frames
     for (const h of o.c.hands || []) {
       const w = Math.min(1, Math.max(0, Math.min(f - h.from + BLEND, h.to - f) / BLEND));

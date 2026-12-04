@@ -85,3 +85,23 @@ test('who holds what, when: hold … release, a hand-over cuts the first hold, t
   assert.deepEqual(h['cube-4'][0].at, [0, -0.02, 0]);
   assert.deepEqual(h['cube-9'].map(({ who, from, to }) => [who, from, to]), [['A', 50, 70]], 'the spec is shared by both takes: each event counts once');
 });
+
+test('a vehicle built under an empty rides its chassis route, and every part follows (CozyClay carry, frame by frame)', { skip: !oracle && 'no CozyClay checkout' }, async () => {
+  const fs = await import('node:fs');
+  const file = `${CC}/test/fixtures/vintage-car-scene.json`;
+  if (!fs.existsSync(file)) return;
+  const travel = await import(`${CC}/src/object-travel.js`);
+  const scene = JSON.parse(fs.readFileSync(file, 'utf8')).scenes[0], objects = scene.objects;
+  const F = scene.shotDocument?.frameCount ?? 240, timeline = { frameCount: F, fps: 24 };
+  const m = sceneMotions(scene, { frameCount: F, fps: 24 });
+  const car = objects.find((o) => o.renderer === 'empty' && /car/i.test(o.name));
+  assert.equal(m.how(car.id), 'path', 'the empty rides its routed descendant');
+  const parts = objects.filter((o) => o.parent === car.id || objects.find((p) => p.id === o.parent)?.parent === car.id).slice(0, 12);
+  let n = 0;
+  for (const id of [car.id, ...parts.map((p) => p.id)]) for (let f = 0; f < F; f += 17) {
+    const theirs = travel.sceneObjectCarryMatrixAt(objects, id, f, timeline), ours = m.delta(id, f);
+    if (!theirs) { assert.equal(ours, null, `${id} f${f}`); continue; }
+    theirs.elements.forEach((v, i) => assert.ok(Math.abs(ours.elements[i] - v) < 1e-6, `${id} f${f} [${i}] ${ours.elements[i]} vs ${v}`)); n++;
+  }
+  assert.ok(n > 50, `${n} carries compared`);
+});

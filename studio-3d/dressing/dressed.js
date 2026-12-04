@@ -59,7 +59,16 @@ function surfaceMaterial(m, span = [1, 1]) {
 /** A piece that keeps its CozyClay shape: each part a box, turned as drawn, with its material. */
 export function buildShape(fallback) {
   const g = new THREE.Group();
-  for (const p of fallback.parts) { const m = new THREE.Mesh(new THREE.BoxGeometry(...p.size), surfaceMaterial(p.material, [Math.max(p.size[0], p.size[2]), Math.max(p.size[1], Math.min(p.size[0], p.size[2]))])); m.position.set(...p.center); m.rotation.y = (p.yawDeg || 0) * Math.PI / 180; g.add(m); }
+  for (const p of fallback.parts) {
+    // the primitive CozyClay drew (a unit shape scaled to the part's size), turned as it was turned
+    const unit = { sphere: () => new THREE.SphereGeometry(0.5, 24, 16), cylinder: () => new THREE.CylinderGeometry(0.5, 0.5, 1, 24), cone: () => new THREE.ConeGeometry(0.5, 1, 24),
+      capsule: () => new THREE.CapsuleGeometry(0.35, 0.7, 8, 16).scale(1 / 0.7, 1 / 1.4, 1 / 0.7) }[p.shape];
+    const geo = unit ? unit() : new THREE.BoxGeometry(1, 1, 1);
+    const m = new THREE.Mesh(geo, surfaceMaterial(p.material, [Math.max(p.size[0], p.size[2]), Math.max(p.size[1], Math.min(p.size[0], p.size[2]))]));
+    m.scale.set(...p.size); m.position.set(...p.center);
+    if (p.quat) m.quaternion.set(...p.quat); else m.rotation.y = (p.yawDeg || 0) * Math.PI / 180;
+    g.add(m);
+  }
   return g;
 }
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });

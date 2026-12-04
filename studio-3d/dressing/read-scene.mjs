@@ -24,21 +24,43 @@ const RULES = [
 ];
 const PART_WORDS = /^(pied|pieds|dossier|assise|socle|support|base|accoudoir|leg|back|seat|stand|toit|roof|tronc|trunk|feuillage|foliage|pilier|pillar|tete|head|boite|box|cadre|frame|plateau|top|porte|door|roue|wheel|vitre|pane)$/;
 
-/** World box of an object, from what is drawn. */
+// CozyClay's primitives are built with their base on the local floor: unit shapes (cube, sphere, cylinder, cone centred
+// at y = 0.5; a capsule 0.7 wide and 1.4 tall; a plane 2 × 2 lying flat), then scaled and turned (Euler XYZ: rotX, rot, rotZ).
+const UNIT = { cube: [1, 1, 1], sphere: [1, 1, 1], cylinder: [1, 1, 1], cone: [1, 1, 1], capsule: [0.7, 1.4, 0.7], plane: [2, 0.008, 2] };
+/** The object's rotation (Euler XYZ, degrees) as a 3×3 matrix (rows), and as a quaternion [x, y, z, w]. */
+function turnOf(o) {
+  const [a, b, c] = [o.rotX || 0, o.rot || 0, o.rotZ || 0].map((d) => (d * Math.PI) / 180);
+  const [ca, sa, cb, sb, cc, sc] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(c), Math.sin(c)];
+  const m = [[cb * cc, -cb * sc, sb], [ca * sc + sa * sb * cc, ca * cc - sa * sb * sc, -sa * cb], [sa * sc - ca * sb * cc, sa * cc + ca * sb * sc, ca * cb]];
+  const [x, y, z] = [a / 2, b / 2, c / 2].map((v) => [Math.cos(v), Math.sin(v)]);
+  const q = [x[1] * y[0] * z[0] + x[0] * y[1] * z[1], x[0] * y[1] * z[0] - x[1] * y[0] * z[1], x[0] * y[0] * z[1] + x[1] * y[1] * z[0], x[0] * y[0] * z[0] - x[1] * y[1] * z[1]];
+  return { m, q };
+}
+/** World box of an object, from what is drawn (null for what draws nothing solid: an empty, a light, an effect, a text). */
 function boxOf(o) {
-  const yaw = ((o.rot || 0) * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
-  const parts = o.renderer === 'cube'
-    ? [{ size: [o.scaleX, o.scaleY, o.scaleZ], position: [0, o.scaleY / 2, 0] }]
-    : (o.recipe?.parts || []).map((p) => ({ size: p.size.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]), position: p.position.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]) }));
+  const k = [o.scaleX ?? 1, o.scaleY ?? 1, o.scaleZ ?? 1], { m, q } = turnOf(o), flat = !(o.rotX || o.rotZ);
+  const parts = UNIT[o.renderer]
+    ? [{ size: UNIT[o.renderer].map((v, i) => v * k[i]), position: [0, (o.renderer === 'capsule' ? 0.7 : o.renderer === 'plane' ? 0.004 : 0.5) * k[1], 0], shape: o.renderer }]
+    : (o.recipe?.parts || []).map((p) => ({ size: p.size.map((v, i) => v * k[i]), position: p.position.map((v, i) => v * k[i]), shape: 'cube' }));
   if (!parts.length) return null;
-  const drawn = parts.map((p) => ({ center: [o.x + p.position[0] * c + p.position[2] * s, o.y + p.position[1], o.z - p.position[0] * s + p.position[2] * c].map(r3), size: p.size.map(r3), yawDeg: o.rot || 0 }));
+  const turn = (l) => [0, 1, 2].map((r) => m[r][0] * l[0] + m[r][1] * l[1] + m[r][2] * l[2]);
+  const at = (l) => { const w = turn(l); return [o.x + w[0], o.y + w[1], o.z + w[2]]; };
+  const drawn = parts.map((p) => ({ center: at(p.position).map(r3), size: p.size.map(r3), yawDeg: o.rot || 0, ...(flat ? {} : { quat: q.map((v) => Number(v.toFixed(6))) }), shape: p.shape }));
   let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (const p of parts) for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const sy of [-1, 1]) {
-    const lx = p.position[0] + (sx * p.size[0]) / 2, ly = p.position[1] + (sy * p.size[1]) / 2, lz = p.position[2] + (sz * p.size[2]) / 2;
-    const w = [o.x + lx * c + lz * s, o.y + ly, o.z - lx * s + lz * c];
+    const w = at([p.position[0] + (sx * p.size[0]) / 2, p.position[1] + (sy * p.size[1]) / 2, p.position[2] + (sz * p.size[2]) / 2]);
     for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], w[i]); max[i] = Math.max(max[i], w[i]); }
   }
   return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: o.rot || 0, parts: drawn };
+}
+
+/** The scenes of a CozyClay file: a project (scenes.scenes) or an exported scene list (scenes). */
+export function scenesOf(project) { return Array.isArray(project?.scenes) ? project.scenes : project?.scenes?.scenes || []; }
+/** The empty a record is grouped under (its topmost empty ancestor), or null: CozyClay's group node. */
+function groupNodeOf(o, byId) {
+  let top = null; const seen = new Set();
+  for (let x = byId.get(o.parent); x && !seen.has(x.id); x = byId.get(x.parent)) { seen.add(x.id); if (x.renderer === 'empty') top = x; }
+  return top;
 }
 
 function categoryOf(o, box) {
@@ -70,6 +92,9 @@ function groupObjects(items) {
   const byName = new Map(items.map((i) => [strip(i.name), i]));
   const reasons = new Map();
   const why = (a, b, r) => reasons.set(`${a}~${b}`, r);
+  // CozyClay's own group node: everything under one empty is one thing (a car of 95 parts)
+  const byNode = new Map();
+  for (const it of items) if (it.node) { const first = byNode.get(it.node.id); if (first) { union(it.id, first.id); why(it.id, first.id, `group "${it.node.name}"`); } else byNode.set(it.node.id, it); }
   for (const it of items) {
     if (!['furniture', 'small'].includes(it.category)) continue;
     const parts = strip(it.name).split(/[_\s-]+/);
@@ -101,6 +126,8 @@ function groupObjects(items) {
   }
   const groups = new Map();
   for (const it of items) { const k = find(it.id); (groups.get(k) || groups.set(k, []).get(k)).push(it); }
+  const taken = new Map();                                                 // two houses are house and house_2: an id names one piece
+  const unique = (g) => { const n = (taken.get(g.id) || 0) + 1; taken.set(g.id, n); return n === 1 ? g : { ...g, id: `${g.id}_${n}` }; };
   return [...groups.values()].map((members) => {
     // the main member: the largest footprint (the frame, the desk, the seat+back as one)
     const main = [...members].sort((x, y) => area(y.box) * y.box.size[1] - area(x.box) * x.box.size[1])[0];
@@ -117,11 +144,13 @@ function groupObjects(items) {
       const whole = members.find((m) => !PART_WORDS.test(strip(m.name).split(/[_\s-]+/)[0]) && !PART_WORDS.test(strip(m.name).split(/[_\s-]+/).slice(-1)[0]));
       return strip(whole?.name || main.name).split(/[_\s-]+/)[0];
     };
-    return { id: sharedId || legacy(),
+    const node = members.every((m) => m.node && m.node.id === members[0].node.id) ? members[0].node : null;
+    return { id: node ? strip(node.name).replace(/\s+/g, '_') : sharedId || legacy(), ...(node ? { node: node.id } : {}),
       category: cats.length === 1 ? cats[0] : main.category, members: members.map((m) => m.id), memberNames: members.map((m) => m.name), box, main: main.id };
-  });
+  }).map(unique);
 }
 function unionBox(boxes) {
+  if (!boxes.length) return { min: [-3, 0, -3], max: [3, 2.5, 3], size: [6, 2.5, 6], center: [0, 1.25, 0], yawDeg: 0, empty: true };
   const min = [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b.min[i]))), max = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b.max[i])));
   return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: boxes[0].yawDeg };
 }
@@ -181,16 +210,18 @@ function contactsOf(recipes, itemByName) {
   return out;
 }
 
-export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
+export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.env.COZYCLAY_SCENE) || 0 } = {}) {
   const project = typeof projectOrPath === 'string' ? JSON.parse(fs.readFileSync(projectOrPath, 'utf8')) : projectOrPath;
-  const scene = project.scenes?.scenes?.[sceneIndex];
-  if (!scene) throw new Error(`no scene #${sceneIndex} in this project`);
-  const items = [];
+  const scene = scenesOf(project)[sceneIndex];
+  if (!scene) throw new Error(`no scene #${sceneIndex} in this project (${scenesOf(project).length} scenes)`);
+  const items = [], byId = new Map((scene.objects || []).map((o) => [o.id, o]));
   for (const o of scene.objects || []) {
     if (o.hidden) continue;
     const box = o.renderer === 'light' ? { min: [o.x, o.y, o.z], max: [o.x, o.y, o.z], size: [0, 0, 0], center: [o.x, o.y, o.z], yawDeg: 0 } : boxOf(o);
     if (!box) continue;
-    items.push({ id: o.id, name: o.name, renderer: o.renderer, color: o.color, material: o.material || undefined, box, category: categoryOf(o, box), light: o.light || undefined });
+    items.push({ id: o.id, name: o.name, renderer: o.renderer, color: o.color, material: o.material || undefined, box, category: categoryOf(o, box), light: o.light || undefined, node: groupNodeOf(o, byId) || undefined });
+    const it = items[items.length - 1];                                  // a part of a built thing (a car's floor pan) is not the set's floor
+    if (it.node && ['floor', 'wall', 'opening'].includes(it.category)) it.category = 'furniture';
   }
   // recipes live on each character's take (the same agent run: take the one that carries the most characters)
   const recipes = [];
@@ -206,9 +237,11 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
   const closed = walls.length >= 3 && fb && wb && (Math.min(fb.max[0], wb.max[0]) - Math.max(fb.min[0], wb.min[0])) * (Math.min(fb.max[2], wb.max[2]) - Math.max(fb.min[2], wb.min[2])) >= 0.8 * fb.size[0] * fb.size[2];
   const kind = closed ? 'interior' : 'exterior';
   const walkedOn = new Set(contacts.walks.map((w) => strip(w.on || '')).filter(Boolean));
-  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox([...floor, ...walls].map((i) => i.box)), openings };
+  // the set's extent: its floor and walls, or else everything solid in it (a street, a car on a plain)
+  const shell = [...floor, ...walls].length ? [...floor, ...walls] : solid;
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox(shell.map((i) => i.box)), openings };
   return {
-    schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
+    schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, sceneIndex, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
     kind, room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),
     groups, contacts,
   };
@@ -216,7 +249,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
 
 if (process.argv[1]?.endsWith('read-scene.mjs') && process.argv[2]) {
   const t = performance.now();
-  const sheet = readCozyClayScene(process.argv[2]);
+  const sheet = readCozyClayScene(process.argv[2], { sceneIndex: Number(process.argv[3]) || 0 });
   console.error(`read in ${(performance.now() - t).toFixed(1)} ms`);
   console.log(JSON.stringify(sheet, null, 1));
 }
