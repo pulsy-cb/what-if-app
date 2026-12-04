@@ -16,9 +16,30 @@ function parquetTexture(m) {
   }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
+function wallTexture(m) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512; const g = c.getContext('2d');
+  g.fillStyle = m.color; g.fillRect(0, 0, 512, 512);
+  if (m.pattern === 'stripes') {                                           // a stripe every 0.2 m on a 1 m tile: 5 pairs
+    const w = 512 / 10; g.fillStyle = m.stripe || '#0001';
+    for (let i = 0; i < 10; i += 2) g.fillRect(i * w, 0, w, 512);
+  }
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 9000; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)'; g.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 3, 2 + rnd() * 3); }   // plaster grain
+  for (let i = 0; i < 14; i++) { const x = rnd() * 512, y = rnd() * 512, r = 60 + rnd() * 120, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(0,0,0,0.035)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); }  // soft blotches
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
 const box = (size, center, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat); m.position.set(...center); return m; };
 
+function texturedWall(w) {
+  const plain = std(w.material.color), [sx, sy, sz] = w.box.size, thin = sx <= sz ? 0 : 2, face = (thin === 0 ? (w.innerDir[0] > 0 ? 0 : 1) : (w.innerDir[1] > 0 ? 4 : 5));
+  const mats = [plain, plain, plain, plain, plain, plain];
+  if (w.material.kind === 'wallpaper' || w.material.kind === 'plaster') {
+    const tex = wallTexture(w.material); tex.repeat.set((thin === 0 ? sz : sx) / 1, sy / 1);                    // the tile is 1 m
+    mats[face] = std('#ffffff', { map: tex });
+  }
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mats); m.position.set(...w.box.center); return m;
+}
 export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
   const root = new THREE.Group(); const doors = [];
   for (const f of d.floor) {
@@ -27,13 +48,13 @@ export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
     const m = new THREE.Mesh(new THREE.BoxGeometry(...f.box.size), [side, side, top, side, side, side]); m.position.set(...f.box.center); root.add(m);
   }
   for (const w of d.walls) {
-    root.add(box(w.box.size, w.box.center, std(w.material.color)));
+    root.add(texturedWall(w));
     const b = w.baseboard, [ix, iz] = w.innerDir, len = b.range[1] - b.range[0], mid = (b.range[0] + b.range[1]) / 2;
     const size = b.along === 'z' ? [b.thicknessM, b.heightM, len] : [len, b.heightM, b.thicknessM];
     const pos = b.along === 'z' ? [b.faceCoord + ix * b.thicknessM / 2, b.heightM / 2 + w.box.min[1], mid] : [mid, b.heightM / 2 + w.box.min[1], b.faceCoord + iz * b.thicknessM / 2];
     root.add(box(size, pos, std(b.color)));
   }
-  for (const l of d.lintels) root.add(box(l.box.size, l.box.center, std(l.material.color)));
+  for (const l of d.lintels) root.add(texturedWall({ box: l.box, material: l.material, innerDir: d.walls.find((w) => l.box.center[0] === w.box.center[0] || Math.abs(l.box.center[0] - w.box.center[0]) < 0.2)?.innerDir || [-1, 0] }));
   for (const o of d.openings) {
     const [px, py, pz] = o.pos, c = o.casing, wallAlongZ = Math.abs(Math.sin(o.yawDeg * Math.PI / 180)) > 0.5;
     const inner = [-Math.sin(o.yawDeg * Math.PI / 180) * -1, 0];       // unused: casing is centred on the wall line, wider than the wall

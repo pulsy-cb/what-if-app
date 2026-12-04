@@ -16,7 +16,7 @@ export const DOOR_MODELS = {
 };
 export const DEFAULT_STYLE = {
   floor: { kind: 'parquet', color: '#b48a5a', plankM: [0.12, 0.9] },
-  wall: { kind: 'paint', color: '#d8d0c0' },
+  wall: { kind: 'wallpaper', color: '#ecd9b2', stripe: '#dfc79b', stripeM: [0.1, 0.1], pattern: 'stripes' },
   baseboard: { heightM: 0.1, thicknessM: 0.018, color: '#f2eee6' },
   casing: { widthM: 0.07, thicknessM: 0.02, color: '#f2eee6' },
   door: { asset: 'interior-door-leaf-a02f28', params: { colorway: 'chalk-white', style: 'four-panel', swing: 'closed' } },
