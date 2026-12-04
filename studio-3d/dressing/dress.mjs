@@ -1,0 +1,88 @@
+// Step 9: the dressing session. One object an agent (or the CLI) drives:
+//   pieces()                      every piece of the scene with its current placement and what is wrong with it
+//   candidates(group, {more})     the models that could stand for a piece, each really placed and measured; `more` searches further
+//   pick(group, model, {maxDeformation, why})   choose a model (and, if needed, accept more deformation, on the record)
+//   write(file)                   settle (supports, contacts, checks) and write the dressed scene
+// Everything numeric is the deterministic layers (steps 3-8); the agent only chooses among measured candidates and says why.
+//   node studio-3d/dressing/dress.mjs <project.cclayproject> [out.json] [--auto 0.45]
+import fs from 'node:fs';
+import { readCozyClayScene } from './read-scene.mjs';
+import { orientSheet } from './orient.mjs';
+import { dressRoom } from './room.mjs';
+import { loadIndex } from './polyfork-index.mjs';
+import { placeScene, placeGroup, candidatesFor, MAX_DEFORMATION } from './place.mjs';
+import { findMore } from './find.mjs';
+import { settleScene } from './settle.mjs';
+import { creditsFor } from './glb.mjs';
+
+const brief = (r) => {
+  const c = r.chosen;
+  return { piece: r.group, model: c?.model.title ?? null, modelId: c?.model.id ?? null, status: c ? c.status : 'none', deformation: c?.deformation ?? null, reasons: c?.reasons ?? [], notes: c?.notes ?? [], needsSearch: r.needsSearch };
+};
+
+export async function startDress(project, { deps = {}, style = {}, maxDeformation = MAX_DEFORMATION } = {}) {
+  const sheet = orientSheet(typeof project === 'string' ? readCozyClayScene(project) : readCozyClayScene(project));
+  const idx = loadIndex();
+  const picks = {}; const decisions = [];
+  let run = await placeScene(sheet, idx, { maxDeformation });
+  const redo = async () => { run = await placeScene(sheet, idx, { maxDeformation, picks }); };
+  const groupOf = (id) => { const g = sheet.groups.find((x) => x.id === id); if (!g) throw new Error(`no piece "${id}" (pieces: ${sheet.groups.map((x) => x.id).join(', ')})`); return g; };
+  return {
+    sheet, idx, picks, decisions,
+    pieces: () => run.map(brief),
+    async candidates(id, { more = false } = {}) {
+      const group = groupOf(id); let search = null;
+      if (more) search = await findMore(idx, group, deps);
+      const orient = sheet.orientation.groups.find((o) => o.id === id);
+      const out = [];
+      for (const m of candidatesFor(idx, id, { limit: 12, box: group.box })) {
+        const r = await placeGroup(group, orient, m, { maxDeformation: 1 });
+        out.push({ modelId: m.id, title: m.title, source: m.source || 'polyfork', deformation: r.deformation, meanScale: r.meanScale, withinLimit: r.deformation <= maxDeformation && !r.reasons.some((x) => /mean scale/.test(x)), notes: r.notes, thumbnail: m.thumbnail || null, front: m.front?.evidence });
+      }
+      return { piece: id, box: group.box.size, candidates: out.sort((a, b) => a.deformation - b.deformation), search };
+    },
+    async pick(id, model, { maxDeformation: accept, why } = {}) {
+      groupOf(id); picks[id] = accept ? { model, maxDeformation: accept, why } : model;
+      decisions.push({ piece: id, model, ...(accept ? { acceptedDeformation: accept } : {}), why: why || null });
+      await redo();
+      return brief(run.find((r) => r.group === id));
+    },
+    async write(file) {
+      const settled = await settleScene(sheet, run);
+      const dressed = {
+        schema: 'dressing.dressed-scene.v1', source: sheet.source, builtAt: new Date().toISOString(),
+        room: dressRoom(sheet, style), placements: settled.placements, supports: settled.supports, contacts: settled.contacts, issues: settled.issues,
+        credits: creditsFor(run, idx), decisions,
+        unresolved: run.filter((r) => !r.chosen || r.chosen.status !== 'ok').map((r) => ({ piece: r.group, why: r.chosen?.reasons ?? ['no candidate'] })),
+      };
+      if (file) fs.writeFileSync(file, JSON.stringify(dressed));
+      return dressed;
+    },
+  };
+}
+
+/** The tools an agent harness exposes (same shape as CozyClay's lowvis ones: name, description, run). */
+export function dressTools(session) {
+  return [
+    { name: 'dress_pieces', description: 'Every piece of the scene with its placed model, deformation, status and reasons.', run: async () => session.pieces() },
+    { name: 'dress_candidates', description: 'Candidate models for a piece, each placed and measured (deformation, scale, front evidence, thumbnail). more:true also searches the live Polyfork catalogue and Poly Pizza.', run: async ({ piece, more }) => session.candidates(piece, { more }) },
+    { name: 'dress_pick', description: 'Choose a model for a piece. maxDeformation + why accepts a larger deformation for this piece only (recorded).', run: async ({ piece, model, maxDeformation, why }) => session.pick(piece, model, { maxDeformation, why }) },
+    { name: 'dress_write', description: 'Settle supports and contacts, run the checks, write the dressed scene file.', run: async ({ file }) => { const d = await session.write(file); return { file, issues: d.issues, unresolved: d.unresolved, credits: d.credits }; } },
+  ];
+}
+
+if (process.argv[1]?.endsWith('dress.mjs') && process.argv[2]) {
+  const [project, out = 'dressed-scene.json'] = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--auto');
+  const auto = process.argv.includes('--auto') ? Number(process.argv[process.argv.indexOf('--auto') + 1]) : 0;
+  const { searchPolyforkLive, ensurePolyforkAssets } = await import('../src/polyfork-registry.mjs');
+  const { searchPolyPizza } = await import('../src/polypizza-registry.mjs'); const { fetchGlbEntry } = await import('./glb.mjs');
+  const s = await startDress(project, { deps: { search: searchPolyforkLive, ensure: ensurePolyforkAssets, searchPizza: searchPolyPizza, fetchGlb: fetchGlbEntry } });
+  for (const p of s.pieces().filter((x) => x.status !== 'ok')) {
+    const c = await s.candidates(p.piece, { more: true });
+    const best = c.candidates.find((x) => x.meanScale >= 0.75 && x.meanScale <= 1.3);
+    if (auto && best && best.deformation <= auto) await s.pick(p.piece, best.modelId, { maxDeformation: auto, why: `auto: best candidate (${(best.deformation * 100).toFixed(0)} %) under ${(auto * 100).toFixed(0)} %` });
+  }
+  const d = await s.write(out);
+  for (const p of s.pieces()) console.log(p.piece.padEnd(8), p.status.padEnd(9), String(p.model).padEnd(18), p.deformation !== null ? `${(p.deformation * 100).toFixed(0)} %` : '', p.reasons.join('; '));
+  console.log(`issues: ${d.issues.length}, unresolved: ${d.unresolved.length}, credits: ${d.credits.length} → ${out}`);
+}
