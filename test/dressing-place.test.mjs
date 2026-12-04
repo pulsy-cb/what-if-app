@@ -43,11 +43,11 @@ test('the keyboard stands on the desk top (y = 0.74) and a 7 mm thickness gap is
   assert.ok(Math.abs(p.centreError[0]) < 0.01 && Math.abs(p.centreError[1]) < 0.01);
 });
 
-test('the desk is a near miss at 12 %: refused with the reason, accepted when the limit is raised', async () => {
-  const strict = at('bureau').chosen;
+test('the desk is a near miss at 12 %: refused with the reason, accepted at the default 15 %', async () => {
+  const strict = (await placeScene(sheet, idx, { maxDeformation: 0.12 })).find((r) => r.group === 'bureau').chosen;
   assert.equal(strict.status, 'rejected');
   assert.match(strict.reasons[0], /deformation 12\.\d % over the 12 % limit/);
-  const loose = (await placeScene(sheet, idx, { maxDeformation: 0.15 })).find((r) => r.group === 'bureau').chosen;
+  const loose = at('bureau').chosen;
   assert.equal(loose.status, 'ok');
   assert.equal(loose.model.title, 'Sit-Stand Desk');
   assert.equal(loose.params.height, 0.74, 'the height knob is solved against the real build');
@@ -66,5 +66,5 @@ test('every accepted placement stands where the box stood (centre within 2 cm, b
     assert.ok(Math.abs(p.centreError[0]) <= 0.02 && Math.abs(p.centreError[1]) <= 0.02, `${r.group} ${p.centreError}`);
     assert.ok(Math.abs(p.pos[1] - g.box.min[1]) <= 0.1, r.group);
   }
-  assert.equal(MAX_DEFORMATION, 0.12);
+  assert.equal(MAX_DEFORMATION, 0.15);
 });

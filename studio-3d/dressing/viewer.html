@@ -50,9 +50,11 @@ let placed = null;
 async function loadModels(tol) {
   layers.models.clear(); document.querySelectorAll('.lab[data-m]').forEach((e) => e.remove()); for (let i = labels.length - 1; i >= 0; i--) if (labels[i].layer === 'models') labels.splice(i, 1);
   const data = await (await fetch('/placements.json?tol=' + tol)).json();
-  placed = await buildPlacements(data.placements); layers.models.add(placed.root);
+  placed = await buildPlacements(data.placements); window.__settled = data; layers.models.add(placed.root);
   for (const i of placed.info) label(i.text, i.pos, 'models').dataset.m = 1;
-  document.getElementById('placeinfo').innerHTML = placed.info.map((i) => (i.status === 'ok' ? '✔ ' : '✗ ') + i.text + (i.status === 'ok' ? '' : '<br>&nbsp;&nbsp;<small>' + (i.needsSearch ? 'aucun modèle local ne convient · ' : '') + i.reasons.join('; ') + '</small>')).join('<br>');
+  const cl = (data.contacts || []).map((c) => (c.ok ? '✔ ' : '✗ ') + (c.kind === 'sit' ? 'assise ' + c.after + ' m (voulu ' + c.target + ') ' + (c.fix === 'none' ? '' : c.fix) : 'main ' + c.side + ' ' + c.prop + ' ' + c.after + ' m (voulu ' + c.target + ')')).join('<br>');
+  const il = (data.issues || []).map((i) => '⚠ ' + i.code + ' ' + i.message).join('<br>');
+  document.getElementById('placeinfo').innerHTML = placed.info.map((i) => (i.status === 'ok' ? '✔ ' : '✗ ') + i.text + (i.status === 'ok' ? '' : '<br>&nbsp;&nbsp;<small>' + (i.needsSearch ? 'aucun modèle local ne convient · ' : '') + i.reasons.join('; ') + '</small>')).join('<br>') + '<div style="margin-top:4px;color:#9fd">' + cl + '</div>' + (il ? '<div style="color:#ffb36b">' + il + '</div>' : '<div style="color:#9d9">aucune anomalie (flotte, enfoncé, croisé, hors pièce)</div>');
 }
 const b = sheet.room.bounds, c = b.center;
 const door = sheet.room.openings[0], dc = door ? [door.wallLine, 1.0, door.center] : [c[0], 1, c[2]];
@@ -60,14 +62,14 @@ const view = { 'coin': { p: [c[0] + 4.5, 3.6, c[2] - 4.5] }, 'dessus': { p: [c[0
 const goto = (k) => { cam.position.set(...view[k].p); ctl.target.set(...(view[k].t || [c[0], 0.9, c[2]])); ctl.update(); };
 const hud = document.getElementById('hud');
 hud.innerHTML = '<b>' + sheet.source.scene + '</b> — pièce ' + b.size.map((v) => v.toFixed(2)).join(' × ') + ' m<br>' +
- Object.keys(layers).map((k) => `<label title="${k === 'opening' ? 'la porte telle que la prise CozyClay la fait (diagnostic)' : k === 'room' ? 'les boîtes brutes de CozyClay' : ''}"><input type="checkbox" data-l="${k}" ${k === 'room' || k === 'opening' || k === 'furniture' ? '' : 'checked'}> ${k}</label>`).join('') + '<div style="margin-top:4px">tolérance de déformation <select id="tol"><option value="0.12">12 % (défaut)</option><option value="0.15">15 %</option><option value="0.3">30 %</option><option value="0.5">50 %</option></select></div><div id="placeinfo" style="margin:4px 0;font-size:12px">…</div>' + '<label>porte t=<span id="tv">0.0</span> s <input id="ts" type="range" min="0" max="8" step="0.05" value="0" style="width:160px"></label>' +
+ Object.keys(layers).map((k) => `<label title="${k === 'opening' ? 'la porte telle que la prise CozyClay la fait (diagnostic)' : k === 'room' ? 'les boîtes brutes de CozyClay' : ''}"><input type="checkbox" data-l="${k}" ${k === 'room' || k === 'opening' || k === 'furniture' ? '' : 'checked'}> ${k}</label>`).join('') + '<div style="margin-top:4px">tolérance de déformation <select id="tol"><option value="0.15">15 % (défaut)</option><option value="0.12">12 %</option><option value="0.3">30 %</option><option value="0.5">50 %</option></select></div><div id="placeinfo" style="margin:4px 0;font-size:12px">…</div>' + '<label>porte t=<span id="tv">0.0</span> s <input id="ts" type="range" min="0" max="8" step="0.05" value="0" style="width:160px"></label>' +
  '<div id="views">' + Object.keys(view).map((k) => `<button data-v="${k}">${k}</button>`).join('') + '</div>' +
  (sheet.orientation.warnings.length ? '<div style="margin-top:6px;color:#ffb36b">' + sheet.orientation.warnings.map((w) => '⚠ ' + w.code + ' — ' + (w.opening || w.group)).join('<br>') + '</div>' : '') + '<div style="margin-top:6px;color:#9ab">flèche verte/jaune/orange = devant (confiance haute/moyenne/basse) · vert = meubles · jaune = petits objets · orange = ouverture · rouge = charnière · bleu = assise · rose = mains · vert clair = marche</div>';
 hud.addEventListener('change', (e) => { if (e.target.dataset.l) layers[e.target.dataset.l].visible = e.target.checked; });
 hud.addEventListener('change', (e) => { if (e.target.id === 'tol') loadModels(e.target.value); });
 hud.addEventListener('input', (e) => { if (e.target.id === 'ts') { built.setTime(+e.target.value); document.getElementById('tv').textContent = (+e.target.value).toFixed(1); } });
 hud.addEventListener('click', (e) => { if (e.target.dataset.v) goto(e.target.dataset.v); });
-const q = new URLSearchParams(location.search); await loadModels(q.get('tol') || 0.12); if (q.get('tol')) document.getElementById('tol').value = q.get('tol'); goto(q.get('view') || 'coin');
+const q = new URLSearchParams(location.search); await loadModels(q.get('tol') || 0.15); if (q.get('tol')) document.getElementById('tol').value = q.get('tol'); goto(q.get('view') || 'coin');
 if (q.get('t')) { built.setTime(+q.get('t')); document.getElementById('ts').value = q.get('t'); document.getElementById('tv').textContent = (+q.get('t')).toFixed(1); }
 for (const k of (q.get('hide') || '').split(',').filter(Boolean)) { layers[k].visible = false; const cb = hud.querySelector(`[data-l="${k}"]`); if (cb) cb.checked = false; }
 const v = new THREE.Vector3();

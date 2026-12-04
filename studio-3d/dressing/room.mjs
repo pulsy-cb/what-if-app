@@ -22,6 +22,8 @@ export const DEFAULT_STYLE = {
   door: { asset: 'interior-door-leaf-a02f28', params: { colorway: 'chalk-white', style: 'four-panel', swing: 'closed' } },
 };
 
+const levelBox = (b) => { const t = b.size[1], min = [b.min[0], -t, b.min[2]], max = [b.max[0], 0, b.max[2]]; return { ...b, min, max, center: [b.center[0], -t / 2, b.center[2]] }; };
+
 function placeDoor(op, style, interior) {
   const model = DOOR_MODELS[style.door.asset];
   const warnings = [];
@@ -66,7 +68,8 @@ export function dressRoom(sheet, styleOverride = {}) {
   }
   return {
     schema: 'dressing.dressed-room.v1', style, bounds: sheet.room.bounds,
-    floor: sheet.room.floor.map((f) => ({ id: f.id, box: f.box, material: style.floor })),
+    // the walking level is y = 0 (the takes' feet, the seat and desk heights); CozyClay draws its floor slab above it, so the slab goes below
+    floor: sheet.room.floor.map((f) => ({ id: f.id, box: levelBox(f.box), material: style.floor })),
     walls,
     lintels: sheet.room.openings.filter((o) => o.lintelBox).map((o) => ({ id: o.lintel, opening: o.id, box: o.lintelBox, material: style.wall })),
     openings, warnings,

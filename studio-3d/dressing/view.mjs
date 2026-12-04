@@ -10,6 +10,7 @@ import { readCozyClayScene } from './read-scene.mjs';
 import { orientSheet } from './orient.mjs';
 import { dressRoom } from './room.mjs';
 import { placeScene } from './place.mjs';
+import { settleScene } from './settle.mjs';
 import { loadIndex } from './polyfork-index.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +31,8 @@ http.createServer((req, res) => {
   if (/^\/polyfork\/[a-z0-9-]+\.mjs$/.test(url) && fs.existsSync(path.join(POLYFORK, url.slice(10)))) { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(POLYFORK, url.slice(10)))); }
   if (url === '/placements.json') {
     const tol = Math.min(1, Math.max(0.05, Number(new URL(req.url, 'http://x').searchParams.get('tol')) || 0.12));
-    placeScene(orientSheet(readCozyClayScene(project)), loadIndex(), { maxDeformation: tol }).then((r) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ tol, placements: r })); }).catch((e) => { res.writeHead(500); res.end(String(e.message)); });
+    const sheet = orientSheet(readCozyClayScene(project));
+    placeScene(sheet, loadIndex(), { maxDeformation: tol }).then((run) => settleScene(sheet, run)).then((s) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ tol, ...s })); }).catch((e) => { res.writeHead(500); res.end(String(e.message)); });
     return;
   }
   if (url === '/dressed.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(here, 'dressed.js'))); }

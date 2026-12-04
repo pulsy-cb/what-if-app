@@ -8,6 +8,7 @@ const [door] = dressed.openings;
 
 test('floor and walls keep CozyClay\'s exact boxes and get materials and baseboards on the inner face', () => {
   assert.equal(dressed.floor[0].material.kind, 'parquet');
+  assert.equal(dressed.floor[0].box.max[1], 0, 'the walking level is y = 0: the slab sits below it');
   assert.equal(dressed.walls.length, 4);
   const left = dressed.walls.find((w) => w.id === 'mur_gauche');
   assert.deepEqual(left.innerDir, [1, 0]);

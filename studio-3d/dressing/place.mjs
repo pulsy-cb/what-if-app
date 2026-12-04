@@ -13,11 +13,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 
 const POLYFORK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../polyfork');
-export const MAX_DEFORMATION = 0.12, MIN_SCALE = 0.75, MAX_SCALE = 1.3;
+export const MAX_DEFORMATION = 0.15, MIN_SCALE = 0.75, MAX_SCALE = 1.3;
 const ABS_OK_M = 0.02;                                                   // an axis off by less than 2 cm is a match (a keyboard 7 mm too thick is not a 27 % deformation)
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const sizeOf = (g) => { g.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g); return { size: b.getSize(new THREE.Vector3()).toArray(), min: b.min.toArray(), max: b.max.toArray() }; };
 const headingOf = ([x, z]) => Math.round((Math.atan2(x, z) * 180) / Math.PI + 360) % 360;
+
+/** The placed model as a THREE group in world coordinates (what the viewer and the settling measure). */
+export async function buildPlaced(p) {
+  const create = await factory(p.model.id); const holder = new THREE.Group(); holder.add(create(p.params));
+  holder.scale.set(...p.scale); holder.rotation.y = (p.yawDeg * Math.PI) / 180; holder.position.set(...p.pos); holder.updateMatrixWorld(true); return holder;
+}
 
 // What the scene calls things -> what to look for. Each entry is a list of alternatives; a model's title must contain
 // every word of at least one alternative (the index is English; the scene may be French).
