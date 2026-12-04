@@ -18,6 +18,30 @@ const r4 = (v) => Math.round(v * 10000) / 10000;
 
 export function takesOf(sceneDoc) { return sceneDoc.stage.characters.filter((c) => c.motionTake).map((c) => ({ id: c.id, take: c.motionTake, placement: { x: c.x ?? 0, y: c.y ?? 0, z: c.z ?? 0, rotDeg: c.rot ?? 0, scale: c.scale ?? 1 } })); }
 
+/**
+ * Where some of the CozyClay rig's bones are in the world, every frame (forward kinematics from the take's hips position and
+ * local rotations, bone offsets from the rig in cm at the take's scale): name → [{ pos: [x,y,z], q: [x,y,z,w] }] with q the
+ * bone's turn from its rest pose (world-aligned, what a VRM normalized bone's world rotation is).
+ */
+export function bonesWorld(take, names) {
+  const raw = take.spec.raw, N = raw.frames, B = raw.bones.length, k = 0.01;
+  const rig = JSON.parse(fs.readFileSync(path.join(CC, 'src/motion3/rigs/x-bot-tpose.json'), 'utf8'));
+  const idx = Object.fromEntries(rig.bones.map((b, i) => [b.name, i])), parent = rig.bones.map((b) => b.parent);
+  const restInv = rig.bones.map((b) => new THREE.Quaternion(...b.worldQuat).invert());
+  const off = rig.bones.map((b) => new THREE.Vector3(...b.localPos).multiplyScalar(k));
+  const rot = f32(raw.rot), hips = f32(raw.hips), out = Object.fromEntries(names.map((n) => [n, []]));
+  const W = new Array(B), P = new Array(B);
+  for (let f = 0; f < N; f++) {
+    for (let b = 0; b < B; b++) {
+      const l = Q(rot, (f * B + b) * 4);
+      if (parent[b] < 0) { W[b] = l; P[b] = new THREE.Vector3(hips[f * 3], hips[f * 3 + 1], hips[f * 3 + 2]); }
+      else { W[b] = W[parent[b]].clone().multiply(l); P[b] = P[parent[b]].clone().add(off[b].clone().applyQuaternion(W[parent[b]])); }
+    }
+    for (const n of names) { const b = idx[n], q = W[b].clone().multiply(restInv[b]); out[n].push({ pos: P[b].toArray(), q: q.toArray() }); }
+  }
+  return out;
+}
+
 /** @returns {{fps, frames, bones: {vrmBone: number[][4] per frame}, hipsY: number[], root: [x,z][], yaw0Deg}} */
 export function retargetTake(take) {
   const raw = take.spec.raw, fps = raw.fps, N = raw.frames, B = raw.bones.length;

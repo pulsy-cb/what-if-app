@@ -97,20 +97,22 @@ export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
     else { root.add(box([cw, c.openingHeight, th], [px - half, py + c.openingHeight / 2, pz], mat)); root.add(box([cw, c.openingHeight, th], [px + half, py + c.openingHeight / 2, pz], mat)); root.add(box([c.openingWidth + 2 * cw, cw, th], [px, py + c.openingHeight + cw / 2, pz], mat)); }
     const mod = await import(`${polyforkBase}/${o.asset.id}.mjs`);
     const g = mod.createAsset(o.asset.params); g.position.set(px, py, pz); g.rotation.y = o.yawDeg * Math.PI / 180; root.add(g);
-    doors.push({ g, leaf: g.getObjectByName(o.hinge.part), hinge: o.hinge });
+    doors.push({ g, id: o.id, leaf: g.getObjectByName(o.hinge.part), hinge: o.hinge });
   }
   const setTime = (t) => { for (const { leaf, hinge } of doors) { if (!leaf) continue; const k = hinge.atSec == null ? 0 : Math.min(1, Math.max(0, (t - hinge.atSec) / hinge.overSec)); leaf.rotation[hinge.axis] = THREE.MathUtils.degToRad(hinge.restDeg + (hinge.openDeg - hinge.restDeg) * (1 - Math.pow(1 - k, 3))); } };
+  // a hinge the take compiled: its swing in degrees per frame, turned the way this door opens
+  const setFrame = (f, tracks = {}) => { for (const { leaf, hinge, id } of doors) { const a = tracks[id]; if (!leaf || !a) continue; const dir = Math.sign(hinge.openDeg - hinge.restDeg) || 1; leaf.rotation[hinge.axis] = THREE.MathUtils.degToRad(hinge.restDeg + dir * a[Math.max(0, Math.min(f, a.length - 1))]); } };
   setTime(0);
-  return { root, setTime };
+  return { root, setTime, setFrame };
 }
 
 /** Step 6: the placed models. A refused placement is drawn translucent red so its fit can still be judged. */
 export async function buildPlacements(placements, polyforkBase = '/polyfork', { showRejected = false } = {}) {
   const root = new THREE.Group(); const info = [];
   for (const r of placements) {
-    if (r.fallback && !showRejected) { root.add(buildShape(r.fallback)); info.push({ group: r.group, status: 'cozyclay-shape', text: `${r.group} → forme CozyClay`, pos: [...r.fallback.parts[0].center], reasons: r.chosen?.reasons || [], needsSearch: r.needsSearch }); continue; }
+    if (r.fallback && !showRejected) { const shape = buildShape(r.fallback); shape.userData.group = r.group; root.add(shape); info.push({ group: r.group, status: 'cozyclay-shape', text: `${r.group} → forme CozyClay`, pos: [...r.fallback.parts[0].center], reasons: r.chosen?.reasons || [], needsSearch: r.needsSearch }); continue; }
     const p = r.chosen; if (!p) continue;
-    const holder = new THREE.Group();
+    const holder = new THREE.Group(); holder.userData.group = r.group;
     if (p.model.id.startsWith('pp:')) {                                   // a Poly Pizza model: the file, scaled to metres by the unit placement chose
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
       const gltf = await new GLTFLoader().loadAsync(`/polypizza/${p.model.id.slice(3)}.glb`);

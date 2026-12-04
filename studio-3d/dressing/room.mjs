@@ -43,7 +43,7 @@ function placeDoor(op, style, interior) {
   if (take && Math.abs(take.deg) > Math.abs(model.openRangeDeg[1])) warnings.push({ code: 'DOOR_ANGLE_CLAMPED', opening: op.id, message: `the take opens ${take.deg}°, the model's range is ${model.openRangeDeg[1]}°` });
   if (take?.swing?.side === 'outside') warnings.push({ code: 'DOOR_FLIPPED_INWARD', opening: op.id, message: `the take swings "${op.id}" outward with its hinge on ${take.pivot[2] > op.center ? '+' : '-'}${along === 2 ? 'z' : 'x'}; dressed so it opens into the room, hinge on ${hingeSide}. The door track is regenerated from the hinge, not copied from the take.` });
   return {
-    id: op.id, kind: 'door', asset: { id: style.door.asset, params: { ...style.door.params, width: r3(width) } },
+    id: op.id, kind: 'door', leaf: op.leaf, asset: { id: style.door.asset, params: { ...style.door.params, width: r3(width) } },
     pos: pos.map(r3), yawDeg, swing: 'inward', hingeSide, hingePivot: [r3(hingeEdge[0]), r3(op.sill + op.height / 2), r3(hingeEdge[1])],
     hinge: { part: model.part, axis: 'y', restDeg: 0, openDeg, atSec: take?.atSec ?? null, overSec: take?.over != null ? take.over / 24 : 0.35, ease: 'out' },
     casing: { widthM: style.casing.widthM, thicknessM: style.casing.thicknessM, color: style.casing.color, openingWidth: op.width, openingHeight: op.height },

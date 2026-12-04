@@ -11,7 +11,7 @@ import { buildPlaced } from './place.mjs';
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const ray = new THREE.Raycaster(); const DOWN = new THREE.Vector3(0, -1, 0);
-const SEAT_TOL_M = 0.01, HANDS_TOL_M = 0.015, SEAT_SCALE = [0.85, 1.15], GAP_TOL_M = 0.012, OVERLAP_M = 0.03;
+const SEAT_TOL_M = 0.01, HANDS_TOL_M = 0.015, SEAT_SCALE = [0.85, 1.15], GAP_TOL_M = 0.012, OVERLAP_M = 0.03, GROUND_SNAP_M = 0.15;
 
 const worldBox = (holder) => { holder.updateMatrixWorld(true); return new THREE.Box3().setFromObject(holder); };
 function heightsIn(holder, [x0, x1], [z0, z1], n = 5) {
@@ -86,12 +86,21 @@ export async function settleScene(sheet, run, { index = null } = {}) {
     report.contacts.push({ kind: 'hand', who: h.who, side: h.side, prop: h.prop, group: g.id, target: h.surfaceTopY, after: r3(top), delta: r3(top - h.surfaceTopY), ok: Math.abs(top - h.surfaceTopY) <= HANDS_TOL_M, fix: Math.abs(top - h.surfaceTopY) <= HANDS_TOL_M ? 'none' : 'reported: the retarget corrects the hand height' });
   }
 
-  // checks
-  const boxes = Object.fromEntries(Object.keys(placements).map((id) => [id, worldBox(holders[id])]));
-  const inner = sheet.room.floor[0]?.box;
   // the ground under a free-standing piece: y = 0 in a room (its slab goes below), the slab's top outside (a kerb, a lawn)
   const slabs = sheet.room.floor.filter((f) => sheet.kind !== 'interior' || f.walkedOn).map((f) => f.box);
   const groundAt = (x, z) => slabs.reduce((t, s) => (x >= s.min[0] && x <= s.max[0] && z >= s.min[2] && z <= s.max[2] ? Math.max(t, s.max[1]) : t), 0);
+
+  // a piece standing on nothing a little above the ground was drawn as a shell without what touches the ground (a car's box
+  // without wheels at 0.1 m): the real model has it, so it goes down onto the ground. A larger gap is reported, not hidden.
+  for (const id of Object.keys(placements)) {
+    if (supports.has(id)) continue;
+    const b = worldBox(holders[id]), ground = groundAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2), gap = b.min.y - ground;
+    if (gap > GAP_TOL_M && gap <= GROUND_SNAP_M) { move(id, -gap); report.supports.push({ group: id, on: 'ground', surfaceY: r3(ground), boxBaseY: byId[id].box.min[1], gapBefore: r3(gap), moved: true }); }
+  }
+
+  // checks
+  const boxes = Object.fromEntries(Object.keys(placements).map((id) => [id, worldBox(holders[id])]));
+  const inner = sheet.room.floor[0]?.box;
   for (const id of Object.keys(placements)) {
     const b = boxes[id], host = supports.get(id), base = host ? (heightsIn(holders[host], [b.min.x, b.max.x], [b.min.z, b.max.z]).slice(-1)[0] ?? 0) : groundAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
     if (b.min.y - base > GAP_TOL_M) report.issues.push({ code: 'FLOATING', group: id, message: `${id} floats ${r3(b.min.y - base)} m above ${host || 'the floor'}` });
