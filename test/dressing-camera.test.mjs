@@ -51,3 +51,20 @@ test('keyed moves match CozyClay: subject-centred orbit, eases, lens in millimet
   const ours = shotCamera(shot, { fps, film, aimAt, subjectAt: (f) => subjectTrack[f] });
   for (let f = 0; f < 200; f += 3) same(ours.frames[f], move.cameraMoveAt(keys, (at) => subjectTrack[at], f, filmback), `keys f${f}`);
 });
+
+test('the body is held in the picture as CozyClay holds it (follow: turn and back away; following rail: turn only)', { skip: !has && 'no CozyClay checkout' }, () => {
+  // a walker who crouches to the floor, then raises both arms high, then lies down along the path
+  const body = (f) => {
+    const c = walker(f), low = f > 60 && f < 110 ? 0.9 : 0, up = f > 130 && f < 170 ? 0.8 : 0, lie = f > 180;
+    const pts = [[0, 0.05, 0], [0, 0.95 - low * 0.5, 0], [0, 1.45 - low, 0], [0, 1.7 - low + up * 0.6, 0], [0.4, 1.3 - low + up * 1.2, 0.1], [-0.4, 1.3 - low + up * 1.2, -0.1], [0.15, 0.05, 0.3], [-0.15, 0.05, -0.2]];
+    return pts.map(([x, y, z]) => (lie ? [c.x + y, 0.2 + x * 0.2, c.z + z] : [c.x + x, y, c.z + z]));
+  };
+  const shots = [SHOTS[3], { ...SHOTS[3], id: 'close', camera: { mode: 'follow', followCam: { distance: 1.4, height: 1.2 } } }, SHOTS[2]];
+  for (const shot of shots) {
+    const theirs = dir.buildShotCameraTracks({ shots: [shot], subjectTrack, fps, filmback, fovDeg: 45, aimAt: (id, f) => aimAt(id, f), yawDegOf: () => 0, bodyAt: body });
+    const ours = shotCamera(shot, { fps, film, fovDeg: 45, aimAt, subjectAt: (f) => subjectTrack[f], yawDeg: 0, bodyAt: body });
+    let compared = 0;
+    for (let f = shot.startFrame; f <= shot.endFrame; f++) { if (!theirs[f]) continue; same(ours.frames[f - shot.startFrame], theirs[f], `hold ${shot.id} f${f}`); compared++; }
+    assert.ok(compared >= 100, `${shot.id}: ${compared}`);
+  }
+});

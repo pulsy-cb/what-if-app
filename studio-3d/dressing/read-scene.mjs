@@ -239,7 +239,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.e
   const walkedOn = new Set(contacts.walks.map((w) => strip(w.on || '')).filter(Boolean));
   // the set's extent: its floor and walls, or else everything solid in it (a street, a car on a plain)
   const shell = [...floor, ...walls].length ? [...floor, ...walls] : solid;
-  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox(shell.map((i) => i.box)), openings };
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)), ...(f.color ? { color: f.color } : {}) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox(shell.map((i) => i.box)), openings };
   return {
     schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, sceneIndex, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
     kind, room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),

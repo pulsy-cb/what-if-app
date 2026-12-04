@@ -31,9 +31,47 @@ const TABLE = [
   [/\b(beton|concrete|pierre|stone|brique|brick|marche|escalier|stairs)\b/, { kind: 'concrete', color: '#9a978f', roughness: 0.95 }],
 ];
 
-/** The material of a surface or a piece; `fallbackColor` (the CozyClay colour) when the name says nothing. */
+// a screen glows with its own picture; its frame, foot or shell is the device's plastic
+const SCREEN = /\b(ecran|screen|moniteur|monitor|tele|tv|television|display|smartphone|tablette|tablet)\b/;
+const DEVICE_PART = /\b(cadre|frame|pied|stand|support|coque|socle|base|dos|back|bord|bezel|housing)\b/;
+const CLAY = new Set(['#c2c6c8', '#b9b3a8', '#c0c0c0', '#cccccc']);           // CozyClay's untouched clay: says nothing
+
+/** hue (°), saturation, lightness of a #rrggbb colour */
+export function hslOf(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < 1e-6) return { h: 0, s: 0, l };
+  const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s: d / (1 - Math.abs(2 * l - 1)), l };
+}
+/** what a ground of this colour most likely is: green → grass, dark grey → asphalt, light grey → paving, pale yellow → sand, brown → dirt */
+export function groundKindOfColour(hex) {
+  const { h, s, l } = hslOf(hex);
+  if (s < 0.12) return l < 0.42 ? 'asphalt' : 'paving';
+  if (h >= 65 && h <= 170) return 'grass';
+  if (h >= 180 && h <= 250 && s > 0.3) return 'water';
+  if (h >= 30 && h < 65) return l > 0.55 ? 'sand' : 'dirt';
+  if (h < 30 || h > 330) return l < 0.5 ? 'dirt' : 'sand';
+  return 'paving';
+}
+/** two colours that say different things: far apart in hue (both coloured), or one much lighter than the other */
+function contradicts(a, b) {
+  const x = hslOf(a), y = hslOf(b), dh = Math.min(Math.abs(x.h - y.h), 360 - Math.abs(x.h - y.h));
+  return (x.s > 0.15 && y.s > 0.15 && dh > 45) || Math.abs(x.l - y.l) > 0.3 || (x.s > 0.2) !== (y.s > 0.2) && Math.abs(x.s - y.s) > 0.25;
+}
+
+/**
+ * The material of a surface or a piece. The name says what it is made of; the colour CozyClay gave it (`fallbackColor`)
+ * wins over the material's usual colour when they disagree (a "terrain" painted green is grass-green, whatever its texture),
+ * and when the name says nothing a ground reads its kind from that colour.
+ */
 export function materialFor(name, { fallbackColor = '#b9b3a8', floor = false } = {}) {
-  const n = strip(name);
-  for (const [re, m] of TABLE) if (re.test(n)) return { ...m, from: `name "${re.exec(n)[0]}"` };
+  const n = strip(name), authored = /^#[0-9a-f]{6}$/i.test(fallbackColor || '') && !CLAY.has(fallbackColor.toLowerCase()) ? fallbackColor.toLowerCase() : null;
+  if (SCREEN.test(n)) return DEVICE_PART.test(n) ? { kind: 'plain', color: authored ?? '#1c1c20', roughness: 0.5, from: `name "${SCREEN.exec(n)[0]}" (its frame)` }
+    : { kind: 'screen', color: authored ?? '#8cc8ff', roughness: 0.25, emissive: authored ?? '#8cc8ff', glow: 1.6, from: `name "${SCREEN.exec(n)[0]}"` };
+  for (const [re, m] of TABLE) if (re.test(n)) {
+    if (authored && m.kind !== 'lamp' && m.kind !== 'glass' && contradicts(authored, m.color)) return { ...m, color: authored, from: `name "${re.exec(n)[0]}", CozyClay colour` };
+    return { ...m, from: `name "${re.exec(n)[0]}"` };
+  }
+  if (floor && authored) { const kind = groundKindOfColour(authored); return { kind, color: authored, roughness: kind === 'water' ? 0.1 : 0.95, ...(kind === 'water' ? { opacity: 0.85 } : {}), from: `CozyClay colour (${kind})` }; }
   return floor ? { kind: 'parquet', color: '#b48a5a', roughness: 0.6, plankM: [0.12, 0.9], from: 'default floor' } : { kind: 'plain', color: fallbackColor, roughness: 0.85, from: 'CozyClay colour' };
 }

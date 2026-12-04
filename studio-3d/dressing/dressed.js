@@ -52,7 +52,7 @@ function surfaceTexture(m) {
 /** A standard material for a materials.mjs entry, its texture tiled to `span` metres (two face extents). */
 function surfaceMaterial(m, span = [1, 1]) {
   if (m.kind === 'parquet') { const tex = parquetTexture(m); tex.repeat.set(span[0] / (m.plankM?.[1] ?? 0.9), span[1] / ((m.plankM?.[0] ?? 0.12) * 8)); return std('#ffffff', { map: tex, roughness: m.roughness ?? 0.6 }); }
-  const extra = { roughness: m.roughness ?? 0.85, metalness: m.metalness ?? 0, ...(m.opacity != null && m.opacity < 1 ? { transparent: true, opacity: m.opacity } : {}), ...(m.emissive ? { emissive: m.emissive, emissiveIntensity: 0.8 } : {}) };
+  const extra = { roughness: m.roughness ?? 0.85, metalness: m.metalness ?? 0, ...(m.opacity != null && m.opacity < 1 ? { transparent: true, opacity: m.opacity } : {}), ...(m.emissive ? { emissive: m.emissive, emissiveIntensity: m.glow ?? 0.8 } : {}) };
   if (!TILE_M[m.kind]) return std(m.color, extra);
   const tex = surfaceTexture(m); tex.repeat.set(Math.max(1, span[0] / TILE_M[m.kind]), Math.max(1, span[1] / TILE_M[m.kind]));
   return std('#ffffff', { map: tex, ...extra });
@@ -202,6 +202,24 @@ export async function applyStageLook(scene, renderer, look, lamps = [], bounds =
     l.userData.lamp = p.id; add(l);
   }
   return added;
+}
+
+/**
+ * A lamp inside something makes it glow (a bulb in its shade, a light in a sign): the mesh whose box holds the lamp, the
+ * smallest one, takes the lamp's colour as its own light. A model's screen (a mesh or material named so) glows too.
+ */
+export function lightSources(roots, lamps = []) {
+  const meshes = []; for (const r of roots) r.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) meshes.push(o); });
+  const glow = (mesh, color, k) => { mesh.material = mesh.material.clone(); mesh.material.emissive = new THREE.Color(color); mesh.material.emissiveIntensity = k; };
+  for (const l of lamps) {
+    if (l.type === 'directional') continue;
+    const p = new THREE.Vector3(...l.pos), holders = meshes.map((m) => ({ m, b: new THREE.Box3().setFromObject(m).expandByScalar(0.03) })).filter((x) => x.b.containsPoint(p));
+    const vol = (b) => { const s = b.getSize(new THREE.Vector3()); return s.x * s.y * s.z; };
+    const best = holders.sort((x, y) => vol(x.b) - vol(y.b))[0];
+    if (best && vol(best.b) < 1) glow(best.m, l.color, 1.2);
+  }
+  const SCREEN = /screen|display|monitor|ecran|lcd/i;
+  for (const m of meshes) if (!m.material.emissive?.getHex() && (SCREEN.test(m.name) || SCREEN.test(m.material.name || ''))) glow(m, '#9fd0ff', 1.2);
 }
 
 /** Everything drawn casts and takes shadows (only the key and the lamps that ask for it cast). */

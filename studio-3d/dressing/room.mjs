@@ -110,7 +110,7 @@ export function dressRoom(sheet, styleOverride = {}) {
     // an interior's slab is drawn above the walking level: it goes below y = 0. A street keeps its heights (a kerb is
     // 15 cm, the takes walk on the pavement's top); a slab someone walks "on" keeps its top everywhere.
     floor: sheet.room.floor.map((f) => {
-      const material = sheet.kind === 'interior' && !styleOverride.floor ? (materialFor(f.id).kind === 'parquet' ? style.floor : materialFor(f.id, { floor: true })) : materialFor(f.id, { floor: true });
+      const material = sheet.kind === 'interior' && !styleOverride.floor ? (materialFor(f.id).kind === 'parquet' ? style.floor : materialFor(f.id, { floor: true, fallbackColor: f.color })) : materialFor(f.id, { floor: true, fallbackColor: f.color });
       return { id: f.id, box: sheet.kind === 'interior' && !f.walkedOn ? levelBox(f.box) : f.box, material };
     }),
     walls,

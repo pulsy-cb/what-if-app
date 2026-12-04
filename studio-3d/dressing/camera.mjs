@@ -182,7 +182,7 @@ const norm = (v) => { const l = Math.hypot(v.x, v.z) || 1; return { x: v.x / l, 
  * aimAt(id, f) → a cast member's aim point {x,y,z} (chest); subjectAt(f) → the shot subjects' centre {x,y,z} or null;
  * yawDeg → the heading of the shot's first subject (where a follow camera starts behind).
  */
-export function shotCamera(shot, { fps = 24, film = {}, aimAt, subjectAt, fovDeg = 45, yawDeg = 0 }) {
+export function shotCamera(shot, { fps = 24, film = {}, aimAt, subjectAt, fovDeg = 45, yawDeg = 0, bodyAt = null }) {
   const cam = shot.camera || {}, mode = ['keys', 'follow', 'rail'].includes(cam.mode) ? cam.mode : 'keys', notes = [];
   const from = shot.startFrame, to = shot.endFrame, n = to - from + 1, keys = [...(shot.cameraKeys || [])].sort((a, b) => a.frame - b.frame);
   const ground = (f) => subjectAt(f) || { x: 0, z: 0 };
@@ -198,8 +198,10 @@ export function shotCamera(shot, { fps = 24, film = {}, aimAt, subjectAt, fovDeg
   const subject = Array.from({ length: n }, (_, i) => subjectAt(from + i));
   if (mode === 'follow') {
     if (subject.some((q) => !q)) { notes.push('follow camera without a subject: its keys hold'); return { frames, notes }; }
-    notes.push('follow camera: the framing that keeps the whole body in the picture (CozyClay holdBody) is not applied');
-    followTrack(subject, fps, p).forEach((smp, i) => { frames[i] = { ...smp, fovDeg: frames[i]?.fovDeg ?? fovDeg }; });
+    // the body held in the picture (its joints, posed): the camera turns and, if it must, backs away
+    const held = bodyAt ? holdBody(followTrack(subject, fps, p), frames.map((_, i) => bodyAt(from + i)), { fovDeg, aspect: film.aspect, dolly: true, fps }) : followTrack(subject, fps, p);
+    if (!bodyAt) notes.push('follow camera: no posed body to hold in the picture');
+    held.forEach((smp, i) => { frames[i] = { ...smp, fovDeg: frames[i]?.fovDeg ?? fovDeg }; });
     return { frames, notes };
   }
   if (mode !== 'rail') return { frames, notes };
@@ -217,8 +219,10 @@ export function shotCamera(shot, { fps = 24, film = {}, aimAt, subjectAt, fovDeg
   const lone = !aim && part.some((q) => !q);
   const track = aim ? railTrack(aim, fps, rail, { ...p, aimPerFrame: true, distanceInfluence: 0, pitchOffsetDeg: 0 })
     : railTrack(lone ? part.map(() => ({ ...rail.pts[0] })) : part, fps, rail, { ...p, distanceInfluence: lone ? 0 : 0.35 });
-  if (!aim && follows) notes.push('rail camera following its subject: the framing that keeps the whole body in the picture (CozyClay holdBody) is not applied');
-  track.forEach((smp, i) => { frames[a + i] = { ...withHead(smp, cam.head, cam.craneHeight, smp.s / rail.length), fovDeg: lensDeg ?? frames[a + i]?.fovDeg ?? fovDeg, ...(cam.rollDeg ? { rollDeg: cam.rollDeg } : {}) }; });
+  // the lens and roll, then (a rail that follows its subject without an aim) the body held in the picture by turning only, then the hand angle
+  let framed = track.map((smp) => ({ ...smp, ...(lensDeg ? { fovDeg: lensDeg } : {}), ...(cam.rollDeg ? { rollDeg: cam.rollDeg } : {}) }));
+  if (!aim && follows && bodyAt) framed = holdBody(framed, framed.map((_, i) => bodyAt(from + a + i)), { fovDeg, aspect: film.aspect, dolly: false, fps });
+  framed.forEach((smp, i) => { frames[a + i] = { ...withHead(smp, cam.head, cam.craneHeight, smp.s / rail.length), fovDeg: lensDeg ?? frames[a + i]?.fovDeg ?? fovDeg, ...(cam.rollDeg ? { rollDeg: cam.rollDeg } : {}) }; });
   return { frames, notes };
 }
 
@@ -226,4 +230,96 @@ export function shotCamera(shot, { fps = 24, film = {}, aimAt, subjectAt, fovDeg
 export function chestOf(take, f) {
   const i = clamp(Math.round(f), 0, take.frames - 1);
   return { x: take.root[i][0], y: take.hipsY[i] + HIPS_TO_CHEST * (take.bodyScale ?? 1), z: take.root[i][1] };
+}
+
+// ── keeping the body in the picture (CozyClay's holdBody, our own implementation) ──────────────────────────────────
+// A follow or a following rail aims at one point of the subject (its chest), so a stride, a crouch, a seat or a raised
+// arm can leave the frame. Each frame is looked at with the body as posed (its joints): the camera turns (pan, tilt) only
+// as far as the joints need to be inside 92 % of the half frame, and — where it may move (a follow) and the body is too big
+// for the lens at that distance — backs away from the body along the floor. The corrections are eased over ±0.4 s (the
+// largest nearby need, then averaged, so the camera glides out and back), each frame that can hold its joints is then
+// made to, and a frame that cannot takes the mean turn of the frames around it.
+const HOLD = { margin: 0.92, step: 0.04, maxSteps: 80, aimIter: 12, restIter: 60, near: 0.05, pitchLimit: 1.5 };
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** the joints' box in normalised picture coordinates for a camera { pos, yaw, pitch }, or null when one is behind it */
+export function pictureBox(cam, pts, lens) {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const fw = [-sy * cp, sp, -cy * cp], rt = [cy, 0, -sy], up = [rt[1] * fw[2] - rt[2] * fw[1], rt[2] * fw[0] - rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y, z] of pts) {
+    const d = [x - cam.pos.x, y - cam.pos.y, z - cam.pos.z], depth = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+    if (depth <= HOLD.near) return null;
+    const u = (d[0] * rt[0] + d[1] * rt[1] + d[2] * rt[2]) / (depth * lens.tanV * lens.aspect), v = (d[0] * up[0] + d[1] * up[1] + d[2] * up[2]) / (depth * lens.tanV);
+    x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v);
+  }
+  return { x0, x1, y0, y1 };
+}
+const inside = (b, m) => !!b && b.x0 >= -m && b.x1 <= m && b.y0 >= -m && b.y1 <= m;
+/** how far [lo, hi] must slide to fit in [-m, m] (its middle when it is wider than that) */
+const slide = (lo, hi, m) => (hi - lo > 2 * m ? (lo + hi) / 2 : hi > m ? hi - m : lo < -m ? lo + m : 0);
+function turnToFit(cam, pts, lens, m, iters) {
+  let c = cam;
+  for (let i = 0; i < iters; i++) {
+    const b = pictureBox(c, pts, lens); if (!b) return c;
+    const dx = slide(b.x0, b.x1, m), dy = slide(b.y0, b.y1, m);
+    if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return c;
+    c = { ...c, yaw: c.yaw - Math.atan(dx * lens.tanV * lens.aspect), pitch: clamp(c.pitch + Math.atan(dy * lens.tanV), -HOLD.pitchLimit, HOLD.pitchLimit) };
+  }
+  return c;
+}
+function restingAim(cam, pts, lens, m) {
+  const c = turnToFit(cam, pts, lens, m, HOLD.restIter), b = pictureBox(c, pts, lens);
+  return b && Math.abs(slide(b.x0, b.x1, m)) < 1e-4 && Math.abs(slide(b.y0, b.y1, m)) < 1e-4 ? c : null;
+}
+const floorMiddle = (pts) => ({ x: pts.reduce((t, p) => t + p[0], 0) / pts.length, z: pts.reduce((t, p) => t + p[2], 0) / pts.length });
+function backAway(cam, mid, extra) {
+  if (!(extra > 0)) return cam;
+  const dx = cam.pos.x - mid.x, dz = cam.pos.z - mid.z, l = Math.hypot(dx, dz), ux = l > 1e-6 ? dx / l : 1, uz = l > 1e-6 ? dz / l : 0;
+  return { ...cam, pos: { ...cam.pos, x: cam.pos.x + ux * extra, z: cam.pos.z + uz * extra } };
+}
+function fit(cam, pts, lens, dolly, m) {
+  const mid = floorMiddle(pts), d0 = Math.hypot(cam.pos.x - mid.x, cam.pos.z - mid.z);
+  let extra = 0, c = turnToFit(cam, pts, lens, m, HOLD.aimIter);
+  for (let k = 0; dolly && k < HOLD.maxSteps && !inside(pictureBox(c, pts, lens), m); k++) { extra += HOLD.step * Math.max(d0 + extra, 0.5); c = turnToFit(backAway(cam, mid, extra), pts, lens, m, HOLD.aimIter); }
+  return { cam: c, extra };
+}
+const at = (a, i) => a[clamp(i, 0, a.length - 1)];
+/** the largest value within ±w, then averaged over ±w: smooth and never under the input */
+function swell(v, w) {
+  const peak = v.map((_, i) => { let m = 0; for (let k = -w; k <= w; k++) m = Math.max(m, at(v, i + k)); return m; });
+  return peak.map((_, i) => { let s = 0; for (let k = -w; k <= w; k++) s += at(peak, i + k); return s / (2 * w + 1); });
+}
+const swellSigned = (v, w) => { const a = swell(v.map((x) => Math.max(x, 0)), w), b = swell(v.map((x) => Math.max(-x, 0)), w); return a.map((x, i) => x - b[i]); };
+const meanNear = (v, f, h) => { let s = 0; for (let k = -h; k <= h; k++) s += at(v, f + k); return s / (2 * h + 1); };
+
+/** frames: camera samples; bodies[i]: the subjects' joints [[x,y,z]…] at that frame (or null); dolly: may the camera move */
+export function holdBody(frames, bodies, { fovDeg = 45, aspect = 16 / 9, dolly = true, fps = 24, margin = HOLD.margin, easeSeconds = 0.4 } = {}) {
+  const lensOf = (c) => ({ tanV: Math.tan(((Number.isFinite(c.fovDeg) ? c.fovDeg : fovDeg) * Math.PI) / 360), aspect });
+  const ok = (f) => frames[f] && !frames[f].rollDeg && bodies[f]?.length > 0;
+  if (!(aspect > 0) || !frames.some((_, f) => ok(f))) return frames;
+  const w = Math.max(1, Math.round(easeSeconds * fps));
+  const extras = swell(frames.map((c, f) => (dolly && ok(f) ? fit(c, bodies[f], lensOf(c), true, margin).extra : 0)), w);
+  const moved = frames.map((c, f) => (ok(f) ? backAway(c, floorMiddle(bodies[f]), extras[f]) : c));
+  const holds = (c, f) => inside(pictureBox(c, bodies[f], lensOf(c)), margin);
+  const aims = moved.map((c, f) => (ok(f) && restingAim(c, bodies[f], lensOf(c), margin)) || c);
+  const tilt = swellSigned(aims.map((a, f) => a.pitch - moved[f].pitch), w), pan = swellSigned(aims.map((a, f) => wrapA(a.yaw - moved[f].yaw)), w);
+  const out = moved.map((c, f) => {
+    if (!ok(f)) return c;
+    const e = { ...c, yaw: c.yaw + pan[f], pitch: c.pitch + tilt[f] };
+    if (holds(e, f)) return e;
+    const g = fit(e, bodies[f], lensOf(c), dolly, margin).cam;
+    return holds(g, f) ? g : restingAim(g, bodies[f], lensOf(c), margin) ?? e;
+  });
+  const loose = out.map((c, f) => ok(f) && !holds(c, f));
+  if (!loose.some(Boolean)) return out;
+  const reach = new Array(out.length).fill(w);
+  for (let f = 0, d = w; f < out.length; f++) { d = loose[f] ? d + 1 : 0; reach[f] = Math.min(reach[f], d); }
+  for (let f = out.length - 1, d = w; f >= 0; f--) { d = loose[f] ? d + 1 : 0; reach[f] = Math.min(reach[f], d); }
+  const panOf = out.map((c, f) => wrapA(c.yaw - moved[f].yaw)), tiltOf = out.map((c, f) => c.pitch - moved[f].pitch);
+  return out.map((c, f) => {
+    if (!loose[f]) return c;
+    const own = moved[f].pitch, pitch = own + meanNear(tiltOf, f, reach[f]);
+    return { ...c, yaw: moved[f].yaw + meanNear(panOf, f, reach[f]), pitch: clamp(pitch, Math.min(-HOLD.pitchLimit, own), Math.max(HOLD.pitchLimit, own)) };
+  });
 }

@@ -37,3 +37,24 @@ test('the parts under one empty are one piece named after it; a part of it is ne
   assert.ok(s.room.floor.some((f) => f.id === 'ground'), 'a big ground plane is the floor');
   assert.ok(!s.groups.find((g) => g.members.includes('arbre')).members.includes('ground'), 'a plain parent does not group');
 });
+
+test('a screen glows and its frame does not; a ground the name leaves open takes its kind from its CozyClay colour, which wins when it disagrees', async () => {
+  const { materialFor } = await import('../studio-3d/dressing/materials.mjs');
+  assert.equal(materialFor('Ecran dalle', { fallbackColor: '#58b0ff' }).kind, 'screen');
+  assert.equal(materialFor('Ecran cadre', { fallbackColor: '#16161a' }).kind, 'plain');
+  assert.equal(materialFor('Terrain continu', { fallbackColor: '#87977a', floor: true }).kind, 'grass');
+  assert.equal(materialFor('Sol', { fallbackColor: '#596066', floor: true }).color, '#596066', 'a floor painted dark grey stays dark grey');
+  assert.equal(materialFor('Trottoir', { fallbackColor: '#c4c0b7' }).color, '#a9a49b', 'a colour that agrees leaves the material its own');
+});
+
+test('a pose set by hand in CozyClay (ikEdits) plays as a take: keys held, slerped between, hips where the key puts them', { skip: !(await import('node:fs')).existsSync(`${process.env.COZYCLAY_DIR || '/home/azy/Musique/2d/CozyClay'}/src/motion3/rigs/x-bot-tpose.json`) && 'no CozyClay checkout' }, async () => {
+  const { ikEditsTake, retargetTake } = await import('../studio-3d/dressing/retarget.mjs');
+  const q = (deg) => ({ x: Math.sin((deg * Math.PI) / 360), y: 0, z: 0, w: Math.cos((deg * Math.PI) / 360) });
+  const edits = { keys: [{ frame: 10, tracks: { hips: { q: [q(0)], p: { x: 0, y: 56, z: 0 } }, head: { q: [q(0)] } } }, { frame: 30, tracks: { head: { q: [q(40)] } } }] };
+  const { take } = ikEditsTake(edits, { frames: 40, at: [1, 0.5, 2], figureBody: 1 });
+  const t = retargetTake(take, { charScale: 1 });
+  assert.ok(Math.abs(t.hipsY[0] - (0.5 + 0.56)) < 1e-3 && Math.abs(t.hipsY[39] - 1.06) < 1e-3, `seated hips ${t.hipsY[0]}`);
+  assert.ok(Math.abs(t.root[5][0] - 1) < 1e-3 && Math.abs(t.root[5][1] - 2) < 1e-3, 'placed where the character stands');
+  const turn = (f) => 2 * Math.acos(Math.min(1, Math.abs(t.bones.head[f][3]))) * 180 / Math.PI;
+  assert.ok(turn(5) < 1 && Math.abs(turn(20) - 20) < 2 && Math.abs(turn(39) - 40) < 2, `head ${turn(5)} ${turn(20)} ${turn(39)}`);
+});

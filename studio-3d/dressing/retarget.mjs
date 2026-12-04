@@ -82,3 +82,50 @@ export function retargetTake(take, { charScale = 1 } = {}) {
   }
   return { fps, frames: N, bones, hipsY: hipsY.map(r4), root: root.map(([x, z]) => [r4(x), r4(z)]), yaw0Deg: (yaw0 * 180) / Math.PI, bodyScale: world.k };
 }
+
+// ── poses set by hand in CozyClay (ikEdits) ─────────────────────────────────────────────────────────────────────
+// A character posed in CozyClay's Pose mode keeps keys of LOCAL bone rotations on its X Bot rig: a limb track holds its
+// chain (upper, lower, end: arm–forearm–hand, thigh–leg–foot), a joint track one bone, the hips also their local position
+// (cm). Between two keys a track turns smoothly (slerp); before the first and after the last it holds. Bones no key names
+// keep the rig's rest. We build the raw take those keys make, so it plays through the same retargeting as any take.
+const IK_BONES = {
+  leftHand: ['LeftArm', 'LeftForeArm', 'LeftHand'], rightHand: ['RightArm', 'RightForeArm', 'RightHand'],
+  leftFoot: ['LeftUpLeg', 'LeftLeg', 'LeftFoot'], rightFoot: ['RightUpLeg', 'RightLeg', 'RightFoot'],
+  hips: ['Hips'], spine: ['Spine'], chest: ['Spine1'], neck: ['Neck'], head: ['Head'], leftShoulder: ['LeftShoulder'], rightShoulder: ['RightShoulder'],
+};
+
+/** → { take (cozyclay.raw-track.v1 shaped), notes } for a character with ikEdits and no take, `frames` long */
+export function ikEditsTake(ikEdits, { frames = 1, fps = 24, at = [0, 0, 0], rotDeg = 0, figureBody = 0.943 } = {}) {
+  const rig = JSON.parse(fs.readFileSync(path.join(CC, 'src/motion3/rigs/x-bot-tpose.json'), 'utf8'));
+  const idx = Object.fromEntries(rig.bones.map((b, i) => [b.name, i])), B = rig.bones.length, notes = [];
+  const keys = [...(ikEdits?.keys || [])].filter((k) => Number.isFinite(k.frame)).sort((a, b) => a.frame - b.frame);
+  const byTrack = {};
+  for (const k of keys) for (const [track, v] of Object.entries(k.tracks || {})) {
+    if (!IK_BONES[track]) { notes.push(`ik track "${track}" not read`); continue; }
+    if (v.baseQ || v.basePos) notes.push(`ik track "${track}" at ${k.frame} is a correction over a take: read as a pose`);
+    (byTrack[track] ??= []).push({ f: k.frame, q: (v.q || []).map((q) => new THREE.Quaternion(q.x, q.y, q.z, q.w).normalize()), p: v.p ? [v.p.x, v.p.y, v.p.z] : null });
+  }
+  const sample = (list, f) => {                                            // held outside, slerped between
+    let i = list.findIndex((k) => k.f > f); if (i === -1) return list[list.length - 1]; if (i === 0) return list[0];
+    const a = list[i - 1], b = list[i], t = (f - a.f) / (b.f - a.f);
+    return { q: a.q.map((q, j) => (b.q[j] ? q.clone().slerp(b.q[j], t) : q)), p: a.p && b.p ? a.p.map((v, j) => v + (b.p[j] - v) * t) : a.p ?? b.p };
+  };
+  const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (rotDeg * Math.PI) / 180);
+  const rot = new Float32Array(frames * B * 4), hips = new Float32Array(frames * 3);
+  for (let f = 0; f < frames; f++) {
+    const local = rig.bones.map((b) => new THREE.Quaternion(...b.localQuat));
+    let hp = rig.bones[idx.Hips].localPos;
+    for (const [track, list] of Object.entries(byTrack)) {
+      const s = sample(list, f);
+      IK_BONES[track].forEach((name, j) => { if (s.q[j] && idx[name] !== undefined) local[idx[name]] = s.q[j]; });
+      if (track === 'hips' && s.p) hp = s.p;
+    }
+    local[idx.Hips] = yaw.clone().multiply(local[idx.Hips]);                 // the character's heading turns the whole body
+    local.forEach((q, b) => rot.set([q.x, q.y, q.z, q.w], (f * B + b) * 4));
+    // raw units are the body's metres (raw.scale = the figure's body): the hips sit at the placement plus their turned offset
+    const off = new THREE.Vector3(...hp).multiplyScalar(0.01).applyQuaternion(yaw);
+    hips.set([at[0] / figureBody + off.x, at[1] / figureBody + off.y, at[2] / figureBody + off.z], f * 3);
+  }
+  const b64 = (a) => Buffer.from(a.buffer).toString('base64');
+  return { take: { placement: { position: at }, spec: { raw: { schema: 'cozyclay.raw-track.v1', bones: rig.bones.map((b) => b.name), frames, fps, scale: figureBody, rot: b64(rot), hips: b64(hips) } } }, notes: [...new Set(notes)] };
+}

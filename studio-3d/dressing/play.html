@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { buildDressedRoom, buildPlacements, applyStageLook, shadowsOn } from '/dressed.js';
+import { buildDressedRoom, buildPlacements, applyStageLook, shadowsOn, lightSources } from '/dressed.js';
 const info = document.getElementById('info');
 window.addEventListener('unhandledrejection', (e) => { info.textContent = 'ERREUR ' + (e.reason?.message || e.reason); console.error('PLAYERR', e.reason?.stack || e.reason); });
 const q = new URLSearchParams(location.search), SCENE = Number(q.get('s')) || 0;
@@ -36,6 +36,7 @@ if (P.look && P.deck && P.dressed.room.kind !== 'interior') { const g = new THRE
 if (!P.look) { scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun); }
 const room = await buildDressedRoom(P.dressed.room); scene.add(room.root);
 const placed = await buildPlacements(P.dressed.placements); scene.add(placed.root);
+lightSources([room.root, placed.root], P.lamps || []);
 // what moves (phase B): a piece is drawn at D(f) · its placed pose, D the rigid motion of the CozyClay object it replaces
 const MOTIONS = P.motions || {}, movers = [];
 for (const piece of placed.root.children) {
@@ -128,7 +129,7 @@ function posePeople(f) {
     if (o.c.still) { poseStill(o, f); continue; }
     const t = o.c.take, i = Math.min(f, t.frames - 1), pl = o.c.placement;
     for (const [bone, arr] of Object.entries(t.bones)) { const n = o.vrm.humanoid.getNormalizedBoneNode(bone); if (n) n.quaternion.fromArray(arr[i]); }
-    o.hips.position.set(o.rest.x, t.hipsY[i] * o.k, o.rest.z);          // the take's hips are world coordinates: height scaled to this model's proportions
+    o.hips.position.set(o.rest.x, (t.hipsY[i] - pl.y) * o.k, o.rest.z);  // the take's hips are world coordinates: height over the placement, scaled to this model's proportions
     o.vrm.scene.position.set(t.root[i][0], pl.y, t.root[i][1]);
     o.vrm.scene.rotation.y = t.yaw0Deg * DEG;
     o.vrm.scene.updateMatrixWorld(true);
@@ -140,8 +141,9 @@ function posePeople(f) {
     o.vrm.scene.updateMatrixWorld(true);
     // feet on the ground under them: the top of the slab there (a pavement is 15 cm up), else y = 0
     const feet = ['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()));
+    // (someone riding something keeps the height the take gives them over it: the car's floor is not the street)
     const gap = Math.min(...feet.map((p) => p.y - groundAt(p.x, p.z)));
-    o.vrm.scene.position.y += SOLE - gap; o.vrm.scene.updateMatrixWorld(true);
+    if (!o.c.carry) { o.vrm.scene.position.y += SOLE - gap; o.vrm.scene.updateMatrixWorld(true); }
     carry(o, f);
     // hands on a surface: two-bone IK from the shoulder, blended in and out over a few frames
     for (const h of o.c.hands || []) {

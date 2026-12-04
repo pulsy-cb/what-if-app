@@ -2,13 +2,15 @@
 // the shots (cuts + camera), the door's opening. node preview-data.mjs <project> <dressed.json> <out.json>
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { takesOf, retargetTake } from './retarget.mjs';
+import { takesOf, retargetTake, ikEditsTake, bonesWorld } from './retarget.mjs';
 import { readCozyClayScene, scenesOf } from './read-scene.mjs';
 import { sceneMotions, groupMotion, holdsOf } from './motion.mjs';
 import { shotCamera, chestOf } from './camera.mjs';
 import { stageLook, practicalLights } from './lighting.mjs';
 
 const DEG = Math.PI / 180;
+// the joints a camera keeps in the picture: head to toes, hands out
+const BODY_JOINTS = ['Hips', 'Spine', 'Spine2', 'Neck', 'Head', 'HeadTop_End', ...['Left', 'Right'].flatMap((s) => ['Shoulder', 'Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot', 'ToeBase'].map((b) => s + b))];
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 
 /** The stage look, with the HDR file the project embeds when the look names one (resources.assets, base64 bytes). */
@@ -43,14 +45,21 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
   const scene = scenesOf(project)[sceneIndex], doc = scene.shotDocument || { frameCount: 240, shots: [] };
   scene.stage ??= {}; scene.stage.characters ??= [];
   const warnings = [];
-  const characters = takesOf(scene).map(({ id, take, placement }) => ({ id, placement, vrm: vrm[id] ?? null, take: retargetTake(take, { charScale: placement.scale }) }));
+  const characters = takesOf(scene).map(({ id, take, placement }) => ({ id, placement, vrm: vrm[id] ?? null, take: retargetTake(take, { charScale: placement.scale }), raw: take }));
+  for (const c of scene.stage.characters) if (c.motionTake && c.ikEdits?.keys?.length) warnings.push(`${c.id}: its CozyClay pose corrections (ikEdits) over the take are not applied`);
   const motions = sceneMotions(scene, { frameCount: doc.frameCount, fps: 24 }), holds = holdsOf(scene), byObj = new Map((scene.objects || []).map((o) => [o.id, o]));
   for (const c of scene.stage.characters) {
     if (c.motionTake || c.hidden) continue;
     const placement = { x: c.x ?? 0, y: c.y ?? 0, z: c.z ?? 0, rotDeg: c.rot ?? 0, scale: c.scale ?? 1 }, rides = !!(c.parent && byObj.has(c.parent));
+    // posed by hand in CozyClay (ikEdits): that pose, keyed over time, played as a take
+    if (c.ikEdits?.keys?.length) {
+      const { take, notes } = ikEditsTake(c.ikEdits, { frames: doc.frameCount, at: [placement.x, placement.y, placement.z], rotDeg: placement.rotDeg, figureBody: scene.stage.figureBody ?? 0.943 });
+      characters.push({ id: c.id, placement, vrm: vrm[c.id] ?? null, take: retargetTake(take, { charScale: placement.scale }), raw: take, posed: true });
+      warnings.push(...notes.map((n) => `${c.id}: ${n}`));
+      continue;
+    }
     const seated = rides || placement.y > 0.2;
     characters.push({ id: c.id, placement, vrm: vrm[c.id] ?? null, still: { bones: seated ? SEATED : ARMS_DOWN, seated } });
-    if (c.ikEdits) warnings.push(`${c.id}: its CozyClay pose (ikEdits) is not read yet — drawn ${seated ? 'seated' : 'standing'}`);
   }
   // a character grouped under a moving object rides it (CozyClay carries a grouped character's root the same way)
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), k = new THREE.Vector3();
@@ -63,8 +72,8 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
   }
   // where a character stands at f (its take's chest, or a still one's chest carried along)
   const chestAt = (c, f) => {
-    if (c.take) return chestOf(c.take, f);
-    const v = new THREE.Vector3(c.placement.x, c.placement.y + (c.still.seated ? 0.9 : 1.3) * c.placement.scale, c.placement.z);
+    const t = c.take && chestOf(c.take, f);
+    const v = t ? new THREE.Vector3(t.x, t.y, t.z) : new THREE.Vector3(c.placement.x, c.placement.y + (c.still.seated ? 0.9 : 1.3) * c.placement.scale, c.placement.z);
     if (c.carry) { const i = Math.min(f, c.carry.pos.length / 3 - 1); v.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3().fromArray(c.carry.pos, i * 3), new THREE.Quaternion().fromArray(c.carry.quat, i * 4), new THREE.Vector3(1, 1, 1))); }
     return { x: v.x, y: v.y, z: v.z };
   };
@@ -72,6 +81,10 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
   const aspectOf = (a) => { const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(a)); return m ? m[1] / m[2] : Number(a) > 0 ? Number(a) : 16 / 9; };
   const film = { aspect: aspectOf(scene.stage.shotAspect), sensor: scene.stage.sensorId };
   const aimAt = (id, f) => { const c = characters.find((x) => x.id === id); return c ? chestAt(c, f) : null; };
+  // each character's joints, every frame, where its take poses them (carried along when it rides): what a follow camera keeps in the picture
+  const carryAt = (c, f) => { if (!c.carry) return null; const i = Math.min(f, c.carry.pos.length / 3 - 1); return new THREE.Matrix4().compose(new THREE.Vector3().fromArray(c.carry.pos, i * 3), new THREE.Quaternion().fromArray(c.carry.quat, i * 4), new THREE.Vector3(1, 1, 1)); };
+  const joints = new Map();
+  for (const c of characters) if (c.raw) { const w = bonesWorld(c.raw, BODY_JOINTS, { charScale: c.placement.scale }); joints.set(c.id, (f) => { const i = Math.min(Math.max(0, f), w.Hips.length - 1), m = carryAt(c, f); return BODY_JOINTS.map((n) => { const v = new THREE.Vector3(...w[n][i].pos); if (m) v.applyMatrix4(m); return [v.x, v.y, v.z]; }); }); }
   // a scene with no shot still gets one: a steadicam on the first character, or a wide still frame on the set
   const sheet = readCozyClayScene(projectPath, { sceneIndex });
   const shotList = doc.shots?.length ? doc.shots : [autoShot(characters, sheet, doc.frameCount)];
@@ -81,7 +94,8 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
     const ids = s.subjectIds?.length ? s.subjectIds : characters.slice(0, 1).map((c) => c.id);
     const subjectAt = (f) => { const pts = ids.map((id) => aimAt(id, f)).filter(Boolean); if (!pts.length) return null; const m = (k) => pts.reduce((t, q) => t + q[k], 0) / pts.length; return { x: m('x'), y: m('y'), z: m('z') }; };
     const first = scene.stage.characters.find((c) => c.id === ids[0]);
-    const { frames, notes } = shotCamera(s, { fps: 24, film, aimAt, subjectAt, fovDeg: s.cameraKeys?.[0]?.framing.fovDeg ?? 45, yawDeg: first?.rot ?? 0 });
+    const bodyAt = (f) => { const all = ids.map((id) => joints.get(id)?.(f)); return all.length && all.every(Boolean) ? all.flat() : null; };
+    const { frames, notes } = shotCamera(s, { fps: 24, film, aimAt, subjectAt, fovDeg: s.cameraKeys?.[0]?.framing.fovDeg ?? 45, yawDeg: first?.rot ?? 0, bodyAt });
     warnings.push(...notes.map((n) => `shot "${s.name}": ${n}`));
     const cams = frames.map((k) => (k ? [r4(k.pos.x), r4(k.pos.y), r4(k.pos.z), r4(k.yaw), r4(k.pitch), r4(k.fovDeg ?? 45), r4(k.rollDeg ?? 0)] : null));
     return { name: s.name, from: s.startFrame, to: s.endFrame, mode: s.camera?.mode ?? 'keys', cams, subjects: s.subjectIds };
@@ -115,6 +129,7 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
     doors[o.id] = Array.from({ length: doc.frameCount }, (_, f) => { const e = new THREE.Euler().setFromRotationMatrix(motions.delta(o.leaf, f) || new THREE.Matrix4(), 'YXZ'); return Math.round((Math.abs(e.y) * 180 / Math.PI) * 100) / 100; });
   }
   warnings.push(...motions.notes);
+  for (const c of characters) delete c.raw;
   return { schema: 'dressing.preview.v1', scene: scene.name, fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect ?? '16:9', shots, characters, motions: moving, doors, look: lookOf(scene.stage, project), deck: scene.stage.floor !== false, lamps: practicalLights((scene.objects || []).filter((o) => !o.hidden)), dressed, warnings, _deg: DEG };
 }
 
