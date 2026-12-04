@@ -26,12 +26,24 @@ export function previewData(projectPath, dressed, { vrm = {} } = {}) {
     const g = sit && sheet.groups.find((x) => x.members.includes(sit.prop) || x.memberNames?.includes(sit.prop) || x.id === sit.prop);
     if (g) c.seat = { piece: g.id, center: [g.box.center[0], g.box.center[2]], top: sit.seatTopY ?? 0.49, fromFrame: sit.atFrame };
   }
+  // where each hand rests and when: the surface the dressed model really has (settle measured it), at the recipe's spot on the piece
+  for (const c of characters) {
+    c.hands = sheet.contacts.hands.filter((h) => norm(h.who) === norm(c.id)).map((h) => {
+      const g = sheet.groups.find((x) => x.members.includes(h.prop) || x.memberNames?.includes(h.prop) || x.id === h.prop);
+      if (!g) return null;
+      const y = (dressed.contacts || []).find((k) => k.kind === 'hand' && k.side === h.side && norm(k.who) === norm(h.who))?.after ?? h.surfaceTopY;
+      const a = ((g.box.yawDeg || 0) * Math.PI) / 180, [lx, , lz] = h.local || [0, 0, 0];
+      return { side: h.side, from: h.atFrame, to: h.untilFrame ?? doc.frameCount, target: [g.box.center[0] + lx * Math.cos(a) + lz * Math.sin(a), y, g.box.center[2] - lx * Math.sin(a) + lz * Math.cos(a)] };
+    }).filter(Boolean);
+  }
   return { schema: 'dressing.preview.v1', fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect, shots, characters, dressed, warnings, _deg: DEG };
 }
 
 if (process.argv[1]?.endsWith('preview-data.mjs') && process.argv[4]) {
-  const [project, dressedFile, out] = process.argv.slice(2);
-  const vrm = { 'char-1': 'ado_pyjama_pasteque.vrm', 'lowvis-P_re': 'pere_v3.vrm' };
+  const [project, dressedFile, out] = process.argv.slice(2).filter((a, i, all) => all[i - 1] !== '--vrm' && a !== '--vrm');
+  // which VRM plays which CozyClay character: --vrm char-1=ado.vrm --vrm lowvis-P_re=pere.vrm
+  const vrm = { 'char-1': 'ado_pyjama_pasteque.vrm', 'lowvis-P_re': 'cast2b8_pere_final.vrm' };
+  process.argv.forEach((a, i) => { if (process.argv[i - 1] === '--vrm') { const [k, v] = a.split('='); vrm[k] = v; } });
   const d = previewData(project, JSON.parse(fs.readFileSync(dressedFile, 'utf8')), { vrm });
   delete d._deg; fs.writeFileSync(out, JSON.stringify(d));
   console.log(`${out}: ${(fs.statSync(out).size / 1e6).toFixed(1)} MB, ${d.characters.length} characters, ${d.shots.length} shots`, d.warnings);

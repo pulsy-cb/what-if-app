@@ -30,12 +30,39 @@ const ctl = new OrbitControls(free, r.domElement); ctl.target.set(1.5, 0.9, 0.8)
 scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun);
 const room = await buildDressedRoom(P.dressed.room); scene.add(room.root);
 const placed = await buildPlacements(P.dressed.placements); scene.add(placed.root);
-const DEG = Math.PI / 180, SOLE = 0.075, chars = [];
+const DEG = Math.PI / 180, SOLE = 0.075, WRIST_UP = 0.03, PALM = 0.06, BLEND = 6, chars = [];
+const wp = (n) => n.getWorldPosition(new THREE.Vector3()), wq = (n) => n.getWorldQuaternion(new THREE.Quaternion());
+/** turn a node by a rotation given in world space */
+function turnWorld(node, q) { const pw = wq(node.parent).invert(); node.quaternion.copy(pw.multiply(q).multiply(wq(node))); node.updateMatrixWorld(true); }
+/** lay the hand flat: wrist → middle finger turned level (the take's wrist droop would push the fingers through the surface) */
+function flattenHand(hum, side, w) {
+  const hand = hum.getNormalizedBoneNode(`${side}Hand`), mid = hum.getNormalizedBoneNode(`${side}MiddleProximal`);
+  if (!mid) return;
+  const d = wp(mid).sub(wp(hand)).normalize(), flat = new THREE.Vector3(d.x, 0, d.z).normalize();
+  const keep = hand.quaternion.clone(); turnWorld(hand, new THREE.Quaternion().setFromUnitVectors(d, flat));
+  if (w < 1) { hand.quaternion.slerpQuaternions(keep, hand.quaternion.clone(), w); hand.updateMatrixWorld(true); }
+}
+/** two-bone IK: the elbow bends so shoulder→wrist has the target's distance, then the arm swings onto the target; w blends with the take */
+function armIK(hum, side, target, w) {
+  const up = hum.getNormalizedBoneNode(`${side}UpperArm`), lo = hum.getNormalizedBoneNode(`${side}LowerArm`), hand = hum.getNormalizedBoneNode(`${side}Hand`);
+  const keep = [up.quaternion.clone(), lo.quaternion.clone()];
+  const a = wp(up), b = wp(lo), c = wp(hand);
+  const lab = a.distanceTo(b), lbc = b.distanceTo(c), lat = Math.min(lab + lbc - 1e-4, Math.max(Math.abs(lab - lbc) + 1e-4, a.distanceTo(target)));
+  const ang = (x, y, z) => Math.acos(Math.min(1, Math.max(-1, (x * x + y * y - z * z) / (2 * x * y))));
+  const axis = new THREE.Vector3().crossVectors(c.clone().sub(a), b.clone().sub(a)).normalize();
+  if (axis.lengthSq() < 1e-8) axis.set(1, 0, 0);
+  const wantB = ang(lab, lbc, lat), nowB = ang(lab, lbc, a.distanceTo(c));
+  turnWorld(lo, new THREE.Quaternion().setFromAxisAngle(axis, wantB - nowB));
+  const c2 = wp(hand); turnWorld(up, new THREE.Quaternion().setFromUnitVectors(c2.sub(a).normalize(), target.clone().sub(a).normalize()));
+  if (w < 1) { up.quaternion.slerpQuaternions(keep[0], up.quaternion.clone(), w); lo.quaternion.slerpQuaternions(keep[1], lo.quaternion.clone(), w); }
+  up.updateMatrixWorld(true);
+}
 for (const c of P.characters) {
   if (!c.vrm) continue;
   info.textContent = 'chargement ' + c.vrm + '…';
   const gltf = await new GLTFLoader().register((p) => new VRMLoaderPlugin(p)).loadAsync(`/characters/${c.vrm}`);
   const vrm = gltf.userData.vrm; VRMUtils.rotateVRM0(vrm); scene.add(vrm.scene);
+  const nroot = vrm.humanoid.normalizedHumanBonesRoot; if (nroot && !nroot.parent) vrm.scene.add(nroot);   // world positions of the normalized rig must follow the model
   const hips = vrm.humanoid.getNormalizedBoneNode('hips'); const rest = hips.position.clone();
   chars.push({ c, vrm, hips, rest, k: rest.y / (1.04 * (c.placement.scale || 1)) });
 }
@@ -47,15 +74,26 @@ function pose(f) {
     o.hips.position.set(o.rest.x, t.hipsY[i] * o.k, o.rest.z);          // the take's hips are world coordinates: height scaled to this model's proportions
     o.vrm.scene.position.set(t.root[i][0], pl.y, t.root[i][1]);
     o.vrm.scene.rotation.y = t.yaw0Deg * DEG;
-    o.vrm.update(1 / FPS); o.vrm.scene.updateMatrixWorld(true);
+    o.vrm.scene.updateMatrixWorld(true);
     // the take's pelvis is where its own rig put it: bring this model's pelvis over the seat, and its feet to the floor
-    if (o.c.seat && f >= o.c.seat.fromFrame && t.hipsY[i] < 0.9 * Math.max(...t.hipsY)) {
+    if (o.c.seat && f >= o.c.seat.fromFrame && f < (o.c.seat.toFrame ?? Infinity)) {
       const L = o.vrm.humanoid.getNormalizedBoneNode('leftUpperLeg').getWorldPosition(new THREE.Vector3()), R = o.vrm.humanoid.getNormalizedBoneNode('rightUpperLeg').getWorldPosition(new THREE.Vector3());
       o.vrm.scene.position.x += o.c.seat.center[0] - (L.x + R.x) / 2; o.vrm.scene.position.z += o.c.seat.center[1] - (L.z + R.z) / 2;
     }
     o.vrm.scene.updateMatrixWorld(true);
     const ank = Math.min(...['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()).y));
-    o.vrm.scene.position.y += SOLE - ank; o.vrm.update(1 / FPS);
+    o.vrm.scene.position.y += SOLE - ank; o.vrm.scene.updateMatrixWorld(true);
+    // hands on a surface: two-bone IK from the shoulder, blended in and out over a few frames
+    for (const h of o.c.hands || []) {
+      const w = Math.min(1, Math.max(0, Math.min(f - h.from + BLEND, h.to - f) / BLEND));
+      if (w <= 0) continue;
+      // the contact is the palm: the wrist sits a little behind it (toward the body) and above the surface
+      const fwd = new THREE.Vector3(Math.sin(o.vrm.scene.rotation.y), 0, Math.cos(o.vrm.scene.rotation.y));
+      const side = h.side === 'L' ? 'left' : 'right';
+      armIK(o.vrm.humanoid, side, new THREE.Vector3(...h.target).addScaledVector(fwd, -PALM).add(new THREE.Vector3(0, WRIST_UP, 0)), w);
+      flattenHand(o.vrm.humanoid, side, w);
+    }
+    o.vrm.update(1 / FPS);
   }
   room.setTime(f / FPS);
 }
@@ -80,5 +118,6 @@ function tick(now) {
   info.textContent = `${s.name} · image ${frame}`;
   r.render(scene, freeBox.checked ? free : cam); requestAnimationFrame(tick);
 }
-window.__chars = chars; window.__ready = true; requestAnimationFrame(tick);
+window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; pose(f); frameCam(shotAt(f)); r.render(scene, cam); };
+window.__ready = true; requestAnimationFrame(tick);
 </script>

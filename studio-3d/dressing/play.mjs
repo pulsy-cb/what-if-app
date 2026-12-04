@@ -18,6 +18,7 @@ http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]); let f;
   if (url === '/') return send(res, path.join(here, 'play.html'));
   if (url === '/preview.json') return send(res, file);
+  if (url === '/lineup' && process.env.LINEUP) return send(res, process.env.LINEUP, 'text/html');
   if (url === '/dressed.js') return send(res, path.join(here, 'dressed.js'));
   if (url.startsWith('/three/') && (f = under(path.join(STUDIO, 'node_modules/three'), url.slice(6)))) return send(res, f);
   if (url.startsWith('/vrm/') && (f = under(path.join(STUDIO, 'node_modules/@pixiv/three-vrm/lib'), url.slice(4)))) return send(res, f);

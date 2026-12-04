@@ -135,15 +135,18 @@ function contactsOf(recipes, itemByName) {
       for (const [frame, kind, a] of acts) {
         if (kind === 'sit') out.sit.push({ who, prop: a.on, seatTopY: top(a.on), atFrame: frame });
         else if (kind === 'pose') {
-          for (const side of ['L', 'R']) if (a[side]?.on) out.hands.push({ who, side, prop: a[side].on, local: a[side].at, surfaceTopY: top(a[side].on), atFrame: frame });
+          for (const side of ['L', 'R']) {
+            if (a[side] === undefined) continue;                                  // a pose that does not name a hand keeps what it held
+            const open = out.hands.find((h) => h.who === who && h.side === side && h.untilFrame === null);
+            if (open && open.prop !== a[side]?.on) open.untilFrame = frame;        // the hand leaves the surface at this pose
+            if (a[side]?.on && (!open || open.prop !== a[side].on)) out.hands.push({ who, side, prop: a[side].on, local: a[side].at, surfaceTopY: top(a[side].on), atFrame: frame, untilFrame: null });
+          }
           if (a.look) out.looks.push({ who, target: a.look, atFrame: frame });
         } else if (kind === 'tip') out.tips.push({ who, prop: who, pivot: a.pivot, axis: a.axis, deg: a.deg, atFrame: frame, over: a.over });
         else if (kind === 'walk') out.walks.push({ who, to: a.to, heading: a.heading, atFrame: frame });
       }
     }
   }
-  const seen = new Set();
-  out.hands = out.hands.filter((h) => { const k = `${h.who}${h.side}${h.prop}`; return seen.has(k) ? false : (seen.add(k), true); });
   return out;
 }
 
