@@ -24,7 +24,7 @@ const P = await (await fetch('/preview.json')).json();
 const q = new URLSearchParams(location.search);
 const W = 1280, H = Math.round(W * (P.aspect === '16:9' ? 9 / 16 : 9 / 16));
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171c);
-const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.getElementById('stage').appendChild(r.domElement);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.getElementById('stage').appendChild(r.domElement);
 const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 60); const free = new THREE.PerspectiveCamera(50, W / H, 0.05, 60); free.position.set(-2.2, 2.2, -2); 
 const ctl = new OrbitControls(free, r.domElement); ctl.target.set(1.5, 0.9, 0.8);
 scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun);
@@ -119,5 +119,6 @@ function tick(now) {
   r.render(scene, freeBox.checked ? free : cam); requestAnimationFrame(tick);
 }
 window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; pose(f); frameCam(shotAt(f)); r.render(scene, cam); };
-window.__ready = true; requestAnimationFrame(tick);
+window.__frame = (f) => { window.__seek(f); return r.domElement.toDataURL('image/jpeg', 0.94); };   // the Modal renderer's per-frame hook
+window.__ready = true; window.__READY__ = true; requestAnimationFrame(tick);
 </script>

@@ -380,6 +380,46 @@ def render_video_remote(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _zip_dressing_preview(studio_dir: pathlib.Path, chars_dir: pathlib.Path, preview_path: pathlib.Path) -> bytes:
+    """The dressing preview (dressing/play.html) with exactly what it loads, at the URLs it asks for."""
+    preview = json.loads(preview_path.read_text("utf-8"))
+    dressed = preview["dressed"]
+    ids = {p["chosen"]["model"]["id"] for p in dressed.get("placements", []) if p.get("chosen")}
+    def walk(v: Any) -> None:  # every Polyfork asset the dressed room names ({ asset: { id } })
+        if isinstance(v, dict):
+            a = v.get("asset")
+            if isinstance(a, dict) and isinstance(a.get("id"), str):
+                ids.add(a["id"])
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(dressed.get("room") or {})
+    three = studio_dir / "node_modules" / "three"
+    pp_dir = studio_dir / "polypizza" / "models"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        zf.write(studio_dir / "dressing" / "play.html", "play.html")
+        zf.write(studio_dir / "dressing" / "dressed.js", "dressed.js")
+        zf.write(preview_path, "preview.json")
+        for f in (three / "build").glob("*.js"):
+            zf.write(f, f"three/build/{f.name}")
+        for sub in ("controls", "loaders", "utils", "libs"):
+            for f in (three / "examples" / "jsm" / sub).rglob("*.js"):
+                zf.write(f, f"three/examples/jsm/{f.relative_to(three / 'examples' / 'jsm').as_posix()}")
+        zf.write(studio_dir / "node_modules" / "@pixiv" / "three-vrm" / "lib" / "three-vrm.module.js", "vrm/three-vrm.module.js")
+        for i in sorted(ids):
+            if i.startswith("pp:"):
+                zf.write(pp_dir / f"{i[3:]}.glb", f"polypizza/{i[3:]}.glb")
+            elif (studio_dir / "polyfork" / f"{i}.mjs").exists():
+                zf.write(studio_dir / "polyfork" / f"{i}.mjs", f"polyfork/{i}.mjs")
+        for c in preview["characters"]:
+            if c.get("vrm"):
+                zf.write(chars_dir / c["vrm"], f"characters/{c['vrm']}")
+    return buf.getvalue()
+
+
 def _zip_bundle(studio_dir: pathlib.Path, chars_dir: pathlib.Path, extra_files: list[str]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
@@ -474,6 +514,8 @@ def main(
     cuts: str = "",
     frames_per_cut: int = 6,
     prop_file: str = "",
+    preview: str = "",
+    out: str = "",
 ) -> None:
     studio_dir = pathlib.Path(__file__).resolve().parent
     repo_root = pathlib.Path(os.environ.get("WHATIF_3D_REPO_ROOT") or studio_dir.parent).resolve()
@@ -482,6 +524,20 @@ def main(
     art_dir = pathlib.Path("/home/azy/.gemini/antigravity-cli/brain/da63624f-5ea6-4877-bdf0-6d46357ad32d")
     if not mode.startswith("episode-") and mode not in ("room-inspect", "prop-preview"):
         dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if mode == "dressing-preview":
+        # the dressed room + CozyClay takes + cuts (dressing/play.html), every frame, on the T4
+        pv = pathlib.Path(preview).resolve()
+        z = _zip_dressing_preview(studio_dir, chars_dir, pv)
+        info = json.loads(pv.read_text("utf-8"))
+        n = frames or int(info["frameCount"])
+        print(f"Uploading dressing preview bundle ({len(z)/1e6:.1f} MB), {n} frames at {info['fps']} fps...", flush=True)
+        res = render_video_remote.remote(z, "play.html", total_frames=n, fps=int(info["fps"]), render_fn="window.__frame")
+        dest = pathlib.Path(out or pv.with_suffix(".mp4")).resolve()
+        dest.write_bytes(res["mp4"])
+        print("WebGL:", res["webgl_renderer"], "| render", res["render_s"], "s |", res["fps_achieved"], "fps | total", res["total_s"], "s | errors:", res["errors"][:3])
+        print(dest)
+        return
 
     if mode == "phase4-showcase":
         dest_p4 = repo_root / "data" / "demos-nouveau-style" / "phase4-studio-3d-complet"
