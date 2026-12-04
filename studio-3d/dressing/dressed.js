@@ -97,6 +97,7 @@ export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
     const pos = b.along === 'z' ? [b.faceCoord + ix * b.thicknessM / 2, b.heightM / 2 + w.box.min[1], mid] : [mid, b.heightM / 2 + w.box.min[1], b.faceCoord + iz * b.thicknessM / 2];
     root.add(box(size, pos, std(b.color)));
   }
+  for (const c of d.ceilings || []) { const m = new THREE.Mesh(new THREE.BoxGeometry(...c.box.size), std(c.material.color, { roughness: 0.95 })); m.position.set(...c.box.center); root.add(m); }
   for (const l of d.lintels) root.add(texturedWall({ box: l.box, material: l.material, innerDir: d.walls.find((w) => l.box.center[0] === w.box.center[0] || Math.abs(l.box.center[0] - w.box.center[0]) < 0.2)?.innerDir || [-1, 0] }));
   for (const o of d.openings) {
     const [px, py, pz] = o.pos, c = o.casing, wallAlongZ = Math.abs(Math.sin(o.yawDeg * Math.PI / 180)) > 0.5;

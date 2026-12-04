@@ -121,8 +121,11 @@ const filmCheckScript: Tool = {
 const filmCozy: Tool = {
   name: 'film_cozy',
   description:
-    'Stage 2: check plateau.json (the sets you laid out with write_file) against the script, then build them in CozyClay through its MCP: ' +
-    'one scene per place, every shot framed by CozyClay, <project>.cclayproject saved. Returns every error to fix, or what was built.',
+    'Stage 2: check plateau.json (the sets you laid out with write_file) against the script, then build them live in CozyClay\'s editor ' +
+    '(headless): one scene per place with its ceiling, the world around it, its lights and the look of its time of day, every shot ' +
+    'framed and keyed by the editor, <project>.cclayproject saved. Returns every error to fix, or what was built with its warnings, ' +
+    'and two pictures to look at: out/cozy-plan.png (each place from above, cameras in blue) and out/cozy-shots.png (every shot as ' +
+    'the editor renders it). Look at them before saying the sets are done.',
   policy: 'auto',
   mutating: true,
   schema: { type: 'object', properties: {}, additionalProperties: false },
@@ -132,7 +135,14 @@ const filmCozy: Tool = {
     return {
       ok: r.ok,
       summary: mod.report(r),
-      ...(r.ok ? { artifacts: [{ kind: 'file', path: r.cozy.project, mime: 'application/json', note: 'CozyClay project' }] } : {}),
+      ...(r.ok
+        ? {
+            artifacts: [
+              { kind: 'file', path: r.cozy.project, mime: 'application/json', note: 'CozyClay project' },
+              ...(r.images || []).map((p: string) => ({ kind: 'image', path: p, mime: 'image/png', note: p.includes('plan') ? 'plans from above' : 'every shot, rendered by CozyClay' })),
+            ],
+          }
+        : {}),
     };
   },
 };
@@ -162,7 +172,8 @@ l'utilisateur de lancer des commandes. Réponds en français.
 1. source : film_source { video } — si le projet a un identifiant de vidéo et pas encore de source.json. Il génère lui-même
    la voix si :8005 n'en a pas (payant : une seule fois) ; s'il refuse (erreur passagère de :8005, audio d'un autre texte), dis-le.
 2. script : écris tournage.json (write_file) selon le guide du réalisateur, puis film_check_script ; corrige jusqu'à OK.
-3. cozy : écris plateau.json (write_file) selon le guide du décorateur, puis film_cozy ; corrige jusqu'à OK.
+3. cozy : écris plateau.json (write_file) selon le guide du décorateur, puis film_cozy ; regarde les deux images qu'il rend
+   (plan vu de dessus, planche des plans) et corrige plateau.json jusqu'à OK sans avertissement qui se voit à l'image.
    Les étapes suivantes (mouvements, distribution VRM, habillage, caméra, visage, son, rendu) arrivent : quand les
    décors sont construits, résume-les à l'utilisateur et arrête-toi.
 

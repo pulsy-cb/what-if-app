@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { chromePath } from '../studio-3d/film/cozy-editor.mjs';
 import { checkPlateau, intoRoom, clearLine, seatedDrop, buildCozy, report, RIG_STAND_M } from '../studio-3d/film/cozy.mjs';
 import { cozyDir } from '../studio-3d/film/cozy-mcp.mjs';
 import { checkScript } from '../studio-3d/film/script.mjs';
@@ -113,7 +114,7 @@ test('a seated body is framed lower than CozyClay\'s standing figure, and a seat
   assert.match(checkPlateau(p, SCRIPT).warnings.join('\n'), /ana: sits in "canapé", a block 1.2 m tall/);
 });
 
-test('built through CozyClay MCP: a scene per place, the shots timed and framed, read back by the dressing', { skip: !fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here', timeout: 120_000 }, async () => {
+test('built live in CozyClay\'s editor: a scene per place, closed and lit, the shots timed, keyed and pictured, read back by the dressing', { skip: (!fs.existsSync(path.join(cozyDir(), 'mcp', 'server.mjs')) && 'CozyClay is not installed here') || (!chromePath() && 'no Chrome here'), timeout: 600_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'film-cozy-'));
   const env = process.env.STUDIO_EPISODES_DIR;
   process.env.STUDIO_EPISODES_DIR = dir;
@@ -136,6 +137,7 @@ test('built through CozyClay MCP: a scene per place, the shots timed and framed,
     assert.equal(salon.shotDocument.shots[1].startFrame, Math.round(timed.shots[1].start * 24) - Math.round(timed.shots[0].start * 24));
     // heights: Léo 1.8 m on the rig
     const leo = salon.stage.characters.find((c) => c.subject === 'Léo');
+    assert.ok(leo, `Léo in ${JSON.stringify(salon.stage.characters.map((c) => [c.id, c.subject, c.model]))}`);
     assert.ok(Math.abs(leo.scale - 1.8 / RIG_STAND_M) < 0.002);
     // objects keep their height and size
     const window = salon.objects.find((o) => o.name === 'fenêtre');
@@ -154,6 +156,14 @@ test('built through CozyClay MCP: a scene per place, the shots timed and framed,
     const cozy = JSON.parse(fs.readFileSync(path.join(ep, 'cozy.json'), 'utf8'));
     assert.deepEqual(cozy.shots.map((s) => s.shot), ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8']);
     assert.equal(JSON.parse(fs.readFileSync(path.join(ep, 'studio.json'), 'utf8')).stages.cozy.files[0], 'pluie.cclayproject');
+    // nothing open to the void: the room has its ceiling (and the dressing builds it), the street what stands around it
+    assert.equal(sheet.room.ceilings.length, 1);
+    assert.ok(cozy.scenes.rue.objects.filter((o) => o.shell).length >= 8, 'the street has its surroundings');
+    assert.ok(!cozy.scenes.rue.objects.some((o) => /plafond/.test(o.name)), 'no ceiling outdoors');
+    assert.ok(cozy.scenes.salon.look.time && cozy.scenes.rue.look.preset);
+    // the editor keyed each shot where we framed it, and pictured it
+    for (const f of ['out/cozy-plan.png', 'out/cozy-shots.png', ...cozy.shots.map((s) => `out/cozy/${s.shot}.png`)]) assert.ok(fs.statSync(path.join(ep, f)).size > 1000, f);
+    assert.deepEqual(r.images, ['out/cozy-plan.png', 'out/cozy-shots.png']);
   } finally {
     process.env.STUDIO_EPISODES_DIR = env;
     fs.rmSync(dir, { recursive: true, force: true });

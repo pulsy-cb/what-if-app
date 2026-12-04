@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+const READS = new Set(['describe_scene', 'describe_shot', 'live_status', 'describe_camera_move', 'studio_commands']);
+
 export const cozyDir = () => path.resolve(process.env.COZYCLAY_DIR || path.join(os.homedir(), 'Musique', '2d', 'CozyClay'));
 
 /** CozyClay's MCP server, headless: its project tools write into `projectRoot` */
@@ -54,11 +56,20 @@ export async function openCozy({ projectRoot, timeoutMs = 60_000 } = {}) {
     tools: async () => (await request('tools/list', {})).tools,
     /** a tool's text answer; a refusal (isError) throws with CozyClay's own words */
     async call(name, args = {}) {
-      const r = await request('tools/call', { name, arguments: args });
+      const t0 = Date.now();
+      let r = await request('tools/call', { name, arguments: args });
+      // a live editor busy drawing can miss a read's deadline: a read changes nothing, so it is asked again
+      for (let k = 0; k < 3 && r.isError && READS.has(name) && /timed out/.test(JSON.stringify(r.content || '')); k++) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        r = await request('tools/call', { name, arguments: args });
+      }
+      if (process.env.COZYCLAY_TRACE) process.stderr.write(`  ${name}${args.action ? ' ' + args.action : ''} ${Date.now() - t0} ms\n`);
       const text = (r.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
       if (r.isError) throw new Error(`CozyClay ${name}: ${text}`);
       return text;
     },
+    /** the whole answer, pictures included ({ content: [{ type: 'image', data, mimeType }, ...], isError }) */
+    raw: (name, args = {}) => request('tools/call', { name, arguments: args }),
     close: () => { child.stdin.end(); child.kill(); },
   };
 }

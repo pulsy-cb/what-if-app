@@ -7,3 +7,4 @@ polyfork/*.mjs
 polyfork/scenes_compiled.json
 polypizza/
 episodes/
+.cozy-editor/

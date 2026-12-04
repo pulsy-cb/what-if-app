@@ -3,7 +3,7 @@
 // A CozyClay scene is boxes: a name, a box (cube: scale = size, y = bottom; sculpt: parts around the origin),
 // a yaw. Nothing says "this is a chair" or "this is the front". The sheet adds what the replacement needs:
 //   - a world box per object (from the drawn geometry, not the stored footprint: a keyboard is a 1x1 cube scaled)
-//   - a category (floor | wall | opening | furniture | small | light) from the name, then from the size
+//   - a category (floor | wall | ceiling | opening | furniture | small | light) from the name, then from the size
 //   - groups (a chair is a seat + a back + a foot; a mattress on its bed frame; a stand under a screen)
 //   - openings (a door set in a wall, with its lintel and hinge)
 //   - contacts: what the motion recipe touches (sit on, hand on, hinge), with the surface height it relies on
@@ -16,6 +16,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 // Names first (French or English, interior or exterior), then the shape. Only floor / wall / opening change what the
 // dressing does with a box; everything else is an object (furniture or small, by size) to replace with a model.
 const RULES = [
+  ['ceiling', /\b(plafond|ceiling|faux plafond)\b/],
   ['floor', /\b(sol|floor|plancher|parquet|carrelage|ground|chaussee|route|road|rue|street|trottoir|sidewalk|pavement|pelouse|gazon|herbe|grass|jardinet|allee|path|dalle|terrasse|quai|plage|sable|sand|parking|ligne|marquage|passage|moquette|tapis_sol|lino)\b/],
   ['opening', /\b(porte|door|fenetre|window|baie|linteau|lintel|arche|archway)\b/],
   ['wall', /\b(mur|wall|cloison|facade)\b|^mur/],
@@ -63,7 +64,7 @@ function groupNodeOf(o, byId) {
   return top;
 }
 
-function categoryOf(o, box) {
+export function categoryOf(o, box) {
   if (o.renderer === 'light') return 'light';
   const n = strip(o.name);
   for (const [cat, re] of RULES) {
@@ -229,7 +230,7 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.e
   const itemByName = new Map(items.map((i) => [strip(i.name), i]));
   const contacts = contactsOf(recipes, itemByName);
   const solid = items.filter((i) => i.category !== 'light');
-  const groups = groupObjects(solid.filter((i) => !['floor', 'wall', 'opening'].includes(i.category)));
+  const groups = groupObjects(solid.filter((i) => !['floor', 'wall', 'opening', 'ceiling'].includes(i.category)));
   const floor = items.filter((i) => i.category === 'floor'), walls = items.filter((i) => i.category === 'wall');
   const openings = openingsOf(items, groups, contacts.tips, unionBox([...floor, ...walls].map((i) => i.box)).center);
   // interior when walls close the floor in (at least three, around most of it); else a street, a garden, a rooftop…
@@ -239,10 +240,10 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.e
   const walkedOn = new Set(contacts.walks.map((w) => strip(w.on || '')).filter(Boolean));
   // the set's extent: its floor and walls, or else everything solid in it (a street, a car on a plain)
   const shell = [...floor, ...walls].length ? [...floor, ...walls] : solid;
-  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)), ...(f.color ? { color: f.color } : {}) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox(shell.map((i) => i.box)), openings };
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)), ...(f.color ? { color: f.color } : {}) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), ceilings: items.filter((i) => i.category === 'ceiling').map((c) => ({ id: c.name, box: c.box, ...(c.color ? { color: c.color } : {}) })), bounds: unionBox(shell.map((i) => i.box)), openings };
   return {
     schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, sceneIndex, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
-    kind, room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),
+    kind, room, objects: items.filter((i) => !['floor', 'wall', 'ceiling'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),
     groups, contacts,
   };
 }

@@ -114,6 +114,8 @@ export function dressRoom(sheet, styleOverride = {}) {
       return { id: f.id, box: sheet.kind === 'interior' && !f.walkedOn ? levelBox(f.box) : f.box, material };
     }),
     walls,
+    // the ceiling closes the room (a camera looking up meets it, not the sky): plain paint, the walls' colour lightened
+    ceilings: (sheet.room.ceilings || []).map((c) => ({ id: c.id, box: c.box, material: { kind: 'plain', color: c.color || '#f4f1ea' } })),
     lintels: sheet.room.openings.filter((o) => o.lintelBox).map((o) => ({ id: o.lintel, opening: o.id, box: o.lintelBox, material: style.wall })),
     openings, warnings,
   };

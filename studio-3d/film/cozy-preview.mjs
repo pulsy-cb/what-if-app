@@ -12,7 +12,8 @@ import { RIG_STAND_M } from './cozy.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const THREE = path.resolve(here, '..', 'node_modules', 'three', 'build', 'three.module.js');
-const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
+import { chromePath } from './cozy-editor.mjs';
+const CHROME = chromePath();
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#111"><script type="importmap">{"imports":{"three":"/three.js"}}</script>
 <script type="module">
@@ -55,13 +56,15 @@ function sceneOf(sc, seated = {}) {
   }
   return s;
 }
-const out = document.createElement('canvas'), cols = Math.max(4, Math.min(7, data.shots.length));
-const rows = Math.ceil(data.shots.length / cols), planRows = Math.ceil(data.scenes.length / Math.floor(cols * W / PW));
-out.width = cols * W; out.height = rows * (H + LABEL) + planRows * (PW + LABEL);
+const shots = data.plans ? [] : data.shots, cols = data.plans ? Math.min(3, data.scenes.length) : Math.max(4, Math.min(7, data.shots.length));
+const out = document.createElement('canvas');
+const rows = Math.ceil(shots.length / cols), perRow = data.plans ? cols : Math.floor(cols * W / PW), planRows = Math.ceil(data.scenes.length / perRow);
+out.width = data.plans ? cols * PW : cols * W; out.height = rows * (H + LABEL) + planRows * (PW + LABEL);
 const ctx = out.getContext('2d'); ctx.fillStyle = '#111'; ctx.fillRect(0, 0, out.width, out.height);
 const scenes = data.scenes.map((sc, i) => sceneOf(sc, data.seated[i]));
+const sets = data.scenes.map((sc, i) => sceneOf({ ...sc, objects: sc.objects.filter((o) => !(data.shell[i] || []).includes(o.id)) }, data.seated[i]));
 renderer.setSize(W, H);
-data.shots.forEach((s, i) => {
+shots.forEach((s, i) => {
   const sc = data.scenes[s.sceneIndex], key = sc.shotDocument.shots.find((x) => x.name === s.shot).cameraKeys[0].framing;
   const cam = new THREE.PerspectiveCamera(key.fovDeg, W / H, 0.03, 300);
   cam.position.set(key.pos.x, key.pos.y, key.pos.z); cam.rotation.set(key.pitch, key.yaw, 0, 'YXZ');
@@ -72,8 +75,9 @@ data.shots.forEach((s, i) => {
 });
 renderer.setSize(PW, PW);
 data.scenes.forEach((sc, i) => {
-  const s = scenes[i], b = new THREE.Box3();
-  for (const o of sc.objects) if (o.renderer === 'plane') b.expandByPoint(new THREE.Vector3(o.x - (o.scaleX || 1), 0, o.z - (o.scaleZ || 1))).expandByPoint(new THREE.Vector3(o.x + (o.scaleX || 1), 0, o.z + (o.scaleZ || 1)));
+  // from above, without the ceiling and what closes the world around the set
+  const s = sets[i], b = new THREE.Box3();
+  for (const o of sc.objects) if (o.renderer === 'plane' && !(data.shell[i] || []).includes(o.id)) b.expandByPoint(new THREE.Vector3(o.x - (o.scaleX || 1), 0, o.z - (o.scaleZ || 1))).expandByPoint(new THREE.Vector3(o.x + (o.scaleX || 1), 0, o.z + (o.scaleZ || 1)));
   const half = Math.max(b.max.x - b.min.x, b.max.z - b.min.z, 4) / 2 + 0.6, cx = (b.max.x + b.min.x) / 2 || 0, cz = (b.max.z + b.min.z) / 2 || 0;
   const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 100); cam.position.set(cx, 40, cz); cam.up.set(0, 0, -1); cam.lookAt(cx, 0, cz);
   const marks = new THREE.Group();
@@ -82,7 +86,7 @@ data.scenes.forEach((sc, i) => {
     marks.add(new THREE.ArrowHelper(dir, new THREE.Vector3(k.pos.x, 30, k.pos.z), 0.6, 0x3dd5ff, 0.2, 0.15));
   }
   s.add(marks); renderer.render(s, cam); s.remove(marks);
-  const per = Math.floor(cols * W / PW), x = (i % per) * PW, y = rows * (H + LABEL) + Math.floor(i / per) * (PW + LABEL);
+  const per = perRow, x = (i % per) * PW, y = rows * (H + LABEL) + Math.floor(i / per) * (PW + LABEL);
   ctx.drawImage(renderer.domElement, x, y + LABEL);
   ctx.fillStyle = '#fff'; ctx.font = '13px sans-serif'; ctx.fillText('plan de ' + sc.name + ' (fond en haut, caméras en bleu)', x + 4, y + 15);
   // the shot names next to their cameras
@@ -95,14 +99,17 @@ data.scenes.forEach((sc, i) => {
 window.__png = out.toDataURL('image/png');
 </script></body></html>`;
 
-export async function previewCozy(slug) {
+/** the plans alone: each place from above with its cameras → out/cozy-plan.png */
+export const planCozy = (slug) => previewCozy(slug, { plans: true });
+
+export async function previewCozy(slug, { plans = false } = {}) {
   const dir = episodeDir(slug), cozy = readJson(path.join(dir, 'cozy.json'));
   if (!cozy) throw new Error('no cozy.json: build the sets first (film/cozy.mjs)');
   const project = readJson(path.join(dir, cozy.project)), timed = readJson(path.join(dir, 'shots.json'));
   const what = Object.fromEntries((timed?.shots || []).map((s) => [s.id, `${s.size} ${s.angle}${s.view ? ' ' + s.view : ''}`]));
-  const seated = [];
-  for (const sc of Object.values(cozy.scenes)) seated[sc.index] = sc.seated || {};
-  const data = { aspect: cozy.aspect, seated, scenes: project.scenes.scenes, shots: cozy.shots.map((s) => ({ ...s, what: what[s.shot] || '' })) };
+  const seated = [], shell = [];
+  for (const sc of Object.values(cozy.scenes)) { seated[sc.index] = sc.seated || {}; shell[sc.index] = (sc.objects || []).filter((o) => o.shell).map((o) => o.id); }
+  const data = { plans, aspect: cozy.aspect, seated, shell, scenes: project.scenes.scenes, shots: cozy.shots.map((s) => ({ ...s, what: what[s.shot] || '' })) };
   const server = http.createServer((req, res) => {
     if (req.url === '/three.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(THREE)); }
     const lib = path.join(path.dirname(THREE), path.basename(req.url));          // three's module imports its siblings (three.core.js)
@@ -123,7 +130,7 @@ export async function previewCozy(slug) {
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction('window.__png || null', { timeout: 60_000 }).catch(() => { throw new Error(`preview failed: ${errors.join('; ') || 'timeout'}`); });
     const png = await page.evaluate('window.__png');
-    const file = path.join(dir, 'out', 'cozy-preview.png');
+    const file = path.join(dir, 'out', plans ? 'cozy-plan.png' : 'cozy-preview.png');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.from(png.split(',')[1], 'base64'));
     return file;
