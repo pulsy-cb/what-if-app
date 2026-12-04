@@ -118,7 +118,7 @@ function openingsOf(items, groups, tips, roomCenter) {
     return {
       id: d.name, kind: 'door', leaf: d.id, wallAxis: axisAlong === 2 ? 'z' : 'x', wallLine: d.box.center[thin], wallThickness: Math.max(...sameWall.map((w) => w.box.size[thin]), d.box.size[thin]),
       center: d.box.center[axisAlong], width: d.box.size[axisAlong], height: lintel ? lintel.box.min[1] : d.box.size[1], sill: d.box.min[1],
-      walls: sameWall.map((w) => w.name), lintel: lintel?.name ?? null,
+      walls: sameWall.map((w) => w.name), lintel: lintel?.name ?? null, lintelBox: lintel?.box ?? null,
       interiorDir: thin === 0 ? [interior, 0] : [0, interior],
       hinge: tip ? { pivot: tip.pivot, axis: tip.axis, deg: tip.deg, atSec: tip.atFrame / 24, swing } : null,
     };
