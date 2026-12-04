@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { readCozyClayScene } from './read-scene.mjs';
 import { orientSheet } from './orient.mjs';
 import { dressRoom } from './room.mjs';
+import { placeScene } from './place.mjs';
+import { loadIndex } from './polyfork-index.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const THREE_ROOT = path.resolve(here, '../node_modules/three');
@@ -26,6 +28,11 @@ http.createServer((req, res) => {
   if (url === '/sheet.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(orientSheet(readCozyClayScene(project)))); } // re-read each time: edit in CozyClay, refresh
   if (url === '/dressed.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(dressRoom(orientSheet(readCozyClayScene(project))))); }
   if (/^\/polyfork\/[a-z0-9-]+\.mjs$/.test(url) && fs.existsSync(path.join(POLYFORK, url.slice(10)))) { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(POLYFORK, url.slice(10)))); }
+  if (url === '/placements.json') {
+    const tol = Math.min(1, Math.max(0.05, Number(new URL(req.url, 'http://x').searchParams.get('tol')) || 0.12));
+    placeScene(orientSheet(readCozyClayScene(project)), loadIndex(), { maxDeformation: tol }).then((r) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ tol, placements: r })); }).catch((e) => { res.writeHead(500); res.end(String(e.message)); });
+    return;
+  }
   if (url === '/dressed.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(here, 'dressed.js'))); }
   if (url.startsWith('/three/')) {
     const f = path.resolve(THREE_ROOT, '.' + url.slice(6));

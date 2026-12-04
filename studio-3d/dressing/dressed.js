@@ -70,3 +70,18 @@ export async function buildDressedRoom(d, polyforkBase = '/polyfork') {
   setTime(0);
   return { root, setTime };
 }
+
+/** Step 6: the placed models. A refused placement is drawn translucent red so its fit can still be judged. */
+export async function buildPlacements(placements, polyforkBase = '/polyfork') {
+  const root = new THREE.Group(); const info = [];
+  for (const r of placements) {
+    const p = r.chosen; if (!p) continue;
+    const mod = await import(`${polyforkBase}/${p.model.id}.mjs`);
+    const holder = new THREE.Group(); holder.add(mod.createAsset(p.params));
+    holder.scale.set(...p.scale); holder.rotation.y = p.yawDeg * Math.PI / 180; holder.position.set(...p.pos);
+    if (p.status !== 'ok') holder.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.55; if (o.material.emissive) o.material.emissive.set(0x661111); } });
+    root.add(holder);
+    info.push({ group: r.group, status: p.status, text: `${r.group} → ${p.model.title}${p.status === 'ok' ? '' : ' ✗'} ${(p.deformation * 100).toFixed(0)} %`, pos: [p.pos[0], p.pos[1] + p.achieved[1] + 0.15, p.pos[2]], reasons: p.reasons, needsSearch: r.needsSearch });
+  }
+  return { root, info };
+}

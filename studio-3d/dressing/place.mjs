@@ -1,0 +1,152 @@
+// Step 6: put a real model where a CozyClay box stands. Deterministic: an agent (step 9) only chooses candidates.
+//   1. orientation  the model's front (+z) is turned to the piece's front (step 3); with a doubtful front the alternatives
+//                   are tried too, and the one that deforms least wins
+//   2. knobs        size knobs absorb the gap first (a desk's width, a bed's size), solved against the measured response
+//   3. scale        what the knobs cannot absorb is scaled, per axis, within a limit: the stretch between the matched axes
+//                   (max scale / min scale - 1) stays under MAX_DEFORMATION and the mean scale under MAX_RESIZE
+//   4. position     the model's measured box is centred on the piece's footprint, standing on its base
+// Matched axes: footprint always; height too, except where the box height is the back's (chair, bed head) — there the
+// height is free and step 7 fixes the contact heights (seat, surface) the motion depends on.
+// The result is checked by building the model and measuring it in the world, not computed from the index alone.
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as THREE from 'three';
+
+const POLYFORK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../polyfork');
+export const MAX_DEFORMATION = 0.12, MIN_SCALE = 0.75, MAX_SCALE = 1.3;
+const ABS_OK_M = 0.02;                                                   // an axis off by less than 2 cm is a match (a keyboard 7 mm too thick is not a 27 % deformation)
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const sizeOf = (g) => { g.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g); return { size: b.getSize(new THREE.Vector3()).toArray(), min: b.min.toArray(), max: b.max.toArray() }; };
+const headingOf = ([x, z]) => Math.round((Math.atan2(x, z) * 180) / Math.PI + 360) % 360;
+
+// What the scene calls things -> what to look for. Each entry is a list of alternatives; a model's title must contain
+// every word of at least one alternative (the index is English; the scene may be French).
+export const WORDS = {
+  lit: [['bed']], bed: [['bed']], chaise: [['chair']], chair: [['chair']], fauteuil: [['armchair']], bureau: [['desk']], desk: [['desk']],
+  commode: [['sideboard'], ['filing', 'cabinet'], ['bedside'], ['dresser'], ['drawers'], ['chest']], armoire: [['wardrobe']], ecran: [['monitor']], screen: [['monitor']],
+  clavier: [['keyboard']], keyboard: [['keyboard']], souris: [['mouse']], canape: [['sofa']], sofa: [['sofa']], table: [['table']], etagere: [['shelf'], ['bookshelf']],
+  bibliotheque: [['bookcase']], lampe: [['lamp']], tapis: [['rug']], ordinateur: [['laptop']], laptop: [['laptop']], tasse: [['mug']], mug: [['mug']],
+  radiateur: [['radiator']], rideau: [['curtain']], plante: [['plant']],
+};
+const strip = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export const alternativesFor = (groupId) => WORDS[strip(groupId).split(/[_\s-]+/)[0]] || [strip(groupId).match(/[a-z]{3,}/g) || []];
+export const queryFor = (groupId) => alternativesFor(groupId).map((a) => a.join(' ')).join(' ');
+
+const modCache = new Map();
+const factory = async (id) => { if (!modCache.has(id)) modCache.set(id, (await import(pathToFileURL(path.join(POLYFORK, `${id}.mjs`)).href)).createAsset); return modCache.get(id); };
+
+/** Solve the size knobs against real builds: choices first (greedy), then ranges axis by axis with a secant step. */
+async function fitKnobs(entry, target, matched) {
+  const create = await factory(entry.id);
+  const err = (s) => matched.reduce((a, m, i) => a + (m ? Math.abs(s[i] / target[i] - 1) : 0), 0);
+  const knobs = Object.entries(entry.knobs || {}).filter(([, k]) => k.role === 'size');
+  const params = {}; const notes = [];
+  let cur = sizeOf(create(params));
+  for (const [name, k] of knobs.filter(([, k]) => k.type === 'choice')) {
+    let best = { v: undefined, e: err(cur.size) };
+    for (const c of k.choices) { if (c === k.default) continue; let s; try { s = sizeOf(create({ ...params, [name]: c })).size; } catch { continue; } const e = err(s); if (e < best.e - 0.01) best = { v: c, e }; }
+    if (best.v !== undefined) { params[name] = best.v; cur = sizeOf(create(params)); notes.push(`${name}: ${best.v}`); }
+  }
+  for (const [name, k] of knobs.filter(([, k]) => k.type === 'range' && k.sizeAt?.min && k.sizeAt?.max)) {
+    const axis = [0, 1, 2].reduce((b, i) => (Math.abs(k.sizeAt.max[i] - k.sizeAt.min[i]) > Math.abs(k.sizeAt.max[b] - k.sizeAt.min[b]) ? i : b), 0);
+    if (!matched[axis]) continue;
+    let v = params[name] ?? k.default;
+    for (let it = 0; it < 3; it++) {
+      const gap = target[axis] - cur.size[axis];
+      if (Math.abs(gap) < 0.005) break;
+      const slope = (k.sizeAt.max[axis] - k.sizeAt.min[axis]) / (k.max - k.min);
+      if (!slope) break;
+      const nv = Math.min(k.max, Math.max(k.min, v + gap / slope));
+      if (Math.abs(nv - v) < 1e-4) break;
+      v = nv; let s; try { s = sizeOf(create({ ...params, [name]: v })); } catch { break; } cur = s; params[name] = r3(v);
+    }
+    if (params[name] !== undefined) notes.push(`${name}: ${params[name]} (range ${k.min}–${k.max}, ${['x', 'y', 'z'][axis]} ${r3(cur.size[axis])} m)`);
+  }
+  return { params, built: cur, notes };
+}
+
+/** The extents the model must have for a piece facing `front`: local width x depth along the piece's world axes. */
+const localTarget = (box, front) => (Math.abs(front[1]) >= Math.abs(front[0]) ? [box.size[0], box.size[1], box.size[2]] : [box.size[2], box.size[1], box.size[0]]);
+
+async function evaluate(entry, group, front, heightFree, maxDeformation) {
+  const target = localTarget(group.box, front);
+  const matched = [true, !heightFree, true];
+  const { params, built, notes } = await fitKnobs(entry, target, matched);
+  const close = built.size.map((v, i) => Math.abs(target[i] - v) <= ABS_OK_M);
+  const s = built.size.map((v, i) => (close[i] ? 1 : target[i] / v));
+  const ms = s.filter((_, i) => matched[i]);                            // an axis that already matches counts as scale 1
+  const deformation = Math.max(...ms) / Math.min(...ms) - 1;
+  const mean = Math.exp(ms.reduce((a, v) => a + Math.log(v), 0) / ms.length);
+  const scale = [s[0], heightFree ? mean : s[1], s[2]];
+  const reasons = [];
+  if (deformation > maxDeformation) reasons.push(`deformation ${(deformation * 100).toFixed(1)} % over the ${(maxDeformation * 100).toFixed(0)} % limit`);
+  if (mean < MIN_SCALE || mean > MAX_SCALE) reasons.push(`mean scale ${mean.toFixed(2)} outside ${MIN_SCALE}–${MAX_SCALE}`);
+  return { front, yawDeg: headingOf(front), target, params, built, notes, scale, deformation, mean, reasons };
+}
+
+/** Place one group with one model; returns the placement (status 'ok' | 'rejected') with a measured match. */
+export async function placeGroup(group, orientation, entry, { heightFree = false, maxDeformation = MAX_DEFORMATION } = {}) {
+  const fronts = [{ front: orientation.front, primary: true }, ...(orientation.confidence < 0.6 ? orientation.alternatives.map((a) => ({ front: a.front, primary: false })) : [])];
+  const tried = [];
+  for (const f of fronts) tried.push({ ...(await evaluate(entry, group, f.front, heightFree, maxDeformation)), primary: f.primary });
+  const primary = tried[0];
+  const best = tried.reduce((b, t) => (t.deformation < b.deformation - 0.05 ? t : b), primary);
+  const yaw = (best.yawDeg * Math.PI) / 180;
+  const centre = [(best.built.min[0] + best.built.max[0]) / 2, (best.built.min[2] + best.built.max[2]) / 2];
+  const off = [centre[0] * best.scale[0], centre[1] * best.scale[2]];
+  const gc = group.box.center;
+  const pos = [gc[0] - (off[0] * Math.cos(yaw) + off[1] * Math.sin(yaw)), group.box.min[1] - best.built.min[1] * best.scale[1], gc[2] - (-off[0] * Math.sin(yaw) + off[1] * Math.cos(yaw))].map(r3);
+  // measure what actually stands in the world
+  const create = await factory(entry.id); const g = create(best.params); const holder = new THREE.Group(); holder.add(g);
+  holder.scale.set(...best.scale); holder.rotation.y = yaw; holder.position.set(...pos); holder.updateMatrixWorld(true);
+  const wb = new THREE.Box3().setFromObject(holder);
+  const world = { min: wb.min.toArray().map(r3), max: wb.max.toArray().map(r3), size: wb.getSize(new THREE.Vector3()).toArray().map(r3) };
+  const sizeErr = world.size.map((v, i) => r3(v / group.box.size[i] - 1));
+  const centreErr = [0, 2].map((i) => r3((world.min[i] + world.max[i]) / 2 - gc[i]));
+  const notes = [...best.notes];
+  if (!best.primary) notes.push(`front turned to ${best.yawDeg}° (the doubtful reading gave ${primary.yawDeg}° at ${(primary.deformation * 100).toFixed(0)} % deformation)`);
+  if (heightFree) notes.push('height free: the box height is a back, not the piece; step 7 fixes the contact heights');
+  return {
+    group: group.id, model: { id: entry.id, title: entry.title }, status: best.reasons.length ? 'rejected' : 'ok', reasons: best.reasons,
+    params: best.params, scale: best.scale.map(r3), yawDeg: best.yawDeg, pos,
+    deformation: r3(best.deformation), meanScale: r3(best.mean), heightFree,
+    target: group.box.size, achieved: world.size, sizeError: sizeErr, centreError: centreErr, notes,
+    tried: tried.map((t) => ({ yawDeg: t.yawDeg, deformation: r3(t.deformation), primary: t.primary })),
+  };
+}
+
+const isHeightFree = (group, orient) => /back slab|bed head/.test(orient.evidence.join(' '));
+
+/** Candidates for a group: search the index by what the scene calls it, local models only. */
+export function candidatesFor(idx, groupId, { limit = 6 } = {}) {
+  const alts = alternativesFor(groupId);
+  const hit = (m) => alts.some((words) => words.length && words.every((w) => m.title.toLowerCase().includes(w)));
+  const found = Object.values(idx.models).filter((m) => m.local && !m.error && m.class === 'prop' && hit(m));
+  return found.sort((x, y) => x.triangles - y.triangles).slice(0, limit);
+}
+
+/** Place every group of an oriented sheet: each candidate is tried, the best placement kept; `picks` forces a model per group. */
+export async function placeScene(sheet, idx, { picks = {}, limit = 6, maxDeformation = MAX_DEFORMATION } = {}) {
+  const out = [];
+  for (const group of sheet.groups) {
+    const orient = sheet.orientation.groups.find((o) => o.id === group.id);
+    const heightFree = isHeightFree(group, orient);
+    const cands = picks[group.id] ? [idx.models[picks[group.id]]].filter(Boolean) : candidatesFor(idx, group.id, { limit });
+    const results = [];
+    for (const m of cands) results.push(await placeGroup(group, orient, m, { heightFree, maxDeformation }));
+    results.sort((a, b) => (a.status === b.status ? a.deformation - b.deformation : a.status === 'ok' ? -1 : 1));
+    out.push({ group: group.id, chosen: results[0] || null, others: results.slice(1).map((r) => ({ model: r.model.title, status: r.status, deformation: r.deformation, reasons: r.reasons })), candidates: cands.length, needsSearch: !results.some((r) => r.status === 'ok') });
+  }
+  return out;
+}
+
+if (process.argv[1]?.endsWith('place.mjs') && process.argv[2]) {
+  const { readCozyClayScene } = await import('./read-scene.mjs'); const { orientSheet } = await import('./orient.mjs'); const { loadIndex } = await import('./polyfork-index.mjs');
+  const t = performance.now();
+  const res = await placeScene(orientSheet(readCozyClayScene(process.argv[2])), loadIndex());
+  for (const r of res) {
+    const c = r.chosen;
+    console.log(r.group.padEnd(8), c ? `${c.status.padEnd(8)} ${c.model.title.padEnd(18)} def ${(c.deformation * 100).toFixed(0).padStart(3)}% scale ${c.scale.join(',')} yaw ${c.yawDeg} err ${c.sizeError.map((v) => (v * 100).toFixed(0) + '%').join('/')} ${c.params ? JSON.stringify(c.params) : ''}${c.reasons.length ? ' ' + c.reasons.join('; ') : ''}` : 'no candidate', `(${r.candidates} tried)`);
+  }
+  console.log(`placed in ${(performance.now() - t).toFixed(0)} ms`);
+}

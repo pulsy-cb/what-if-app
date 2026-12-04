@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const sheet = await (await fetch('/sheet.json')).json();
-import { buildDressedRoom } from '/dressed.js';
+import { buildDressedRoom, buildPlacements } from '/dressed.js';
 const dressed = await (await fetch('/dressed.json')).json();
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1d22);
 const cam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 100);
@@ -19,7 +19,7 @@ const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, in
 const ctl = new OrbitControls(cam, r.domElement);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.6)); const dl = new THREE.DirectionalLight(0xffffff, 1.2); dl.position.set(3, 6, 2); scene.add(dl);
 const COLORS = { floor: 0x8a6b4a, wall: 0x6f7f95, opening: 0xc98a3a, furniture: 0x4f9d6b, small: 0xd4c24a, light: 0xffc787 };
-const layers = { room: new THREE.Group(), furniture: new THREE.Group(), groups: new THREE.Group(), dressed: new THREE.Group(), contacts: new THREE.Group(), fronts: new THREE.Group(), opening: new THREE.Group() };
+const layers = { room: new THREE.Group(), furniture: new THREE.Group(), groups: new THREE.Group(), dressed: new THREE.Group(), models: new THREE.Group(), contacts: new THREE.Group(), fronts: new THREE.Group(), opening: new THREE.Group() };
 Object.values(layers).forEach((g) => scene.add(g));
 const labels = [];
 const mesh = (b, color, opacity = 1) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...b.size), new THREE.MeshStandardMaterial({ color, transparent: opacity < 1, opacity })); m.position.set(...b.center); m.rotation.y = (b.yawDeg || 0) * Math.PI / 180; return m; };
@@ -45,20 +45,29 @@ for (const w of sheet.contacts.walks) dot([w.to[0], 0.03, w.to[1]], 0xb0ff7a, w.
 const arrow = (from, dir, conf, text) => { const col = conf >= 0.8 ? 0x3dff7a : conf >= 0.6 ? 0xffd23d : 0xff6b3d; const a = new THREE.ArrowHelper(new THREE.Vector3(dir[0], 0, dir[1]), new THREE.Vector3(...from), 0.7, col, 0.18, 0.12); layers.fronts.add(a); label(text, [from[0] + dir[0] * 0.8, from[1], from[2] + dir[1] * 0.8], 'fronts'); };
 for (const o of sheet.orientation.groups) { const g = sheet.groups.find((x) => x.id === o.id); arrow([g.box.center[0], Math.min(g.box.max[1], g.box.min[1] + 0.5), g.box.center[2]], o.front, o.confidence, o.id + ' ' + o.yawDeg + '° (' + o.confidence + ')'); for (const a of o.alternatives) arrow([g.box.center[0], g.box.min[1] + 0.3, g.box.center[2]], a.front, 0.3, 'alt ' + a.yawDeg + '°'); }
 for (const op of sheet.orientation.openings) { const d = sheet.room.openings.find((x) => x.id === op.id); const al = d.wallAxis === 'z' ? 2 : 0; const p = [0, 1, 0]; p[al] = d.center; p[d.wallAxis === 'z' ? 0 : 2] = d.wallLine; arrow(p, op.front, 1, op.id + ' → intérieur'); if (d.hinge?.swing) { const e = d.hinge.swing.leafCentreAt; const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, d.height, d.width), new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.25 })); m.position.set(e[0], d.height / 2, e[1]); m.rotation.y = (d.hinge.deg * Math.PI) / 180; layers.opening.add(m); } }
-const built = await buildDressedRoom(dressed); layers.dressed.add(built.root); layers.room.visible = false; layers.opening.visible = false;
+const built = await buildDressedRoom(dressed); layers.dressed.add(built.root); layers.room.visible = false; layers.opening.visible = false; layers.furniture.visible = false;
+let placed = null;
+async function loadModels(tol) {
+  layers.models.clear(); document.querySelectorAll('.lab[data-m]').forEach((e) => e.remove()); for (let i = labels.length - 1; i >= 0; i--) if (labels[i].layer === 'models') labels.splice(i, 1);
+  const data = await (await fetch('/placements.json?tol=' + tol)).json();
+  placed = await buildPlacements(data.placements); layers.models.add(placed.root);
+  for (const i of placed.info) label(i.text, i.pos, 'models').dataset.m = 1;
+  document.getElementById('placeinfo').innerHTML = placed.info.map((i) => (i.status === 'ok' ? '✔ ' : '✗ ') + i.text + (i.status === 'ok' ? '' : '<br>&nbsp;&nbsp;<small>' + (i.needsSearch ? 'aucun modèle local ne convient · ' : '') + i.reasons.join('; ') + '</small>')).join('<br>');
+}
 const b = sheet.room.bounds, c = b.center;
 const door = sheet.room.openings[0], dc = door ? [door.wallLine, 1.0, door.center] : [c[0], 1, c[2]];
 const view = { 'coin': { p: [c[0] + 4.5, 3.6, c[2] - 4.5] }, 'dessus': { p: [c[0], 8.5, c[2] + 0.001] }, 'porte': { p: [c[0] - 1.2, 1.5, dc[2] - 1.0], t: dc }, 'bureau': { p: [c[0] + 1.2, 1.6, c[2] - 2.4], t: [-0.8, 0.8, 1.2] }, 'fond': { p: [c[0], 1.8, c[2] - 5.5] } };
 const goto = (k) => { cam.position.set(...view[k].p); ctl.target.set(...(view[k].t || [c[0], 0.9, c[2]])); ctl.update(); };
 const hud = document.getElementById('hud');
 hud.innerHTML = '<b>' + sheet.source.scene + '</b> — pièce ' + b.size.map((v) => v.toFixed(2)).join(' × ') + ' m<br>' +
- Object.keys(layers).map((k) => `<label title="${k === 'opening' ? 'la porte telle que la prise CozyClay la fait (diagnostic)' : k === 'room' ? 'les boîtes brutes de CozyClay' : ''}"><input type="checkbox" data-l="${k}" ${k === 'room' || k === 'opening' ? '' : 'checked'}> ${k}</label>`).join('') + '<label>porte t=<span id="tv">0.0</span> s <input id="ts" type="range" min="0" max="8" step="0.05" value="0" style="width:160px"></label>' +
+ Object.keys(layers).map((k) => `<label title="${k === 'opening' ? 'la porte telle que la prise CozyClay la fait (diagnostic)' : k === 'room' ? 'les boîtes brutes de CozyClay' : ''}"><input type="checkbox" data-l="${k}" ${k === 'room' || k === 'opening' || k === 'furniture' ? '' : 'checked'}> ${k}</label>`).join('') + '<div style="margin-top:4px">tolérance de déformation <select id="tol"><option value="0.12">12 % (défaut)</option><option value="0.15">15 %</option><option value="0.3">30 %</option><option value="0.5">50 %</option></select></div><div id="placeinfo" style="margin:4px 0;font-size:12px">…</div>' + '<label>porte t=<span id="tv">0.0</span> s <input id="ts" type="range" min="0" max="8" step="0.05" value="0" style="width:160px"></label>' +
  '<div id="views">' + Object.keys(view).map((k) => `<button data-v="${k}">${k}</button>`).join('') + '</div>' +
  (sheet.orientation.warnings.length ? '<div style="margin-top:6px;color:#ffb36b">' + sheet.orientation.warnings.map((w) => '⚠ ' + w.code + ' — ' + (w.opening || w.group)).join('<br>') + '</div>' : '') + '<div style="margin-top:6px;color:#9ab">flèche verte/jaune/orange = devant (confiance haute/moyenne/basse) · vert = meubles · jaune = petits objets · orange = ouverture · rouge = charnière · bleu = assise · rose = mains · vert clair = marche</div>';
 hud.addEventListener('change', (e) => { if (e.target.dataset.l) layers[e.target.dataset.l].visible = e.target.checked; });
+hud.addEventListener('change', (e) => { if (e.target.id === 'tol') loadModels(e.target.value); });
 hud.addEventListener('input', (e) => { if (e.target.id === 'ts') { built.setTime(+e.target.value); document.getElementById('tv').textContent = (+e.target.value).toFixed(1); } });
 hud.addEventListener('click', (e) => { if (e.target.dataset.v) goto(e.target.dataset.v); });
-const q = new URLSearchParams(location.search); goto(q.get('view') || 'coin');
+const q = new URLSearchParams(location.search); await loadModels(q.get('tol') || 0.12); if (q.get('tol')) document.getElementById('tol').value = q.get('tol'); goto(q.get('view') || 'coin');
 if (q.get('t')) { built.setTime(+q.get('t')); document.getElementById('ts').value = q.get('t'); document.getElementById('tv').textContent = (+q.get('t')).toFixed(1); }
 for (const k of (q.get('hide') || '').split(',').filter(Boolean)) { layers[k].visible = false; const cb = hud.querySelector(`[data-l="${k}"]`); if (cb) cb.checked = false; }
 const v = new THREE.Vector3();
