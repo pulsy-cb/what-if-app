@@ -224,3 +224,81 @@ export function lightSources(roots, lamps = []) {
 
 /** Everything drawn casts and takes shadows (only the key and the lamps that ask for it cast). */
 export function shadowsOn(root) { root.traverse((o) => { if (o.isMesh || o.isSkinnedMesh) { o.castShadow = true; o.receiveShadow = true; } }); }
+
+// ── the drawn look (2D, inked) ──────────────────────────────────────────────────────────────────────────────────
+// The characters are MToon already (cel shading, outlines baked in the VRM); the set is turned the same way: its surfaces
+// lit in three flat bands, and every edge (a silhouette against what is behind, a fold where faces meet) inked by a pass
+// over the picture's depth and normals, the ink a darker shade of what it outlines, fading into the haze far away.
+
+/** three flat bands of light: shadow, half-light, light */
+function bands() { const t = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; }
+
+/** the set's materials (not the characters') turned to cel-shaded ones; the sky's light moved onto the hemisphere (no image light on toon) */
+export function drawSet(scene, lights = []) {
+  const grad = bands(), done = new Map();
+  scene.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh) return;
+    for (let p = o; p; p = p.parent) if (p.userData?.vrm) return;
+    const swap = (m) => {
+      if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) return m;
+      if (done.has(m)) return done.get(m);
+      const t = new THREE.MeshToonMaterial({ color: m.color, map: m.map, gradientMap: grad, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, alphaMap: m.alphaMap, side: m.side, vertexColors: m.vertexColors, normalMap: null });
+      done.set(m, t); return t;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
+  });
+  // toon surfaces take no image light: the share the environment carried goes to the hemisphere
+  const hemi = lights.find((l) => l.isHemisphereLight);
+  if (hemi && scene.environment && scene.environmentIntensity > 0) hemi.intensity += scene.environmentIntensity * Math.PI;
+}
+
+/** The key light's shadow box held around a point (the people on screen), snapped to its texels so it does not crawl. */
+export function fitKeyShadow(key, at, half = 15) {
+  if (!key?.castShadow) return;
+  const cam = key.shadow.camera, size = key.shadow.mapSize.x, texel = (2 * half) / size;
+  const dir = key.position.clone().sub(key.target.position).normalize(), dist = 60;
+  // snap the centre on the light's own grid (its view axes), so the same world point always falls on the same texel
+  const view = new THREE.Matrix4().lookAt(dir, new THREE.Vector3(), Math.abs(dir.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0));
+  const local = at.clone().applyMatrix4(view.clone().invert());
+  local.x = Math.round(local.x / texel) * texel; local.y = Math.round(local.y / texel) * texel;
+  const c = local.applyMatrix4(view);
+  key.target.position.copy(c); key.position.copy(c).addScaledVector(dir, dist);
+  Object.assign(cam, { left: -half, right: half, top: half, bottom: -half, near: 1, far: dist + 3 * half }); cam.updateProjectionMatrix();
+  key.target.updateMatrixWorld(); key.updateMatrixWorld();
+}
+
+/** Draws the scene with ink: render(camera) instead of renderer.render. Lines fade from fogNear to fogFar. */
+export function inkRenderer(renderer, scene, width, height, { fogNear = 30, fogFar = 90, ink = 0.22, thickness = 1 } = {}) {
+  const mk = (samples) => { const t = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples }); t.depthTexture = new THREE.DepthTexture(width, height); return t; };
+  const colour = mk(4), geo = mk(0), normals = new THREE.MeshNormalMaterial();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { tColour: { value: colour.texture }, tNormal: { value: geo.texture }, tDepth: { value: geo.depthTexture }, px: { value: new THREE.Vector2(thickness / width, thickness / height) }, near: { value: 0.05 }, far: { value: 250 }, fog: { value: new THREE.Vector2(fogNear, fogFar) }, ink: { value: ink } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D tColour, tNormal, tDepth; uniform vec2 px, fog; uniform float near, far, ink; varying vec2 vUv;
+      float lin(vec2 uv) { float z = texture2D(tDepth, uv).x * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }
+      vec3 nrm(vec2 uv) { return texture2D(tNormal, uv).xyz * 2.0 - 1.0; }
+      void main() {
+        vec3 c = texture2D(tColour, vUv).rgb; float d = lin(vUv); vec3 n = nrm(vUv);
+        float de = 0.0, ne = 0.0;
+        vec2 o[4]; o[0] = vec2(px.x, 0.0); o[1] = vec2(-px.x, 0.0); o[2] = vec2(0.0, px.y); o[3] = vec2(0.0, -px.y);
+        for (int i = 0; i < 4; i++) { float dn = lin(vUv + o[i]); de = max(de, (dn - d) / max(d, 1e-3)); ne = max(ne, 1.0 - dot(n, nrm(vUv + o[i]))); }
+        float edge = max(smoothstep(0.04, 0.12, de), smoothstep(0.25, 0.6, ne));
+        edge *= 1.0 - smoothstep(fog.x, fog.y, d);                          // far away the haze swallows the lines
+        gl_FragColor = vec4(c * mix(1.0, ink, edge), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    depthTest: false, depthWrite: false, toneMapped: true,
+  }));
+  const post = new THREE.Scene(), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); post.add(quad); quad.frustumCulled = false;
+  return function render(camera) {
+    quad.material.uniforms.near.value = camera.near; quad.material.uniforms.far.value = camera.far;
+    const bg = scene.background, fogKeep = scene.fog;
+    scene.overrideMaterial = normals; scene.background = null; scene.fog = null;
+    renderer.setRenderTarget(geo); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+    scene.overrideMaterial = null; scene.background = bg; scene.fog = fogKeep;
+    renderer.setRenderTarget(colour); renderer.render(scene, camera);
+    renderer.setRenderTarget(null); renderer.render(post, flat);
+  };
+}
