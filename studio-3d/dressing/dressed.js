@@ -76,8 +76,12 @@ export async function buildPlacements(placements, polyforkBase = '/polyfork') {
   const root = new THREE.Group(); const info = [];
   for (const r of placements) {
     const p = r.chosen; if (!p) continue;
-    const mod = await import(`${polyforkBase}/${p.model.id}.mjs`);
-    const holder = new THREE.Group(); holder.add(mod.createAsset(p.params));
+    const holder = new THREE.Group();
+    if (p.model.id.startsWith('pp:')) {                                   // a Poly Pizza model: the file, scaled to metres by the unit placement chose
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+      const gltf = await new GLTFLoader().loadAsync(`/polypizza/${p.model.id.slice(3)}.glb`);
+      gltf.scene.scale.setScalar(p.params?.unit ?? 1); holder.add(gltf.scene);
+    } else holder.add((await import(`${polyforkBase}/${p.model.id}.mjs`)).createAsset(p.params));
     holder.scale.set(...p.scale); holder.rotation.y = p.yawDeg * Math.PI / 180; holder.position.set(...p.pos);
     if (p.status !== 'ok') holder.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.55; if (o.material.emissive) o.material.emissive.set(0x661111); } });
     root.add(holder);

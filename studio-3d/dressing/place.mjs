@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 
+import { isGlbId, glbFactory, glbUnit } from './glb.mjs';
 const POLYFORK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../polyfork');
 export const MAX_DEFORMATION = 0.15, MIN_SCALE = 0.75, MAX_SCALE = 1.3;
 const ABS_OK_M = 0.02;                                                   // an axis off by less than 2 cm is a match (a keyboard 7 mm too thick is not a 27 % deformation)
@@ -29,7 +30,7 @@ export async function buildPlaced(p) {
 // every word of at least one alternative (the index is English; the scene may be French).
 export const WORDS = {
   lit: [['bed']], bed: [['bed']], chaise: [['chair']], chair: [['chair']], fauteuil: [['armchair']], bureau: [['desk']], desk: [['desk']],
-  commode: [['sideboard'], ['filing', 'cabinet'], ['bedside'], ['dresser'], ['drawers'], ['chest']], armoire: [['wardrobe']], ecran: [['monitor']], screen: [['monitor']],
+  commode: [['sideboard'], ['filing', 'cabinet'], ['bedside'], ['dresser'], ['drawers'], ['locker']], armoire: [['wardrobe']], ecran: [['monitor']], screen: [['monitor']],
   clavier: [['keyboard']], keyboard: [['keyboard']], souris: [['mouse']], canape: [['sofa']], sofa: [['sofa']], table: [['table']], etagere: [['shelf'], ['bookshelf']],
   bibliotheque: [['bookcase']], lampe: [['lamp']], tapis: [['rug']], ordinateur: [['laptop']], laptop: [['laptop']], tasse: [['mug']], mug: [['mug']],
   radiateur: [['radiator']], rideau: [['curtain']], plante: [['plant']],
@@ -39,10 +40,14 @@ export const alternativesFor = (groupId) => WORDS[strip(groupId).split(/[_\s-]+/
 export const queryFor = (groupId) => alternativesFor(groupId).map((a) => a.join(' ')).join(' ');
 
 const modCache = new Map();
-const factory = async (id) => { if (!modCache.has(id)) modCache.set(id, (await import(pathToFileURL(path.join(POLYFORK, `${id}.mjs`)).href)).createAsset); return modCache.get(id); };
+const factory = async (id) => { if (isGlbId(id)) return glbFactory(id); if (!modCache.has(id)) modCache.set(id, (await import(pathToFileURL(path.join(POLYFORK, `${id}.mjs`)).href)).createAsset); return modCache.get(id); };
 
 /** Solve the size knobs against real builds: choices first (greedy), then ranges axis by axis with a secant step. */
 async function fitKnobs(entry, target, matched) {
+  if (entry.glb) {                                                       // a fixed model: only its units are unknown
+    const u = glbUnit(entry.sizeM, target);
+    return { params: { unit: u }, built: { size: entry.sizeM.map((v) => v * u), min: entry.glb.min.map((v) => v * u), max: entry.glb.max.map((v) => v * u) }, notes: u === 1 ? [] : [`units ×${u} (model authored in ${u === 0.01 ? 'cm' : u === 0.001 ? 'mm' : 'inches'})`] };
+  }
   const create = await factory(entry.id);
   const err = (s) => matched.reduce((a, m, i) => a + (m ? Math.abs(s[i] / target[i] - 1) : 0), 0);
   const knobs = Object.entries(entry.knobs || {}).filter(([, k]) => k.role === 'size');
@@ -72,10 +77,12 @@ async function fitKnobs(entry, target, matched) {
 }
 
 /** The extents the model must have for a piece facing `front`: local width x depth along the piece's world axes. */
-const localTarget = (box, front) => (Math.abs(front[1]) >= Math.abs(front[0]) ? [box.size[0], box.size[1], box.size[2]] : [box.size[2], box.size[1], box.size[0]]);
+const alongZ = (v) => Math.abs(v[1]) >= Math.abs(v[0]);
+const localTarget = (box, front, modelFront = [0, 1]) => (alongZ(front) === alongZ(modelFront) ? [box.size[0], box.size[1], box.size[2]] : [box.size[2], box.size[1], box.size[0]]);
 
 async function evaluate(entry, group, front, heightFree, maxDeformation) {
-  const target = localTarget(group.box, front);
+  const mf = entry.glb ? entry.front.local : [0, 1];                      // Polyfork's front is +z; a glb's is read from its shape
+  const target = localTarget(group.box, front, mf);
   const matched = [true, !heightFree, true];
   const { params, built, notes } = await fitKnobs(entry, target, matched);
   const close = built.size.map((v, i) => Math.abs(target[i] - v) <= ABS_OK_M);
@@ -87,7 +94,7 @@ async function evaluate(entry, group, front, heightFree, maxDeformation) {
   const reasons = [];
   if (deformation > maxDeformation) reasons.push(`deformation ${(deformation * 100).toFixed(1)} % over the ${(maxDeformation * 100).toFixed(0)} % limit`);
   if (mean < MIN_SCALE || mean > MAX_SCALE) reasons.push(`mean scale ${mean.toFixed(2)} outside ${MIN_SCALE}–${MAX_SCALE}`);
-  return { front, yawDeg: headingOf(front), target, params, built, notes, scale, deformation, mean, reasons };
+  return { front, yawDeg: (headingOf(front) - headingOf(mf) + 360) % 360, target, params, built, notes, scale, deformation, mean, reasons };
 }
 
 /** Place one group with one model; returns the placement (status 'ok' | 'rejected') with a measured match. */
@@ -124,11 +131,14 @@ export async function placeGroup(group, orientation, entry, { heightFree = false
 const isHeightFree = (group, orient) => /back slab|bed head/.test(orient.evidence.join(' '));
 
 /** Candidates for a group: search the index by what the scene calls it, local models only. */
-export function candidatesFor(idx, groupId, { limit = 6 } = {}) {
+export function candidatesFor(idx, groupId, { limit = 6, box = null } = {}) {
   const alts = alternativesFor(groupId);
   const hit = (m) => alts.some((words) => words.length && words.every((w) => m.title.toLowerCase().includes(w)));
   const found = Object.values(idx.models).filter((m) => m.local && !m.error && m.class === 'prop' && hit(m));
-  return found.sort((x, y) => x.triangles - y.triangles).slice(0, limit);
+  // with the box known, keep the models whose size is closest to it (sorted dimensions: the quarter turn is not known yet); else the lightest
+  const sorted = (v) => [...v].sort((a, b) => a - b);
+  const gap = (m) => { const u = m.glb ? glbUnit(m.sizeM, box.size) : 1; const a = sorted(m.sizeM.map((v) => v * u)), b = sorted(box.size); return a.reduce((t, v, i) => t + Math.abs(Math.log(v / b[i])), 0); };
+  return found.sort(box ? (x, y) => gap(x) - gap(y) : (x, y) => x.triangles - y.triangles).slice(0, limit);
 }
 
 /** Place every group of an oriented sheet: each candidate is tried, the best placement kept; `picks` forces a model per group. */
@@ -137,9 +147,15 @@ export async function placeScene(sheet, idx, { picks = {}, limit = 6, maxDeforma
   for (const group of sheet.groups) {
     const orient = sheet.orientation.groups.find((o) => o.id === group.id);
     const heightFree = isHeightFree(group, orient);
-    const cands = picks[group.id] ? [idx.models[picks[group.id]]].filter(Boolean) : candidatesFor(idx, group.id, { limit });
+    // a pick is a model id, or { model, maxDeformation, why }: an explicit, recorded decision to accept more deformation for this piece
+    const pick = typeof picks[group.id] === 'string' ? { model: picks[group.id] } : picks[group.id];
+    const cands = pick ? [idx.models[pick.model]].filter(Boolean) : candidatesFor(idx, group.id, { limit, box: group.box });
     const results = [];
-    for (const m of cands) results.push(await placeGroup(group, orient, m, { heightFree, maxDeformation }));
+    for (const m of cands) {
+      const r = await placeGroup(group, orient, m, { heightFree, maxDeformation: pick?.maxDeformation ?? maxDeformation });
+      if (pick?.maxDeformation) r.notes.push(`deformation up to ${(pick.maxDeformation * 100).toFixed(0)} % accepted for this piece${pick.why ? `: ${pick.why}` : ''}`);
+      results.push(r);
+    }
     results.sort((a, b) => (a.status === b.status ? a.deformation - b.deformation : a.status === 'ok' ? -1 : 1));
     out.push({ group: group.id, chosen: results[0] || null, others: results.slice(1).map((r) => ({ model: r.model.title, status: r.status, deformation: r.deformation, reasons: r.reasons })), candidates: cands.length, needsSearch: !results.some((r) => r.status === 'ok') });
   }

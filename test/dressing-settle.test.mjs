@@ -7,7 +7,7 @@ import { placeScene } from '../studio-3d/dressing/place.mjs';
 import { settleScene } from '../studio-3d/dressing/settle.mjs';
 
 const sheet = orientSheet(readCozyClayScene(new URL('./fixtures/cozyclay-ado.cclayproject', import.meta.url).pathname));
-const idx = loadIndex();
+const idx = loadIndex({ extra: false });
 const run = await placeScene(sheet, idx);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const settled = await settleScene(sheet, clone(run));

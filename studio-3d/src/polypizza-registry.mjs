@@ -106,6 +106,12 @@ export function localModelPath(id) {
  * tree and POSITION accessor min/max. Returns null when no mesh declares its bounds.
  */
 export function measureGlb(buffer) {
+  const b = measureGlbBox(buffer);
+  return b ? b.size : null;
+}
+
+/** Same measure, with where the box sits: { min, max, size } in model units (the origin matters to stand the model on a floor). */
+export function measureGlbBox(buffer) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (buf.length < 20 || buf.toString('utf8', 0, 4) !== 'glTF') throw new Error('not a GLB file');
   const jsonLen = buf.readUInt32LE(12);
@@ -143,7 +149,8 @@ export function measureGlb(buffer) {
   for (const root of scene?.nodes || []) visit(root, new THREE.Matrix4());
   if (box.isEmpty()) return null;
   const s = box.getSize(new THREE.Vector3());
-  return [s.x, s.y, s.z].map((v) => Math.round(v * 1000) / 1000);
+  const r = (v) => Math.round(v * 1000) / 1000;
+  return { min: box.min.toArray().map(r), max: box.max.toArray().map(r), size: [s.x, s.y, s.z].map(r) };
 }
 
 /** Download (once), measure and record a model. Returns the index entry. */

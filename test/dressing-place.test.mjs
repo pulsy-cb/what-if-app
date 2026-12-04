@@ -6,7 +6,7 @@ import { loadIndex } from '../studio-3d/dressing/polyfork-index.mjs';
 import { placeScene, candidatesFor, queryFor, MAX_DEFORMATION } from '../studio-3d/dressing/place.mjs';
 
 const sheet = orientSheet(readCozyClayScene(new URL('./fixtures/cozyclay-ado.cclayproject', import.meta.url).pathname));
-const idx = loadIndex();
+const idx = loadIndex({ extra: false });
 const run = await placeScene(sheet, idx);
 const at = (id) => run.find((r) => r.group === id);
 

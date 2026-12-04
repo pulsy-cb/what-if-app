@@ -86,22 +86,38 @@ async function probe(id, catalogEntry) {
   return entry;
 }
 
+/** One model's index entry: catalogue facts, then (when the .mjs is local) the measured size, front and knobs. */
+export async function indexEntry(id, c) {
+  const base = {
+    id, title: c.title, class: c.class, kit: c.kit, triangles: c.triangles, catalogSizeM: c.size_m ? [c.size_m.x, c.size_m.y, c.size_m.z] : null,
+    tags: [...new Set(`${c.title} ${c.description || ''}`.toLowerCase().match(/[a-zà-ÿ]{3,}/g) || [])].slice(0, 40),
+    license: 'polyfork free: own-project use, no resale of the file',
+  };
+  if (!fs.existsSync(path.join(POLYFORK, `${id}.mjs`))) return { ...base, local: false, sizeM: base.catalogSizeM, front: { local: [0, 1], evidence: 'convention (+z), not measured: model not downloaded' } };
+  try { return { ...base, local: true, ...(await probe(id, c)) }; } catch (e) { return { ...base, local: true, error: String(e.message).slice(0, 120) }; }
+}
+
 export async function buildIndex({ log = () => {} } = {}) {
   const catalog = JSON.parse(fs.readFileSync(path.join(POLYFORK, 'catalog.json'), 'utf8'));
   const out = {};
   for (const [id, c] of Object.entries(catalog)) {
-    const base = {
-      id, title: c.title, class: c.class, kit: c.kit, triangles: c.triangles, catalogSizeM: c.size_m ? [c.size_m.x, c.size_m.y, c.size_m.z] : null,
-      tags: [...new Set(`${c.title} ${c.description || ''}`.toLowerCase().match(/[a-zà-ÿ]{3,}/g) || [])].slice(0, 40),
-      license: 'polyfork free: own-project use, no resale of the file',
-    };
-    if (!fs.existsSync(path.join(POLYFORK, `${id}.mjs`))) { out[id] = { ...base, local: false, sizeM: base.catalogSizeM, front: { local: [0, 1], evidence: 'convention (+z), not measured: model not downloaded' } }; continue; }
-    try { out[id] = { ...base, local: true, ...(await probe(id, c)) }; } catch (e) { out[id] = { ...base, local: true, error: String(e.message).slice(0, 120) }; log(`! ${id}: ${e.message}`); }
+    out[id] = await indexEntry(id, c);
+    if (out[id].error) log(`! ${id}: ${out[id].error}`);
   }
   return { schema: 'dressing.polyfork-index.v1', builtAt: new Date().toISOString().slice(0, 10), count: Object.keys(out).length, models: out };
 }
 
-export function loadIndex() { return JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8')); }
+// Models fetched on demand (step 8) depend on what this machine downloaded: kept apart from the committed index, merged on load.
+export const EXTRA_PATH = path.join(here, 'index', 'polyfork-extra.json');
+export function loadIndex({ extra = true } = {}) {
+  const idx = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8'));
+  if (extra && fs.existsSync(EXTRA_PATH)) { Object.assign(idx.models, JSON.parse(fs.readFileSync(EXTRA_PATH, 'utf8'))); idx.count = Object.keys(idx.models).length; }
+  return idx;
+}
+export function saveExtra(entries) {
+  const cur = fs.existsSync(EXTRA_PATH) ? JSON.parse(fs.readFileSync(EXTRA_PATH, 'utf8')) : {};
+  fs.writeFileSync(EXTRA_PATH, JSON.stringify({ ...cur, ...entries }));
+}
 
 /** Text search on title and description words (French or English words are matched against the English tags as given). */
 export function searchIndex(idx, query, { limit = 10, cls = null } = {}) {

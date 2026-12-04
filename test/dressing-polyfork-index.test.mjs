@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadIndex, parseOptions, searchIndex } from '../studio-3d/dressing/polyfork-index.mjs';
 
-const idx = loadIndex();
+const idx = loadIndex({ extra: false });
 const models = Object.values(idx.models);
 const measured = models.filter((m) => m.local && !m.error);
 

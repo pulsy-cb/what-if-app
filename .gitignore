@@ -15,3 +15,6 @@ docs/screenshots/
 studio-3d/polyfork/kits-cache.json
 .DS_Store
 **/.DS_Store
+
+# dressing: models fetched on demand on this machine
+studio-3d/dressing/index/polyfork-extra.json
