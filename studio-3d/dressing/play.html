@@ -1,0 +1,84 @@
+<!doctype html><meta charset="utf-8"><title>Aperçu — décor habillé + prises CozyClay</title>
+<style>
+ html,body{margin:0;height:100%;background:#0d0e11;color:#ddd;font:13px system-ui;overflow:hidden}
+ #stage{position:fixed;inset:0 0 56px 0;display:flex;align-items:center;justify-content:center}
+ canvas{max-width:100%;max-height:100%;background:#000}
+ #bar{position:fixed;bottom:0;left:0;right:0;height:56px;background:#15171c;display:flex;align-items:center;gap:10px;padding:0 12px}
+ #bar input[type=range]{flex:1} #info{position:fixed;top:8px;left:8px;background:#000a;padding:6px 10px;border-radius:6px}
+ button,select{background:#2a2d35;color:#ddd;border:1px solid #444;border-radius:4px;padding:4px 9px}
+</style>
+<div id="stage"></div><div id="info"></div>
+<div id="bar"><button id="play">⏸</button><input id="seek" type="range" min="0" value="0"><span id="clock"></span>
+ <span id="shots"></span><label><input id="free" type="checkbox"> caméra libre</label>
+ <select id="speed"><option value="0.25">×0.25</option><option value="0.5">×0.5</option><option value="1" selected>×1</option></select></div>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/","@pixiv/three-vrm":"/vrm/three-vrm.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { buildDressedRoom, buildPlacements } from '/dressed.js';
+const info = document.getElementById('info');
+window.addEventListener('unhandledrejection', (e) => { info.textContent = 'ERREUR ' + (e.reason?.message || e.reason); console.error('PLAYERR', e.reason?.stack || e.reason); });
+const P = await (await fetch('/preview.json')).json();
+const q = new URLSearchParams(location.search);
+const W = 1280, H = Math.round(W * (P.aspect === '16:9' ? 9 / 16 : 9 / 16));
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171c);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.getElementById('stage').appendChild(r.domElement);
+const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 60); const free = new THREE.PerspectiveCamera(50, W / H, 0.05, 60); free.position.set(-2.2, 2.2, -2); 
+const ctl = new OrbitControls(free, r.domElement); ctl.target.set(1.5, 0.9, 0.8);
+scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun);
+const room = await buildDressedRoom(P.dressed.room); scene.add(room.root);
+const placed = await buildPlacements(P.dressed.placements); scene.add(placed.root);
+const DEG = Math.PI / 180, SOLE = 0.075, chars = [];
+for (const c of P.characters) {
+  if (!c.vrm) continue;
+  info.textContent = 'chargement ' + c.vrm + '…';
+  const gltf = await new GLTFLoader().register((p) => new VRMLoaderPlugin(p)).loadAsync(`/characters/${c.vrm}`);
+  const vrm = gltf.userData.vrm; VRMUtils.rotateVRM0(vrm); scene.add(vrm.scene);
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips'); const rest = hips.position.clone();
+  chars.push({ c, vrm, hips, rest, k: rest.y / (1.04 * (c.placement.scale || 1)) });
+}
+const FPS = P.fps, N = P.frameCount; let frame = 0, playing = true, speed = 1, last = performance.now(), acc = 0;
+function pose(f) {
+  for (const o of chars) {
+    const t = o.c.take, i = Math.min(f, t.frames - 1), pl = o.c.placement;
+    for (const [bone, arr] of Object.entries(t.bones)) { const n = o.vrm.humanoid.getNormalizedBoneNode(bone); if (n) n.quaternion.fromArray(arr[i]); }
+    o.hips.position.set(o.rest.x, t.hipsY[i] * o.k, o.rest.z);          // the take's hips are world coordinates: height scaled to this model's proportions
+    o.vrm.scene.position.set(t.root[i][0], pl.y, t.root[i][1]);
+    o.vrm.scene.rotation.y = t.yaw0Deg * DEG;
+    o.vrm.update(1 / FPS); o.vrm.scene.updateMatrixWorld(true);
+    // the take's pelvis is where its own rig put it: bring this model's pelvis over the seat, and its feet to the floor
+    if (o.c.seat && f >= o.c.seat.fromFrame && t.hipsY[i] < 0.9 * Math.max(...t.hipsY)) {
+      const L = o.vrm.humanoid.getNormalizedBoneNode('leftUpperLeg').getWorldPosition(new THREE.Vector3()), R = o.vrm.humanoid.getNormalizedBoneNode('rightUpperLeg').getWorldPosition(new THREE.Vector3());
+      o.vrm.scene.position.x += o.c.seat.center[0] - (L.x + R.x) / 2; o.vrm.scene.position.z += o.c.seat.center[1] - (L.z + R.z) / 2;
+    }
+    o.vrm.scene.updateMatrixWorld(true);
+    const ank = Math.min(...['leftFoot', 'rightFoot'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n).getWorldPosition(new THREE.Vector3()).y));
+    o.vrm.scene.position.y += SOLE - ank; o.vrm.update(1 / FPS);
+  }
+  room.setTime(f / FPS);
+}
+const shotAt = (f) => P.shots.find((s) => f >= s.from && f <= s.to) || P.shots[P.shots.length - 1];
+const seek = document.getElementById('seek'); seek.max = N - 1;
+const clock = document.getElementById('clock'), shotsEl = document.getElementById('shots');
+P.shots.forEach((s) => { const b = document.createElement('button'); b.textContent = s.name; b.onclick = () => { frame = s.from; }; shotsEl.appendChild(b); });
+document.getElementById('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '⏸' : '▶'; };
+seek.oninput = () => { frame = Number(seek.value); playing = false; document.getElementById('play').textContent = '▶'; };
+document.getElementById('speed').onchange = (e) => { speed = Number(e.target.value); };
+const freeBox = document.getElementById('free');
+if (q.has('t')) { frame = Math.round(Number(q.get('t')) * FPS); playing = false; document.getElementById('play').textContent = '▶'; }
+if (q.has('free')) freeBox.checked = true;
+if (q.has('cam')) { const v = q.get('cam').split(',').map(Number); free.position.set(v[0], v[1], v[2]); ctl.target.set(v[3], v[4], v[5]); ctl.update(); freeBox.checked = true; }
+function frameCam(s) { const k = s.camera; cam.position.set(...k.pos); cam.rotation.set(k.pitch, k.yaw, 0, 'YXZ'); cam.fov = k.fovDeg; cam.updateProjectionMatrix(); }
+function tick(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (playing) { acc += dt * speed * FPS; const adv = Math.floor(acc); acc -= adv; frame = (frame + adv) % N; }
+  frame = Math.max(0, Math.min(N - 1, frame)); seek.value = frame;
+  pose(frame); const s = shotAt(frame); frameCam(s);
+  clock.textContent = `${(frame / FPS).toFixed(2)} s / ${(N / FPS).toFixed(1)} s`;
+  info.textContent = `${s.name} · image ${frame}`;
+  r.render(scene, freeBox.checked ? free : cam); requestAnimationFrame(tick);
+}
+window.__chars = chars; window.__ready = true; requestAnimationFrame(tick);
+</script>
