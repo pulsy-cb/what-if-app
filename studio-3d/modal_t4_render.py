@@ -402,6 +402,7 @@ def _zip_dressing_preview(studio_dir: pathlib.Path, chars_dir: pathlib.Path, pre
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
         zf.write(studio_dir / "dressing" / "play.html", "play.html")
         zf.write(studio_dir / "dressing" / "dressed.js", "dressed.js")
+        zf.write(studio_dir / "dressing" / "hdr-maps.js", "hdr-maps.js")
         zf.write(preview_path, "preview.json")
         for f in (three / "build").glob("*.js"):
             zf.write(f, f"three/build/{f.name}")

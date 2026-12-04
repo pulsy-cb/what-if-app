@@ -40,6 +40,7 @@ http.createServer((req, res) => {
     const idx = loadIndex(); placeScene(sheet, idx, { maxDeformation: tol, picks: picksFile ? JSON.parse(fs.readFileSync(picksFile, 'utf8')) : {} }).then(async (run) => ({ ...(await settleScene(sheet, run)), credits: creditsFor(run, idx) })).then((s) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ tol, ...s })); }).catch((e) => { res.writeHead(500); res.end(String(e.message)); });
     return;
   }
+  if (url === '/hdr-maps.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(here, 'hdr-maps.js'))); }
   if (url === '/dressed.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(here, 'dressed.js'))); }
   if (url.startsWith('/three/')) {
     const f = path.resolve(THREE_ROOT, '.' + url.slice(6));

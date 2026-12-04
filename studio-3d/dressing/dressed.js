@@ -1,5 +1,6 @@
 // Browser side of step 4: builds the dressed room (parquet, paint, baseboards, casing, real door) from dressed-room.v1.
 import * as THREE from 'three';
+import { builtinHdr, gradientSky, horizonOf } from '/hdr-maps.js';
 
 function parquetTexture(m) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 1024; const g = c.getContext('2d');
@@ -139,11 +140,35 @@ export async function buildPlacements(placements, polyforkBase = '/polyfork', { 
  * Phase D: the stage look (lighting.mjs stageLook) and the scene's lamps on a three.js scene and renderer. `bounds` (min/max)
  * fits the key's shadow box to the set. Returns the lights it added.
  */
-export function applyStageLook(scene, renderer, look, lamps = [], bounds = null) {
+const equirect = ({ width, height, data }) => { const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.LinearSRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+/** An HDR map's pixels: a built-in drawn here, or the file the project carries (data URL; .hdr, .exr or a picture). */
+async function hdrMapOf(look) {
+  const b = builtinHdr(look.hdr.id); if (b) return { texture: equirect(b), horizon: b.horizon };
+  if (!look.hdrFile) return null;
+  const { type, url } = look.hdrFile;
+  const Loader = type === 'image/vnd.radiance' ? (await import('three/addons/loaders/RGBELoader.js')).RGBELoader : type === 'image/x-exr' ? (await import('three/addons/loaders/EXRLoader.js')).EXRLoader : THREE.TextureLoader;
+  const loader = new Loader(); if (loader.setDataType) loader.setDataType(THREE.FloatType);
+  const t = await loader.loadAsync(url); t.mapping = THREE.EquirectangularReflectionMapping;
+  if (Loader === THREE.TextureLoader) { t.colorSpace = THREE.SRGBColorSpace; return { texture: t, horizon: [0.5, 0.5, 0.5] }; }
+  const img = t.image, f32 = img.data instanceof Float32Array ? img.data : Float32Array.from(img.data, (h) => THREE.DataUtils.fromHalfFloat(h));
+  return { texture: t, horizon: horizonOf({ width: img.width, height: img.height, data: f32 }) };
+}
+
+/**
+ * The stage look on a three.js scene: behind the set, the sky (a gradient from the horizon colour up to skyTop) or the HDR
+ * map; the haze fades the ground into the horizon's colour, so the set never ends on a void; the map, or the look's sky
+ * gradient, lights the set from all around; the key, fill, rim, hemisphere, ambient and the scene's lamps.
+ */
+export async function applyStageLook(scene, renderer, look, lamps = [], bounds = null) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = look.exposure;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-  scene.background = new THREE.Color(look.sky);
-  scene.fog = new THREE.Fog(look.sky, look.fog.near, look.fog.far);
+  const hdr = look.hdr ? await hdrMapOf(look).catch((e) => { console.warn('hdr', look.hdr.id, e); return null; }) : null;
+  const turn = hdr ? (look.hdr.rotation * Math.PI) / 180 : 0;
+  const horizon = hdr && look.hdr.background ? new THREE.Color().setRGB(...hdr.horizon.map((v) => v * look.hdr.intensity), THREE.LinearSRGBColorSpace) : new THREE.Color(look.sky);
+  scene.background = hdr && look.hdr.background ? hdr.texture : look.skyTop ? equirect(gradientSky(look.sky, look.skyTop)) : horizon;
+  scene.backgroundIntensity = hdr && look.hdr.background ? look.hdr.intensity : 1;
+  scene.backgroundRotation?.set(0, turn, 0); scene.environmentRotation?.set(0, turn, 0);
+  scene.fog = new THREE.Fog(horizon, look.fog.near, look.fog.far);
   const added = [];
   const add = (l) => { scene.add(l); added.push(l); if (l.target) { scene.add(l.target); } return l; };
   add(new THREE.HemisphereLight(look.hemi.sky, look.hemi.ground, look.hemi.intensity));
@@ -155,7 +180,9 @@ export function applyStageLook(scene, renderer, look, lamps = [], bounds = null)
   key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = look.key.shadowRadius; key.shadow.normalBias = look.key.shadowNormalBias;
   Object.assign(key.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 0.1, far: new THREE.Vector3(...look.key.pos).length() + 2 * half }); key.shadow.camera.updateProjectionMatrix();
   for (const f of [look.fill, look.rim]) { const d = add(new THREE.DirectionalLight(f.color, f.intensity)); d.position.set(...f.pos); }
-  if (look.env && look.envIntensity > 0) {                                   // the sky as light: gradient, ground, a glow toward the sun
+  if (hdr && look.hdr.envIntensity > 0) {                                     // the map is the light from all around
+    const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(hdr.texture).texture; scene.environmentIntensity = look.hdr.envIntensity; pm.dispose();
+  } else if (look.env && look.envIntensity > 0) {                                   // the sky as light: gradient, ground, a glow toward the sun
     const W = 128, H = 64, data = new Float32Array(W * H * 4), e = look.env, mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
     for (let row = 0; row < H; row++) for (let col = 0; col < W; col++) {
       const v = (row + 0.5) / H, u = (col + 0.5) / W, el = (v - 0.5) * Math.PI, az = (u - 0.5) * 2 * Math.PI;

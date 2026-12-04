@@ -20,17 +20,20 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { buildDressedRoom, buildPlacements, applyStageLook, shadowsOn } from '/dressed.js';
 const info = document.getElementById('info');
 window.addEventListener('unhandledrejection', (e) => { info.textContent = 'ERREUR ' + (e.reason?.message || e.reason); console.error('PLAYERR', e.reason?.stack || e.reason); });
-const P = await (await fetch('/preview.json')).json();
-const q = new URLSearchParams(location.search);
+const q = new URLSearchParams(location.search), SCENE = Number(q.get('s')) || 0;
+const P = await (await fetch(`/preview.json?s=${SCENE}`)).json();
+// a multi-scene project: one button per scene, and playing runs on into the next scene
+const SCENES = await fetch('/scenes.json').then((x) => (x.ok ? x.json() : [])).catch(() => []);
 const W = 1280, H = Math.round(W * (P.aspect === '16:9' ? 9 / 16 : 9 / 16));
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171c);
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(W, H); r.shadowMap.enabled = true; document.getElementById('stage').appendChild(r.domElement);
-const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 250); const free = new THREE.PerspectiveCamera(50, W / H, 0.05, 60); free.position.set(-2.2, 2.2, -2); 
+const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 250); const free = new THREE.PerspectiveCamera(50, W / H, 0.05, 600); free.position.set(-2.2, 2.2, -2); 
 const ctl = new OrbitControls(free, r.domElement); ctl.target.set(1.5, 0.9, 0.8);
 // the scene's own light (phase D): CozyClay's stage look and its lamps; a preview without it keeps a plain studio light
-if (P.look) applyStageLook(scene, r, P.look, P.lamps || [], P.dressed.room.bounds);
+if (P.look) await applyStageLook(scene, r, P.look, P.lamps || [], P.dressed.room.bounds);
 // outside, CozyClay's deck (stage.floor) runs to the horizon: a ground under the dressed set, a hair below it
-if (P.look && P.deck && P.dressed.room.kind !== 'interior') { const g = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: P.look.hemi.ground, roughness: 1 })); g.rotation.x = -Math.PI / 2; g.position.set(P.dressed.room.bounds.center[0], -0.005, P.dressed.room.bounds.center[2]); scene.add(g); } else { scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun); }
+if (P.look && P.deck && P.dressed.room.kind !== 'interior') { const g = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: P.look.hemi.ground, roughness: 1 })); g.rotation.x = -Math.PI / 2; g.position.set(P.dressed.room.bounds.center[0], -0.005, P.dressed.room.bounds.center[2]); scene.add(g); }
+if (!P.look) { scene.add(new THREE.HemisphereLight(0xfff2dd, 0x4a3a30, 1.5)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1.5, 3.2, -1); scene.add(sun); }
 const room = await buildDressedRoom(P.dressed.room); scene.add(room.root);
 const placed = await buildPlacements(P.dressed.placements); scene.add(placed.root);
 // what moves (phase B): a piece is drawn at D(f) · its placed pose, D the rigid motion of the CozyClay object it replaces
@@ -158,6 +161,7 @@ function posePeople(f) {
 const shotAt = (f) => P.shots.find((s) => f >= s.from && f <= s.to) || P.shots[P.shots.length - 1];
 const seek = document.getElementById('seek'); seek.max = N - 1;
 const clock = document.getElementById('clock'), shotsEl = document.getElementById('shots');
+SCENES.length > 1 && SCENES.forEach((name, i) => { const b = document.createElement('button'); b.textContent = `${i + 1}. ${name}`; b.style.fontWeight = i === SCENE ? 'bold' : ''; b.onclick = () => { location.search = `?s=${i}`; }; shotsEl.appendChild(b); });
 P.shots.forEach((s) => { const b = document.createElement('button'); b.textContent = s.name; b.onclick = () => { frame = s.from; }; shotsEl.appendChild(b); });
 document.getElementById('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? '⏸' : '▶'; };
 seek.oninput = () => { frame = Number(seek.value); playing = false; document.getElementById('play').textContent = '▶'; };
@@ -170,7 +174,7 @@ if (q.has('cam')) { const v = q.get('cam').split(',').map(Number); free.position
 function frameCam(s, f = frame) { const k = s.cams[Math.max(0, Math.min(f - s.from, s.cams.length - 1))] || s.cams.find(Boolean); if (!k) return; cam.position.set(k[0], k[1], k[2]); cam.rotation.set(k[4], k[3], -(k[6] || 0) * DEG, 'YXZ'); cam.fov = k[5]; cam.updateProjectionMatrix(); }
 function tick(now) {
   const dt = (now - last) / 1000; last = now;
-  if (playing) { acc += dt * speed * FPS; const adv = Math.floor(acc); acc -= adv; frame = (frame + adv) % N; }
+  if (playing) { acc += dt * speed * FPS; const adv = Math.floor(acc); acc -= adv; if (frame + adv >= N && SCENE + 1 < SCENES.length && !q.has('t')) { location.search = `?s=${SCENE + 1}`; playing = false; } frame = (frame + adv) % N; }
   frame = Math.max(0, Math.min(N - 1, frame)); seek.value = frame;
   pose(frame); const s = shotAt(frame); frameCam(s);
   clock.textContent = `${(frame / FPS).toFixed(2)} s / ${(N / FPS).toFixed(1)} s`;

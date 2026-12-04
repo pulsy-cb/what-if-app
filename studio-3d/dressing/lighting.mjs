@@ -18,7 +18,11 @@ export function readLighting(l = {}) {
     preset: l.preset ?? 'studio', sky: col(l.sky, null), skyTop: col(l.skyTop, null),
     ambient: num(l.ambient, 1, [0, 3]), hemiSky: col(l.hemiSky, '#ffffff'), hemiGround: col(l.hemiGround, '#5a5d64'),
     fill: num(l.fill, 1, [0, 3]), fog: num(l.fog, 0, [0, 1]), exposure: num(l.exposure, 1, [0.2, 3]),
-    shadowSoftness: num(l.shadowSoftness, 0, [0, 1]), envLight: num(l.envLight, 0, [0, 2]), ao: num(l.ao, 0, [0, 1]), hdr: l.hdr ?? null,
+    shadowSoftness: num(l.shadowSoftness, 0, [0, 1]), envLight: num(l.envLight, 0, [0, 2]), ao: num(l.ao, 0, [0, 1]),
+    // an HDR map (a built-in, or a file the project carries as hdr-<hex>): its rotation about +y, its strength, and whether it is the backdrop
+    hdr: typeof l.hdr === 'string' && /^(builtin:[a-z-]+|hdr-[0-9a-f]{32})$/.test(l.hdr) ? l.hdr : null,
+    hdrRotation: typeof l.hdrRotation === 'number' && Number.isFinite(l.hdrRotation) ? Number((((((l.hdrRotation + 180) % 360) + 360) % 360) - 180).toFixed(3)) : 0,
+    hdrIntensity: num(l.hdrIntensity, 1, [0, 4]), hdrBackground: typeof l.hdrBackground === 'boolean' ? l.hdrBackground : true,
   };
 }
 export function readKey(k = {}) {
@@ -64,7 +68,9 @@ export function stageLook(stage = {}) {
     key: { pos: [key.x, key.y, key.z], color: key.color ?? warmthColor(key.warmth), intensity: key.intensity, shadowRadius: 1 + l.shadowSoftness * 7, shadowNormalBias: 0.02 + l.shadowSoftness * 0.08 },
     fill: { pos: [-6, 4, -4], color: '#eef2f4', intensity: 0.36 * dim * l.fill },
     rim: { pos: [2, 3, 9], color: '#ffffff', intensity: 0.22 * dim * l.fill },
-    exposure: l.exposure, ao: l.ao, hdr: l.hdr,
+    exposure: l.exposure, ao: l.ao,
+    // the map lights the set as radiance × hdrIntensity × envLight, and shows behind it as radiance × hdrIntensity
+    hdr: l.hdr ? { id: l.hdr, rotation: l.hdrRotation, intensity: l.hdrIntensity, background: l.hdrBackground, envIntensity: l.envLight * l.hdrIntensity } : null,
   };
 }
 

@@ -11,6 +11,15 @@ import { stageLook, practicalLights } from './lighting.mjs';
 const DEG = Math.PI / 180;
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 
+/** The stage look, with the HDR file the project embeds when the look names one (resources.assets, base64 bytes). */
+function lookOf(stage, project) {
+  const look = stageLook(stage), id = look.hdr?.id;
+  const assets = project.resources?.assets ?? project.assets ?? [];
+  const a = id && id.startsWith('hdr-') ? assets.find((x) => x.id === id) : null;
+  if (a?.bytes) look.hdrFile = { type: a.type, url: `data:${a.type};base64,${a.bytes}` };
+  return look;
+}
+
 /** The shot a scene without shots gets: a steadicam on its first character, else a wide still view of what is in the set. */
 function autoShot(characters, sheet, frameCount) {
   const base = { name: 'Plan auto', startFrame: 0, endFrame: frameCount - 1, cameraKeys: [] };
@@ -106,7 +115,7 @@ export function previewData(projectPath, dressed, { vrm = {}, sceneIndex = Numbe
     doors[o.id] = Array.from({ length: doc.frameCount }, (_, f) => { const e = new THREE.Euler().setFromRotationMatrix(motions.delta(o.leaf, f) || new THREE.Matrix4(), 'YXZ'); return Math.round((Math.abs(e.y) * 180 / Math.PI) * 100) / 100; });
   }
   warnings.push(...motions.notes);
-  return { schema: 'dressing.preview.v1', scene: scene.name, fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect ?? '16:9', shots, characters, motions: moving, doors, look: stageLook(scene.stage), deck: scene.stage.floor !== false, lamps: practicalLights((scene.objects || []).filter((o) => !o.hidden)), dressed, warnings, _deg: DEG };
+  return { schema: 'dressing.preview.v1', scene: scene.name, fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect ?? '16:9', shots, characters, motions: moving, doors, look: lookOf(scene.stage, project), deck: scene.stage.floor !== false, lamps: practicalLights((scene.objects || []).filter((o) => !o.hidden)), dressed, warnings, _deg: DEG };
 }
 
 if (process.argv[1]?.endsWith('preview-data.mjs') && process.argv[4]) {
