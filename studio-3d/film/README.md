@@ -17,7 +17,7 @@ quand elle a tourné, ce qu'elle a écrit et l'empreinte de ce qu'elle a lu. Rel
 | 1b | script de tournage (agent `agents/realisateur.md`, puis vérification) | `node film/script.mjs <slug>` | `tournage.json` → `shots.json` |
 | 2 | décors construits, éclairés et cadrés dans l'éditeur CozyClay (agent `agents/decorateur.md`) | `node film/cozy.mjs <slug>` | `plateau.json` → `<slug>.cclayproject`, `cozy.json`, `out/cozy-plan.png`, `out/cozy-shots.png` |
 | 3 | le jeu : mouvements par le moteur de CozyClay (agent `agents/acteur.md`) | `node film/motion.mjs <slug>` | `jeu.json` → mouvement dans le projet, `motion.json`, `out/motion-shots.png` |
-| 4 | distribution VRM (taille, corpulence) | à venir | |
+| 4 | distribution VRM : bibliothèque, service VRoid ou recette, à la taille du script (agent `agents/casting.md`) | `node film/casting.mjs <slug>` | `casting.json` → `vrm/*.vrm`, `cast.json`, `out/casting.png` |
 | 5 | habillage + trous visuels | `dressing/` | |
 | 6 | caméra et mouvements adaptés | `dressing/` | |
 | 7 | visage, émotions, bouche | à venir | |
@@ -51,6 +51,12 @@ commence assis. `film/motion.mjs` rouvre le projet dans l'éditeur (par le pont 
 `window.cozyclayHost.projectFiles`), compile chaque lieu (`motion_compile` : mesures et planches), l'installe
 (`motion_install`), sauvegarde, et photographie le milieu de chaque plan (`out/motion-shots.png`). Relancer l'étape 2
 remet le jeu à refaire.
+
+Étape 4 : `casting.json` donne à chaque personnage un VRM — de la bibliothèque (`data/characters`, son `catalog.json`), du
+service VRoid Character Studio (`VROID_STUDIO_URL`, :8787) par son id, ou une recette que le service construit.
+`film/casting.mjs` les copie dans `vrm/`, mesure la stature (les yeux × 1,07 : les cheveux ne comptent pas), refait un
+VRM de recette au `heightScale` qui donne la taille du script, note l'échelle qui reste pour l'habillage (`cast.json`)
+et rend la rangée `out/casting.png` (three-vrm, chacun à sa taille devant une toise, le pointillé = la taille voulue).
 
 Pour une vue rapide de l'étape 2 sans l'éditeur : `node film/cozy-preview.mjs <slug>` → `out/cozy-preview.png`, chaque
 plan vu par sa caméra (décor en boîtes, personnages en capsules à leur taille, assis s'ils ont un `on`, un nez rouge

@@ -20,7 +20,7 @@ async function film<T = any>(ctx: Pick<ToolContext, 'projectRoot'>, file: string
 }
 
 /** the stages the studio can run today; the others are shown but not owed yet */
-export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion'];
+export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion', 'cast'];
 
 export type FilmStatus = { slug: string; done: string[]; stale: string[]; next: string | null; stages: string[]; ready: string[] };
 
@@ -174,10 +174,51 @@ const filmMotion: Tool = {
   },
 };
 
-export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion];
+const filmCast: Tool = {
+  name: 'film_cast',
+  description:
+    'Stage 4: check casting.json (the VRM of each character, written with write_file) and bring each VRM into the episode — one of ' +
+    'the library, one already made in the VRoid Character Studio service, or one the service generates from a recipe, brought to ' +
+    'the script\'s height — then picture the line-up: out/casting.png, everyone side by side at their height (look at it). ' +
+    '{ library: true } lists the library (file, who it is); { catalog: { category, q, gender } } searches the service\'s parts ' +
+    '(category: hairSets, clothingSets, tops, bottoms, onepiece, shoes, hat, glasses, neck, faceSets, iris, mouth...; q: words, ' +
+    'French or English) for the ids a recipe uses.',
+  policy: 'auto',
+  mutating: true,
+  schema: {
+    type: 'object',
+    properties: {
+      library: { type: 'boolean', description: 'only list the library' },
+      catalog: { type: 'object', properties: { category: { type: 'string' }, q: { type: 'string' }, gender: { type: 'string', enum: ['all', 'female', 'male', 'unisex'] } }, additionalProperties: false, description: 'only search the service catalog' },
+    },
+    additionalProperties: false,
+  },
+  async run(input, ctx) {
+    const { mod, slug } = await film<any>(ctx, 'casting.mjs');
+    const i = input as { library?: boolean; catalog?: { category?: string; q?: string; gender?: string } };
+    if (i.library) {
+      const lib = mod.library() as { file: string; label: string; gender: string; description: string }[];
+      return { ok: true, summary: lib.map((c) => `${c.file} — ${c.label} (${c.gender}): ${c.description ?? ''}`).join('\n') || 'the library is empty' };
+    }
+    if (i.catalog) {
+      const q = new URLSearchParams(Object.entries({ limit: '25', ...i.catalog }).filter(([, v]) => v) as [string, string][]);
+      const res = await fetch(`${mod.vroidUrl()}/api/catalog?${q}`, { signal: AbortSignal.timeout(20_000) }).catch((e: Error) => { throw new Error(`the VRoid Character Studio service is not answering: ${e.message}`); });
+      const d = (await res.json()) as { total?: number; items?: { id: string; label?: string; gender?: string; description?: string; nodeName?: string }[] };
+      return { ok: res.ok, summary: `${d.total ?? 0} found\n` + (d.items || []).map((x) => `${x.id}${x.nodeName ? ` (${x.nodeName})` : ''} — ${x.label ?? ''} [${x.gender ?? ''}]: ${x.description ?? ''}`).join('\n') };
+    }
+    const r = await mod.buildCasting(slug);
+    return {
+      ok: r.ok,
+      summary: mod.report(r),
+      artifacts: (r.images || []).map((p: string) => ({ kind: 'image', path: p, mime: 'image/png', note: 'the line-up, everyone at their height' })),
+    };
+  },
+};
+
+export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion, filmCast];
 
 /** the guide of the stage at hand (studio-3d/film/agents/*.md): the director's until the script passes, then the set designer's */
-const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md' };
+const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md', cast: 'casting.md' };
 function guideFor(next: string | null | undefined): string {
   const file = GUIDES[next ?? ''];
   if (!file) return '';
@@ -203,8 +244,10 @@ l'utilisateur de lancer des commandes. Réponds en français.
    (plan vu de dessus, planche des plans) et corrige plateau.json jusqu'à OK sans avertissement qui se voit à l'image.
 4. motion : écris jeu.json (write_file) selon le guide de l'acteur, puis film_motion ; regarde out/motion-shots.png et les
    planches du moteur, corrige jeu.json (ou plateau.json + film_cozy quand c'est le décor qui gêne) jusqu'à ce que le jeu se lise.
-   Les étapes suivantes (distribution VRM, habillage, caméra, visage, son, rendu) arrivent : quand le jeu est installé,
-   résume-le à l'utilisateur et arrête-toi.
+5. cast : écris casting.json (write_file) selon le guide du directeur de casting, puis film_cast ; regarde out/casting.png
+   et corrige jusqu'à ce que chacun ressemble à son rôle (âge, allure, tenue) et ait sa taille.
+   Les étapes suivantes (habillage, caméra, visage, son, rendu) arrivent : quand la distribution est faite, résume-la à
+   l'utilisateur et arrête-toi.
 
 Ne réécris jamais le texte de la voix. Quand une étape est « stale », refais-la avant la suivante.
 

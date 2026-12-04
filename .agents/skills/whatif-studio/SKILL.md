@@ -26,7 +26,10 @@ journalisé dans le fil « MCP · journal » du projet.
 5. Écris `jeu.json` selon le guide de l'acteur (`studio-3d/film/agents/acteur.md` : ce que fait chacun, plan par plan),
    puis `film_motion { project }` (`{ manual: true }` = le manuel du moteur) — corrige jusqu'à `OK` et un jeu qui se lit
    dans `out/motion-shots.png`.
-6. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
+6. Écris `casting.json` selon le guide du directeur de casting (`studio-3d/film/agents/casting.md` : un VRM par
+   personnage — bibliothèque, service VRoid, ou recette), puis `film_cast { project }` (`{ library: true }` la
+   bibliothèque, `{ catalog: {...} }` les pièces du service) — regarde `out/casting.png`.
+7. `film_status { project }` / `studio_projects` — où en est chaque épisode (étapes faites, à refaire, suivante).
 
-Ne réécris jamais le texte de la voix. Les étapes suivantes (distribution VRM, habillage, caméra,
+Ne réécris jamais le texte de la voix. Les étapes suivantes (habillage, caméra,
 visages, son, rendu) arrivent dans le studio une par une.
