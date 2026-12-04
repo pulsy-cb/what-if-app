@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>Dressing viewer</title>
+<style>
+ html,body{margin:0;height:100%;background:#1b1d22;color:#ddd;font:13px system-ui;overflow:hidden}
+ #hud{position:fixed;top:8px;left:8px;background:#000a;padding:8px 10px;border-radius:6px;max-width:330px;line-height:1.45}
+ #hud label{display:block;cursor:pointer} #hud b{color:#fff} .lab{position:fixed;pointer-events:none;color:#fff;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;transform:translate(-50%,-50%);white-space:nowrap}
+ #views button{margin:2px 2px 0 0}
+</style>
+<div id="hud"></div><div id="labels"></div>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const sheet = await (await fetch('/sheet.json')).json();
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1d22);
+const cam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 100);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.appendChild(r.domElement);
+const ctl = new OrbitControls(cam, r.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.6)); const dl = new THREE.DirectionalLight(0xffffff, 1.2); dl.position.set(3, 6, 2); scene.add(dl);
+const COLORS = { floor: 0x8a6b4a, wall: 0x6f7f95, opening: 0xc98a3a, furniture: 0x4f9d6b, small: 0xd4c24a, light: 0xffc787 };
+const layers = { room: new THREE.Group(), furniture: new THREE.Group(), groups: new THREE.Group(), contacts: new THREE.Group(), opening: new THREE.Group() };
+Object.values(layers).forEach((g) => scene.add(g));
+const labels = [];
+const mesh = (b, color, opacity = 1) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...b.size), new THREE.MeshStandardMaterial({ color, transparent: opacity < 1, opacity })); m.position.set(...b.center); m.rotation.y = (b.yawDeg || 0) * Math.PI / 180; return m; };
+const wire = (b, color) => { const w = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...b.size)), new THREE.LineBasicMaterial({ color })); w.position.set(...b.center); return w; };
+const label = (text, pos, layer) => { const d = document.createElement('div'); d.className = 'lab'; d.textContent = text; document.getElementById('labels').appendChild(d); labels.push({ d, layer, pos: new THREE.Vector3(...pos) }); return d; };
+for (const f of sheet.room.floor) layers.room.add(mesh(f.box, COLORS.floor));
+for (const w of sheet.room.walls) { layers.room.add(mesh(w.box, COLORS.wall, 0.35)); layers.room.add(wire(w.box, 0x9db0c8)); }
+for (const o of sheet.objects) { if (o.category === 'light') { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07), new THREE.MeshBasicMaterial({ color: COLORS.light })); s.position.set(...o.box.center); layers.furniture.add(s); continue; } layers.furniture.add(mesh(o.box, COLORS[o.category] || 0xaaaaaa)); layers.furniture.add(wire(o.box, 0x111111)); }
+for (const g of sheet.groups) { layers.groups.add(wire(g.box, 0xffffff)); label(g.id + ' ' + g.box.size.map((v) => v.toFixed(2)).join('×'), [g.box.center[0], g.box.max[1] + 0.12, g.box.center[2]], 'groups'); }
+for (const op of sheet.room.openings) {
+  const along = op.wallAxis === 'z' ? 2 : 0, thin = along === 2 ? 0 : 2;
+  const size = [0, 0, 0]; size[along] = op.width; size[thin] = op.wallThickness + 0.04; size[1] = op.height;
+  const center = [0, 0, 0]; center[along] = op.center; center[thin] = op.wallLine; center[1] = op.sill + op.height / 2;
+  layers.opening.add(mesh({ size, center }, COLORS.opening, 0.8));
+  label('ouverture ' + op.id + ' ' + op.width + '×' + op.height, [center[0], op.height + 0.15, center[2]], 'opening');
+  if (op.hinge) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, op.height, 12), new THREE.MeshBasicMaterial({ color: 0xff3b3b })); p.position.set(op.hinge.pivot[0], op.sill + op.height / 2, op.hinge.pivot[2]); layers.opening.add(p); label('charnière ' + op.hinge.deg + '° à ' + op.hinge.atSec + ' s', [op.hinge.pivot[0], 0.2, op.hinge.pivot[2]], 'opening'); }
+}
+const dot = (pos, color, text) => { const s = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshBasicMaterial({ color })); s.position.set(...pos); layers.contacts.add(s); label(text, [pos[0], pos[1] + 0.1, pos[2]], 'contacts'); };
+const byName = Object.fromEntries(sheet.objects.map((o) => [o.name, o]));
+for (const s of sheet.contacts.sit) { const o = byName[s.prop]; if (o) dot([o.box.center[0], s.seatTopY, o.box.center[2]], 0x4fc3ff, 'assise ' + s.seatTopY + ' m'); }
+for (const h of sheet.contacts.hands) { const o = byName[h.prop]; if (o) dot([o.box.center[0] + (h.local?.[0] || 0), h.surfaceTopY, o.box.center[2] + (h.local?.[2] || 0)], 0xff7ad9, h.side + ' sur ' + h.prop + ' ' + h.surfaceTopY + ' m'); }
+for (const w of sheet.contacts.walks) dot([w.to[0], 0.03, w.to[1]], 0xb0ff7a, w.who + ' marche → t=' + (w.atFrame / 24).toFixed(1) + 's');
+const b = sheet.room.bounds, c = b.center;
+const view = { 'coin': [c[0] + 4.5, 3.6, c[2] - 4.5], 'dessus': [c[0], 8.5, c[2] + 0.001], 'porte': [c[0] - 3.5, 2.2, c[2] - 1], 'fond': [c[0], 1.8, c[2] - 5.5] };
+const goto = (k) => { cam.position.set(...view[k]); ctl.target.set(c[0], 0.9, c[2]); ctl.update(); };
+const hud = document.getElementById('hud');
+hud.innerHTML = '<b>' + sheet.source.scene + '</b> — pièce ' + b.size.map((v) => v.toFixed(2)).join(' × ') + ' m<br>' +
+ Object.keys(layers).map((k) => `<label><input type="checkbox" data-l="${k}" checked> ${k}</label>`).join('') +
+ '<div id="views">' + Object.keys(view).map((k) => `<button data-v="${k}">${k}</button>`).join('') + '</div>' +
+ '<div style="margin-top:6px;color:#9ab">vert = meubles · jaune = petits objets · orange = ouverture · rouge = charnière · bleu = assise · rose = mains · vert clair = marche</div>';
+hud.addEventListener('change', (e) => { if (e.target.dataset.l) layers[e.target.dataset.l].visible = e.target.checked; });
+hud.addEventListener('click', (e) => { if (e.target.dataset.v) goto(e.target.dataset.v); });
+goto('coin');
+const v = new THREE.Vector3();
+(function loop() { requestAnimationFrame(loop); ctl.update(); r.render(scene, cam);
+  for (const l of labels) { v.copy(l.pos).project(cam); const on = v.z < 1 && layers[l.layer].visible; l.d.style.display = on ? '' : 'none'; l.d.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; l.d.style.top = (-v.y * 0.5 + 0.5) * innerHeight + 'px'; } })();
+addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); });
+</script>

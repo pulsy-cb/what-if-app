@@ -1,0 +1,29 @@
+// Step 2: a browser viewer for the dressing layer. Shows the scene sheet as boxes (what CozyClay drew), grouped and
+// labelled, with the door opening, its hinge and the contact heights. Later steps add the real models and the front arrows
+// on top of the same page (layers).
+//   node studio-3d/dressing/view.mjs <project.cclayproject> [--port 3107]
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readCozyClayScene } from './read-scene.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const THREE_ROOT = path.resolve(here, '../node_modules/three');
+const args = process.argv.slice(2);
+const project = args.find((a) => !a.startsWith('--'));
+const port = Number(args[args.indexOf('--port') + 1]) || 3107;
+if (!project) { console.error('usage: view.mjs <project.cclayproject> [--port N]'); process.exit(1); }
+
+const PAGE = fs.readFileSync(path.join(here, 'viewer.html'), 'utf8');
+const MIME = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json' };
+http.createServer((req, res) => {
+  const url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(PAGE); }
+  if (url === '/sheet.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(readCozyClayScene(project))); } // re-read each time: edit in CozyClay, refresh
+  if (url.startsWith('/three/')) {
+    const f = path.resolve(THREE_ROOT, '.' + url.slice(6));
+    if (f.startsWith(THREE_ROOT) && fs.existsSync(f) && fs.statSync(f).isFile()) { res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); return res.end(fs.readFileSync(f)); }
+  }
+  res.writeHead(404); res.end('not found');
+}).listen(port, '127.0.0.1', () => console.log(`dressing viewer: http://127.0.0.1:${port}/`));
