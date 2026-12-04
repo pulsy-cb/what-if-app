@@ -1,0 +1,173 @@
+// Step 1 of the dressing layer: read a CozyClay project (.cclayproject, JSON v5) into a "scene sheet".
+//
+// A CozyClay scene is boxes: a name, a box (cube: scale = size, y = bottom; sculpt: parts around the origin),
+// a yaw. Nothing says "this is a chair" or "this is the front". The sheet adds what the replacement needs:
+//   - a world box per object (from the drawn geometry, not the stored footprint: a keyboard is a 1x1 cube scaled)
+//   - a category (floor | wall | opening | furniture | small | light) from the name, then from the size
+//   - groups (a chair is a seat + a back + a foot; a mattress on its bed frame; a stand under a screen)
+//   - openings (a door set in a wall, with its lintel and hinge)
+//   - contacts: what the motion recipe touches (sit on, hand on, hinge), with the surface height it relies on
+// The frame stays CozyClay's (x right, y up, z forward, metres): no room preset, no transform.
+// Written from the project format, not from CozyClay's code (AGPL).
+import fs from 'node:fs';
+
+const strip = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const RULES = [
+  ['floor', /\b(sol|floor|plancher|parquet|carrelage|ground)\b/],
+  ['opening', /\b(porte|door|fenetre|window|baie|linteau|lintel|arche|archway)\b/],
+  ['wall', /\b(mur|wall|cloison|plafond ?bas)\b|^mur/],
+  ['furniture', /\b(lit|bed|bureau|desk|commode|chaise|chair|fauteuil|armchair|table|armoire|wardrobe|canape|sofa|etagere|shelf|bibliotheque|bookcase|tabouret|stool|buffet|cabinet|meuble|tapis|rug|coiffeuse)\b/],
+  ['small', /\b(ecran|screen|monitor|clavier|keyboard|souris|mouse|lampe|lamp|tasse|mug|livre|book|cadre|frame|coussin|cushion|plante|plant|telephone|phone|ordinateur|computer|laptop)\b/],
+];
+const PART_WORDS = /^(pied|pieds|dossier|assise|socle|support|base|accoudoir|leg|back|seat|stand)$/;
+
+/** World box of an object, from what is drawn. */
+function boxOf(o) {
+  const yaw = ((o.rot || 0) * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
+  const parts = o.renderer === 'cube'
+    ? [{ size: [o.scaleX, o.scaleY, o.scaleZ], position: [0, o.scaleY / 2, 0] }]
+    : (o.recipe?.parts || []).map((p) => ({ size: p.size.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]), position: p.position.map((v, i) => v * [o.scaleX, o.scaleY, o.scaleZ][i]) }));
+  if (!parts.length) return null;
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const p of parts) for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const sy of [-1, 1]) {
+    const lx = p.position[0] + (sx * p.size[0]) / 2, ly = p.position[1] + (sy * p.size[1]) / 2, lz = p.position[2] + (sz * p.size[2]) / 2;
+    const w = [o.x + lx * c + lz * s, o.y + ly, o.z - lx * s + lz * c];
+    for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], w[i]); max[i] = Math.max(max[i], w[i]); }
+  }
+  return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: o.rot || 0 };
+}
+
+function categoryOf(o, box) {
+  if (o.renderer === 'light') return 'light';
+  const n = strip(o.name);
+  for (const [cat, re] of RULES) if (re.test(n)) return cat;
+  const [sx, sy, sz] = box.size;
+  if (sy < 0.2 && sx * sz > 4) return 'floor';
+  if (sy > 1.8 && Math.min(sx, sz) < 0.25) return 'wall';
+  return Math.max(sx, sy, sz) < 0.6 ? 'small' : 'furniture';
+}
+
+const area = (b) => b.size[0] * b.size[2];
+function overlapArea(a, b) {
+  const w = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
+  const d = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
+  return w > 0 && d > 0 ? w * d : 0;
+}
+
+/** Union-find grouping: name parts ("chaise_dossier" -> chaise), stand-under-screen, and a covering slab on a frame (mattress on bed). */
+function groupObjects(items) {
+  const parent = new Map(items.map((i) => [i.id, i.id]));
+  const find = (x) => (parent.get(x) === x ? x : (parent.set(x, find(parent.get(x))), parent.get(x)));
+  const union = (a, b) => parent.set(find(a), find(b));
+  const byName = new Map(items.map((i) => [strip(i.name), i]));
+  const reasons = new Map();
+  const why = (a, b, r) => reasons.set(`${a}~${b}`, r);
+  for (const it of items) {
+    if (!['furniture', 'small'].includes(it.category)) continue;
+    const parts = strip(it.name).split(/[_\s-]+/);
+    if (parts.length < 2) continue;
+    const [head, ...rest] = parts; const tail = rest.join('_');
+    if (PART_WORDS.test(head) && byName.has(tail)) { union(it.id, byName.get(tail).id); why(it.id, byName.get(tail).id, `part word "${head}"`); }       // pied_ecran -> ecran
+    else if (PART_WORDS.test(tail)) {
+      const sib = items.find((o) => o !== it && strip(o.name).split(/[_\s-]+/)[0] === head && ['furniture', 'small'].includes(o.category));
+      if (sib) { union(it.id, sib.id); why(it.id, sib.id, `shared name "${head}"`); }
+    }
+  }
+  const pieces = items.filter((i) => i.category === 'furniture');
+  for (const a of pieces) for (const b of pieces) {
+    if (a === b || area(a.box) > area(b.box) * 1.0001) continue;
+    const onTop = Math.abs(a.box.min[1] - b.box.max[1]) < 0.03 || (a.box.min[1] >= b.box.min[1] - 0.01 && a.box.min[1] <= b.box.max[1] + 0.03 && a.box.max[1] > b.box.max[1] - 0.001);
+    if (onTop && overlapArea(a.box, b.box) / area(a.box) > 0.9 && overlapArea(a.box, b.box) / area(b.box) > 0.8) { union(a.id, b.id); why(a.id, b.id, 'slab covering its frame'); }
+  }
+  const groups = new Map();
+  for (const it of items) { const k = find(it.id); (groups.get(k) || groups.set(k, []).get(k)).push(it); }
+  return [...groups.values()].map((members) => {
+    // the main member: the largest footprint (the frame, the desk, the seat+back as one)
+    const main = [...members].sort((x, y) => area(y.box) * y.box.size[1] - area(x.box) * x.box.size[1])[0];
+    const box = unionBox(members.map((m) => m.box));
+    const cats = [...new Set(members.map((m) => m.category))];
+    return { id: strip(main.name).split(/[_\s-]+/)[0] === strip(main.name) || members.length === 1 ? strip(main.name).replace(/\s+/g, '_') : strip(members.find((m) => !PART_WORDS.test(strip(m.name).split(/[_\s-]+/)[0]) && !PART_WORDS.test(strip(m.name).split(/[_\s-]+/).slice(-1)[0]))?.name || main.name).split(/[_\s-]+/)[0],
+      category: cats.length === 1 ? cats[0] : main.category, members: members.map((m) => m.id), memberNames: members.map((m) => m.name), box, main: main.id };
+  });
+}
+function unionBox(boxes) {
+  const min = [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b.min[i]))), max = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b.max[i])));
+  return { min: min.map(r3), max: max.map(r3), size: max.map((v, i) => r3(v - min[i])), center: max.map((v, i) => r3((v + min[i]) / 2)), yawDeg: boxes[0].yawDeg };
+}
+
+/** Doors and windows: the opening a wall leaves, with the leaf, the lintel and the hinge the recipe turns. */
+function openingsOf(items, groups, tips) {
+  const walls = items.filter((i) => i.category === 'wall');
+  const doors = items.filter((i) => i.category === 'opening' && !/linteau|lintel/.test(strip(i.name)));
+  const lintels = items.filter((i) => /linteau|lintel/.test(strip(i.name)));
+  return doors.map((d) => {
+    const axisAlong = d.box.size[0] < d.box.size[2] ? 2 : 0;           // a wall running along z has a thin x
+    const thin = axisAlong === 2 ? 0 : 2;
+    const sameWall = walls.filter((w) => Math.abs(w.box.center[thin] - d.box.center[thin]) < 0.15 && w.box.size[thin] <= 0.3 && w.box.size[axisAlong] > 0.2);
+    const lintel = lintels.find((l) => Math.abs(l.box.center[thin] - d.box.center[thin]) < 0.15 && Math.abs(l.box.center[axisAlong] - d.box.center[axisAlong]) < d.box.size[axisAlong]);
+    const tip = tips.find((t) => t.prop === d.id || t.prop === d.name);
+    return {
+      id: d.name, kind: 'door', leaf: d.id, wallAxis: axisAlong === 2 ? 'z' : 'x', wallLine: d.box.center[thin], wallThickness: Math.max(...sameWall.map((w) => w.box.size[thin]), d.box.size[thin]),
+      center: d.box.center[axisAlong], width: d.box.size[axisAlong], height: lintel ? lintel.box.min[1] : d.box.size[1], sill: d.box.min[1],
+      walls: sameWall.map((w) => w.name), lintel: lintel?.name ?? null,
+      hinge: tip ? { pivot: tip.pivot, axis: tip.axis, deg: tip.deg, atSec: tip.atFrame / 24 } : null,
+    };
+  });
+}
+
+/** What the motion recipe relies on: surfaces to sit and rest hands on, a hinge to turn, walks. */
+function contactsOf(recipes, itemByName) {
+  const out = { sit: [], hands: [], looks: [], tips: [], walks: [] };
+  const top = (n) => (itemByName.get(strip(n)) ? itemByName.get(strip(n)).box.max[1] : null);
+  for (const rec of recipes) {
+    for (const [who, acts] of Object.entries(rec.spec || {})) {
+      for (const [frame, kind, a] of acts) {
+        if (kind === 'sit') out.sit.push({ who, prop: a.on, seatTopY: top(a.on), atFrame: frame });
+        else if (kind === 'pose') {
+          for (const side of ['L', 'R']) if (a[side]?.on) out.hands.push({ who, side, prop: a[side].on, local: a[side].at, surfaceTopY: top(a[side].on), atFrame: frame });
+          if (a.look) out.looks.push({ who, target: a.look, atFrame: frame });
+        } else if (kind === 'tip') out.tips.push({ who, prop: who, pivot: a.pivot, axis: a.axis, deg: a.deg, atFrame: frame, over: a.over });
+        else if (kind === 'walk') out.walks.push({ who, to: a.to, heading: a.heading, atFrame: frame });
+      }
+    }
+  }
+  const seen = new Set();
+  out.hands = out.hands.filter((h) => { const k = `${h.who}${h.side}${h.prop}`; return seen.has(k) ? false : (seen.add(k), true); });
+  return out;
+}
+
+export function readCozyClayScene(projectOrPath, { sceneIndex = 0 } = {}) {
+  const project = typeof projectOrPath === 'string' ? JSON.parse(fs.readFileSync(projectOrPath, 'utf8')) : projectOrPath;
+  const scene = project.scenes?.scenes?.[sceneIndex];
+  if (!scene) throw new Error(`no scene #${sceneIndex} in this project`);
+  const items = [];
+  for (const o of scene.objects || []) {
+    if (o.hidden) continue;
+    const box = o.renderer === 'light' ? { min: [o.x, o.y, o.z], max: [o.x, o.y, o.z], size: [0, 0, 0], center: [o.x, o.y, o.z], yawDeg: 0 } : boxOf(o);
+    if (!box) continue;
+    items.push({ id: o.id, name: o.name, renderer: o.renderer, color: o.color, box, category: categoryOf(o, box), light: o.light || undefined });
+  }
+  // recipes live on each character's take (the same agent run: take the one that carries the most characters)
+  const recipes = [];
+  for (const c of scene.stage?.characters || []) { const l = c.motionTake?.spec?.lowvis; if (l && !recipes.some((r) => r.name === l.name)) recipes.push(l); }
+  const itemByName = new Map(items.map((i) => [strip(i.name), i]));
+  const contacts = contactsOf(recipes, itemByName);
+  const solid = items.filter((i) => i.category !== 'light');
+  const groups = groupObjects(solid.filter((i) => !['floor', 'wall', 'opening'].includes(i.category)));
+  const floor = items.filter((i) => i.category === 'floor'), walls = items.filter((i) => i.category === 'wall');
+  const openings = openingsOf(items, groups, contacts.tips);
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box })), walls: walls.map((w) => ({ id: w.name, box: w.box })), bounds: unionBox([...floor, ...walls].map((i) => i.box)), openings };
+  return {
+    schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
+    room, objects: items.filter((i) => !['floor', 'wall'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, light }) => ({ id, name, category, box, color, ...(light ? { light } : {}) })),
+    groups, contacts,
+  };
+}
+
+if (process.argv[1]?.endsWith('read-scene.mjs') && process.argv[2]) {
+  const t = performance.now();
+  const sheet = readCozyClayScene(process.argv[2]);
+  console.error(`read in ${(performance.now() - t).toFixed(1)} ms`);
+  console.log(JSON.stringify(sheet, null, 1));
+}
