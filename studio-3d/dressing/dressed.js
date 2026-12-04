@@ -125,3 +125,48 @@ export async function buildPlacements(placements, polyforkBase = '/polyfork', { 
   }
   return { root, info };
 }
+
+/**
+ * Phase D: the stage look (lighting.mjs stageLook) and the scene's lamps on a three.js scene and renderer. `bounds` (min/max)
+ * fits the key's shadow box to the set. Returns the lights it added.
+ */
+export function applyStageLook(scene, renderer, look, lamps = [], bounds = null) {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = look.exposure;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  scene.background = new THREE.Color(look.sky);
+  scene.fog = new THREE.Fog(look.sky, look.fog.near, look.fog.far);
+  const added = [];
+  const add = (l) => { scene.add(l); added.push(l); if (l.target) { scene.add(l.target); } return l; };
+  add(new THREE.HemisphereLight(look.hemi.sky, look.hemi.ground, look.hemi.intensity));
+  add(new THREE.AmbientLight(0xffffff, look.ambient));
+  const c = bounds ? new THREE.Vector3((bounds.min[0] + bounds.max[0]) / 2, 0, (bounds.min[2] + bounds.max[2]) / 2) : new THREE.Vector3();
+  const half = bounds ? Math.max(bounds.max[0] - bounds.min[0], bounds.max[2] - bounds.min[2]) / 2 + 2 : 14;
+  const key = add(new THREE.DirectionalLight(look.key.color, look.key.intensity));
+  key.position.copy(c).add(new THREE.Vector3(...look.key.pos)); key.target.position.copy(c);
+  key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = look.key.shadowRadius; key.shadow.normalBias = look.key.shadowNormalBias;
+  Object.assign(key.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 0.1, far: new THREE.Vector3(...look.key.pos).length() + 2 * half }); key.shadow.camera.updateProjectionMatrix();
+  for (const f of [look.fill, look.rim]) { const d = add(new THREE.DirectionalLight(f.color, f.intensity)); d.position.set(...f.pos); }
+  if (look.env && look.envIntensity > 0) {                                   // the sky as light: gradient, ground, a glow toward the sun
+    const W = 128, H = 64, data = new Float32Array(W * H * 4), e = look.env, mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+    for (let row = 0; row < H; row++) for (let col = 0; col < W; col++) {
+      const v = (row + 0.5) / H, u = (col + 0.5) / W, el = (v - 0.5) * Math.PI, az = (u - 0.5) * 2 * Math.PI;
+      const dir = [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)], deg = (el * 180) / Math.PI;
+      const blend = deg <= 0 ? 0 : 1 - (1 - Math.min(1, deg / 60)) ** 2;
+      const base = deg >= 0 ? mix(e.horizon, e.zenith, blend) : mix(e.horizon, e.ground, Math.min(1, -deg / 8));
+      const glow = Math.exp((dir[0] * e.sun.direction[0] + dir[1] * e.sun.direction[1] + dir[2] * e.sun.direction[2] - 1) / 0.085);
+      base.forEach((b, i) => { data[(row * W + col) * 4 + i] = b + e.sun.color[i] * glow; }); data[(row * W + col) * 4 + 3] = 1;
+    }
+    const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType); tex.mapping = THREE.EquirectangularReflectionMapping; tex.colorSpace = THREE.LinearSRGBColorSpace; tex.needsUpdate = true;
+    const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(tex).texture; scene.environmentIntensity = look.envIntensity; pm.dispose();
+  }
+  for (const p of lamps) {
+    const l = p.type === 'spot' ? new THREE.SpotLight(p.color, p.intensity, p.distance, p.angle, p.penumbra, p.decay) : p.type === 'directional' ? new THREE.DirectionalLight(p.color, p.intensity) : new THREE.PointLight(p.color, p.intensity, p.distance, p.decay);
+    l.position.set(...p.pos); if (l.target) l.target.position.set(...p.target);
+    if (p.shadow) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); }
+    l.userData.lamp = p.id; add(l);
+  }
+  return added;
+}
+
+/** Everything drawn casts and takes shadows (only the key and the lamps that ask for it cast). */
+export function shadowsOn(root) { root.traverse((o) => { if (o.isMesh || o.isSkinnedMesh) { o.castShadow = true; o.receiveShadow = true; } }); }

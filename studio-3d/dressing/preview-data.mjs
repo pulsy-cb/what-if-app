@@ -6,6 +6,7 @@ import { takesOf, retargetTake } from './retarget.mjs';
 import { readCozyClayScene } from './read-scene.mjs';
 import { sceneMotions, groupMotion, holdsOf } from './motion.mjs';
 import { shotCamera, chestOf } from './camera.mjs';
+import { stageLook, practicalLights } from './lighting.mjs';
 
 const DEG = Math.PI / 180;
 
@@ -58,7 +59,7 @@ export function previewData(projectPath, dressed, { vrm = {} } = {}) {
     doors[o.id] = Array.from({ length: doc.frameCount }, (_, f) => { const e = new THREE.Euler().setFromRotationMatrix(motions.delta(o.leaf, f) || new THREE.Matrix4(), 'YXZ'); return Math.round((Math.abs(e.y) * 180 / Math.PI) * 100) / 100; });
   }
   warnings.push(...motions.notes);
-  return { schema: 'dressing.preview.v1', fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect, shots, characters, motions: moving, doors, dressed, warnings, _deg: DEG };
+  return { schema: 'dressing.preview.v1', fps: 24, frameCount: doc.frameCount, aspect: scene.stage.shotAspect, shots, characters, motions: moving, doors, look: stageLook(scene.stage), deck: scene.stage.floor !== false, lamps: practicalLights((scene.objects || []).filter((o) => !o.hidden)), dressed, warnings, _deg: DEG };
 }
 
 if (process.argv[1]?.endsWith('preview-data.mjs') && process.argv[4]) {

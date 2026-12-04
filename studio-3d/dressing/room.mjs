@@ -51,9 +51,46 @@ function placeDoor(op, style, interior) {
   };
 }
 
+// Phase D: what kind of room it is, read from the furniture CozyClay names (a bed makes a bedroom), and the floor and walls
+// that kind of room usually has. A floor or wall whose own name says what it is (carrelage, moquette…) keeps that.
+const ROOM_WORDS = {
+  bedroom: ['lit', 'matelas', 'oreiller', 'chevet', 'commode', 'armoire', 'couette', 'berceau'],
+  kitchen: ['frigo', 'refrigerateur', 'cuisiniere', 'four', 'evier', 'hotte', 'plan_de_travail', 'micro_ondes', 'lave_vaisselle', 'placard_cuisine'],
+  bathroom: ['douche', 'baignoire', 'lavabo', 'toilettes', 'toilette', 'wc', 'bidet', 'vasque'],
+  classroom: ['pupitre', 'tableau', 'tableau_noir', 'estrade', 'bureau_prof', 'table_eleve'],
+  living: ['canape', 'sofa', 'fauteuil', 'tele', 'television', 'table_basse', 'meuble_tv', 'cheminee'],
+  office: ['ordinateur', 'imprimante', 'classeur', 'photocopieuse', 'bureau_open'],
+  restaurant: ['comptoir', 'bar', 'tabouret', 'caisse', 'banquette', 'menu'],
+  hospital: ['lit_hopital', 'brancard', 'perfusion', 'moniteur'],
+};
+const ROOM_STYLES = {
+  bedroom: {},                                                                                   // the default: parquet, striped wallpaper
+  living: { wall: { kind: 'plaster', color: '#e9e1d3' }, floor: { kind: 'parquet', color: '#9c7450', plankM: [0.14, 1.2] } },
+  kitchen: { wall: { kind: 'plaster', color: '#f1ede4' }, floor: { kind: 'tiles', color: '#d9d4ca' } },
+  bathroom: { wall: { kind: 'plaster', color: '#e6eef0' }, floor: { kind: 'tiles', color: '#c9d3d6' } },
+  classroom: { wall: { kind: 'plaster', color: '#e8e2c8' }, floor: { kind: 'plain', color: '#a7a08c' } },
+  office: { wall: { kind: 'plaster', color: '#e4e6e8' }, floor: { kind: 'carpet', color: '#6f7479' } },
+  restaurant: { wall: { kind: 'plaster', color: '#d8c3a5' }, floor: { kind: 'tiles', color: '#8c6f55' } },
+  hospital: { wall: { kind: 'plaster', color: '#eef1ef' }, floor: { kind: 'plain', color: '#c8cdc8' } },
+  corridor: { wall: { kind: 'plaster', color: '#e7e3da' }, floor: { kind: 'tiles', color: '#b8b2a6' } },
+};
+const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s-]+/g, '_');
+/** The kind of room the furniture makes, with what decided it: { type, why } (null for an exterior). */
+export function roomTypeOf(sheet) {
+  if (sheet.kind !== 'interior') return null;
+  const names = sheet.groups.map((g) => norm(g.id).replace(/_\d+$/, ''));
+  const score = Object.fromEntries(Object.entries(ROOM_WORDS).map(([t, ws]) => [t, names.filter((n) => ws.some((w) => n === w || n.startsWith(`${w}_`))).length]));
+  const [type, n] = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+  if (n > 0) return { type, why: names.filter((x) => ROOM_WORDS[type].some((w) => x === w || x.startsWith(`${w}_`))) };
+  const [w, d] = [sheet.room.bounds.size?.[0] ?? 0, sheet.room.bounds.size?.[2] ?? 0];
+  if (Math.min(w, d) > 0 && Math.max(w, d) / Math.min(w, d) >= 2.5 && names.length <= 2) return { type: 'corridor', why: ['long and empty'] };
+  return { type: 'bedroom', why: ['nothing tells: the default room'] };
+}
+
 /** @param sheet an oriented scene sheet (orientSheet(readCozyClayScene(...))) */
 export function dressRoom(sheet, styleOverride = {}) {
-  const style = { ...DEFAULT_STYLE, ...styleOverride };
+  const roomType = roomTypeOf(sheet);
+  const style = { ...DEFAULT_STYLE, ...(roomType ? ROOM_STYLES[roomType.type] : {}), ...styleOverride };
   const center = sheet.room.bounds.center;
   const walls = sheet.room.walls.map((w) => {
     const thin = w.box.size[0] <= w.box.size[2] ? 0 : 2;
@@ -68,7 +105,7 @@ export function dressRoom(sheet, styleOverride = {}) {
     warnings.push(...placed.warnings); delete placed.warnings; openings.push(placed);
   }
   return {
-    schema: 'dressing.dressed-room.v1', kind: sheet.kind, style, bounds: sheet.room.bounds,
+    schema: 'dressing.dressed-room.v1', kind: sheet.kind, roomType, style, bounds: sheet.room.bounds,
     // the walking level is y = 0 (the takes' feet, the seat and desk heights); CozyClay draws its floor slab above it, so the slab goes below
     // an interior's slab is drawn above the walking level: it goes below y = 0. A street keeps its heights (a kerb is
     // 15 cm, the takes walk on the pavement's top); a slab someone walks "on" keeps its top everywhere.
