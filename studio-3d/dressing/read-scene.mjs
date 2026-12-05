@@ -234,13 +234,19 @@ export function readCozyClayScene(projectOrPath, { sceneIndex = Number(process.e
   const floor = items.filter((i) => i.category === 'floor'), walls = items.filter((i) => i.category === 'wall');
   const openings = openingsOf(items, groups, contacts.tips, unionBox([...floor, ...walls].map((i) => i.box)).center);
   // interior when walls close the floor in (at least three, around most of it); else a street, a garden, a rooftop…
-  const fb = floor.length ? unionBox(floor.map((i) => i.box)) : null, wb = walls.length ? unionBox(walls.map((i) => i.box)) : null;
+  // the room's own floor is what lies mostly within its walls: a far road or a ground plane under the whole district is the
+  // scenery around it (seen through the windows), it neither opens the room nor stretches its bounds
+  const wb = walls.length ? unionBox(walls.map((i) => i.box)) : null;
+  const xzArea = (b) => b.size[0] * b.size[2], xzOverlap = (a, b) => Math.max(0, Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0])) * Math.max(0, Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]));
+  const within = wb ? floor.filter((f) => xzOverlap(f.box, wb) >= 0.5 * xzArea(f.box)) : [];
+  const roomFloor = within.length ? within : floor;
+  const fb = roomFloor.length ? unionBox(roomFloor.map((i) => i.box)) : null;
   const closed = walls.length >= 3 && fb && wb && (Math.min(fb.max[0], wb.max[0]) - Math.max(fb.min[0], wb.min[0])) * (Math.min(fb.max[2], wb.max[2]) - Math.max(fb.min[2], wb.min[2])) >= 0.8 * fb.size[0] * fb.size[2];
   const kind = closed ? 'interior' : 'exterior';
   const walkedOn = new Set(contacts.walks.map((w) => strip(w.on || '')).filter(Boolean));
   // the set's extent: its floor and walls, or else everything solid in it (a street, a car on a plain)
-  const shell = [...floor, ...walls].length ? [...floor, ...walls] : solid;
-  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)), ...(f.color ? { color: f.color } : {}) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), ceilings: items.filter((i) => i.category === 'ceiling').map((c) => ({ id: c.name, box: c.box, ...(c.color ? { color: c.color } : {}) })), bounds: unionBox(shell.map((i) => i.box)), openings };
+  const shell = [...roomFloor, ...walls].length ? [...roomFloor, ...walls] : solid;
+  const room = { floor: floor.map((f) => ({ id: f.name, box: f.box, walkedOn: walkedOn.has(strip(f.name)), ...(f.color ? { color: f.color } : {}), ...(kind === 'interior' && !roomFloor.includes(f) ? { outside: true } : {}) })), walls: walls.map((w) => ({ id: w.name, box: w.box })), ceilings: items.filter((i) => i.category === 'ceiling').map((c) => ({ id: c.name, box: c.box, ...(c.color ? { color: c.color } : {}) })), bounds: unionBox(shell.map((i) => i.box)), openings };
   return {
     schema: 'dressing.scene-sheet.v1', source: { project: typeof projectOrPath === 'string' ? projectOrPath : undefined, scene: scene.name, sceneIndex, units: 'm', frame: 'cozyclay: x right, y up, z forward' },
     kind, room, objects: items.filter((i) => !['floor', 'wall', 'ceiling'].includes(i.category) && !(i.category === 'opening')).map(({ id, name, category, box, color, material, light }) => ({ id, name, category, box, color, ...(material ? { material } : {}), ...(light ? { light } : {}) })),

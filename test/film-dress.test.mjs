@@ -60,3 +60,14 @@ test('the report says per place what is still a CozyClay shape and why, numbered
   assert.match(text, /picture: out\/dress-shots\.png/);
   assert.match(text, /pere stand still/);
 });
+
+test('the word judge picks the model that is the object, refuses all only when sure, and stays out when unsure', async () => {
+  const { wordJudge } = await import('../studio-3d/film/dress.mjs');
+  const fit = [{ title: 'Black Box' }, { title: 'Card Payment Terminal' }];
+  const said = (choice, confidence) => async () => ({ pick: { choice, confidence } });
+  assert.equal(await wordJudge('magasin', said('m1', 0.9))('terminal_de_paiement', fit), 1);
+  assert.equal(await wordJudge('magasin', said('none_of_them', 0.85))('terminal_de_paiement', fit), -1);
+  assert.equal(await wordJudge('magasin', said('none_of_them', 0.5))('terminal_de_paiement', fit), null);
+  assert.equal(await wordJudge('magasin', said('m0', 0.2))('terminal_de_paiement', fit), null);
+  assert.equal(await wordJudge('magasin', async () => null)('terminal_de_paiement', fit), null);
+});

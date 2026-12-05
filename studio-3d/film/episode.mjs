@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** the stages, in the order an episode goes through them */
-export const STAGES = ['source', 'script', 'cozy', 'motion', 'cast', 'dress', 'camera', 'face', 'sound', 'render'];
+export const STAGES = ['source', 'script', 'cozy', 'motion', 'cast', 'dress', 'camera', 'face', 'vfx', 'sound', 'render'];
 
 export const episodesDir = () => path.resolve(process.env.STUDIO_EPISODES_DIR || path.join(here, '..', 'episodes'));
 export const slugOk = (slug) => /^[a-z0-9][a-z0-9-]{0,47}$/.test(String(slug || ''));

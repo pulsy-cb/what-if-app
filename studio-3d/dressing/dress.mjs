@@ -64,7 +64,7 @@ export async function startDress(project, { deps = {}, style = {}, maxDeformatio
 /** Every piece still drawn as its CozyClay shape gets the best candidate the live catalogues have, when it deforms the
  *  model no more than `limit` and keeps its scale near 1 (0.75–1.3); `skip` names pieces left alone (an agent chose them).
  *  Returns the pieces it picked. */
-export async function autoPick(session, { limit = 0.45, skip = new Set(), words = {} } = {}) {
+export async function autoPick(session, { limit = 0.45, skip = new Set(), words = {}, judge = null } = {}) {
   const picked = [], searched = new Set();
   for (const p of session.pieces().filter((x) => x.status !== 'ok' && !skip.has(x.piece))) {
     // a family of numbered pieces (immeuble_1 … immeuble_29) is searched online once: what that search found joins the
@@ -72,7 +72,14 @@ export async function autoPick(session, { limit = 0.45, skip = new Set(), words 
     const family = String(p.piece).replace(/_\d+$/, ''), more = !searched.has(family) || !!words[p.piece];
     searched.add(family);
     const c = await session.candidates(p.piece, { more, words: words[p.piece] || null });
-    const best = c.candidates.find((x) => x.meanScale >= 0.75 && x.meanScale <= 1.3);
+    const fit = c.candidates.filter((x) => x.meanScale >= 0.75 && x.meanScale <= 1.3 && x.deformation <= limit);
+    let best = fit[0];
+    // the numbers say it fits the block; a judge (when given) says whether it is the right thing: { index } of fit, or -1 for none
+    if (best && judge) {
+      const j = await judge(p.piece, fit.slice(0, 6)).catch(() => null);
+      if (j === -1) { session.note?.(p.piece, 'auto: no candidate is this object (judge)'); continue; }
+      if (Number.isInteger(j) && fit[j]) best = fit[j];
+    }
     if (best && best.deformation <= limit) {
       await session.pick(p.piece, best.modelId, { maxDeformation: limit, why: `auto: best candidate (${(best.deformation * 100).toFixed(0)} %) under ${(limit * 100).toFixed(0)} %` });
       picked.push(p.piece);

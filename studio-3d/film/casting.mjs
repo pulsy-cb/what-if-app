@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { episodeDir, readJson, writeJson, markStage, hashOf } from './episode.mjs';
 import { chromePath } from './cozy-editor.mjs';
+import { jev, jevOn, jevImage, jevSpent } from './jev.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO = path.resolve(here, '..');
@@ -152,6 +153,17 @@ for (const p of people) {
   g.textAlign = 'left';
 }
 g.setTransform(1, 0, 0, 1, 0, 0);
+// each person alone, face and full length, large enough for Jev to look at (280 px a side at least)
+const solo = [];
+for (const p of people) {
+  const k = p.scale || 1, headTop = p.statureM * k, half = 0.2 * k, tallK = headTop / 2 + 0.06;
+  const fc = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 50); fc.position.set(p.x, headTop - 0.15 * k, 10); fc.lookAt(p.x, headTop - 0.15 * k, 0);
+  renderer.setSize(320, 320); renderer.render(scene, fc); const face = renderer.domElement.toDataURL('image/jpeg', 0.9);
+  const bc = new THREE.OrthographicCamera(-tallK / 2, tallK / 2, tallK, -tallK, 0.1, 50); bc.position.set(p.x, headTop / 2, 10); bc.lookAt(p.x, headTop / 2, 0);
+  renderer.setSize(320, 640); renderer.render(scene, bc); const body = renderer.domElement.toDataURL('image/jpeg', 0.9);
+  solo.push({ face, body });
+}
+window.__solo = solo;
 window.__png = out.toDataURL('image/png');
 </script></body></html>`;
   const files = new Map(people.map((p) => [p.file, p.path]));
@@ -177,11 +189,37 @@ window.__png = out.toDataURL('image/png');
     await page.waitForFunction('window.__png || null', { timeout: 180_000 }).catch(() => { throw new Error(`line-up failed: ${errors.join('; ') || 'timeout'}`); });
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.from((await page.evaluate('window.__png')).split(',')[1], 'base64'));
+    const solo = await page.evaluate('window.__solo || []'), soloDir = path.join(path.dirname(file), 'casting');
+    fs.mkdirSync(soloDir, { recursive: true });
+    people.forEach((p, i) => { if (!solo[i]) return; for (const k of ['face', 'body']) fs.writeFileSync(path.join(soloDir, `${p.file.replace(/\.vrm$/, '')}-${k}.jpg`), Buffer.from(solo[i][k].split(',')[1], 'base64')); });
     return file;
   } finally {
     await browser.close();
     server.close();
   }
+}
+
+export const AGE_BANDS = { child: [0, 12], teen: [13, 17], young_adult: [18, 29], adult: [30, 44], middle_aged: [45, 64], elderly: [65, 120] };
+export const bandOf = (age) => Object.entries(AGE_BANDS).find(([, [a, b]]) => age >= a && age <= b)?.[0] ?? null;
+
+/** what Jev sees in one cast member's pictures: { age (band), ageP, outfit (0..1: wears what the script says) } or null */
+async function lookOf(w, soloDir) {
+  const face = path.join(soloDir, `${w.id}-face.jpg`), body = path.join(soloDir, `${w.id}-body.jpg`);
+  if (!fs.existsSync(face) || !fs.existsSync(body)) return null;
+  const criteria = Object.fromEntries(Object.keys(AGE_BANDS).map((k) => [k, `looks ${k.replace('_', ' ')} (${AGE_BANDS[k].join('–')} years)`]));
+  const qs = { age: { type: 'choice', instructions: 'How old does this anime-style 3D character look, from the face [face] and the whole body [body]?', criteria } };
+  if (w.look?.outfit) qs.outfit = { type: 'noul', instructions: `The character [body] wears this outfit: ${w.look.outfit}` };
+  const a = await jev({ character: w.role || w.name || w.id, face: 'face', body: 'body' }, qs, { images: [jevImage(face, 'face'), jevImage(body, 'body')] });
+  if (!a) return null;
+  return { age: a.age?.choice ?? null, ageP: a.age?.confidence ?? null, ...(a.outfit ? { outfit: a.outfit.noul } : {}) };
+}
+
+/** the warnings a look gives against the script: an age two bands off, an outfit that is not the one written */
+export function castWarnings(w, l) {
+  const out = [], bands = Object.keys(AGE_BANDS), want = w.age != null ? bandOf(w.age) : null;
+  if (want && l.age && Math.abs(bands.indexOf(want) - bands.indexOf(l.age)) >= 2 && (l.ageP ?? 1) >= 0.4) out.push(`${w.id}: looks ${l.age.replace('_', ' ')} for ${w.age} years (Jev) — cast an older/younger face, or another VRM`);
+  if (w.look?.outfit && l.outfit != null && l.outfit < 0.3) out.push(`${w.id}: does not wear « ${w.look.outfit} » (Jev ${l.outfit.toFixed(2)}) — choose clothes closer to the script in casting.json`);
+  return out;
 }
 
 const hashRecipe = (r) => crypto.createHash('sha1').update(JSON.stringify(r)).digest('hex').slice(0, 12);
@@ -242,6 +280,16 @@ export async function buildCasting(slug, { log = () => {}, pictures = true } = {
   if (pictures) {
     try { image = await lineup(script.cast.map((w) => ({ name: w.name || w.id, age: w.age, file: `${w.id}.vrm`, path: path.join(dir, out[w.id].file), heightM: out[w.id].heightM, statureM: out[w.id].statureM, scale: out[w.id].scale })), path.join(dir, 'out', 'casting.png')); }
     catch (e) { warnings.push(`no line-up picture: ${e.message.slice(0, 200)}`); }
+  }
+  // Jev looks at each one alone: the age they show, and whether they wear what the script says
+  if (image && jevOn()) {
+    const looks = await Promise.all(script.cast.map((w) => lookOf(w, path.join(dir, 'out', 'casting'))));
+    for (const [i, w] of script.cast.entries()) {
+      const l = looks[i]; if (!l) continue;
+      out[w.id].looks = l;
+      warnings.push(...castWarnings(w, l));
+    }
+    notes.push(`Jev: ${jevSpent()} input tokens`);
   }
   writeJson(path.join(dir, 'cast.json'), { schema: 'whatif.cast.v1', characters: out });
   const images = image ? [path.relative(dir, image)] : [];

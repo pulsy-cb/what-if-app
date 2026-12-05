@@ -6,7 +6,7 @@ import { readText, walk } from '../tools/paths.js';
 import { FILM_STAGES_READY, filmSystemPrompt } from '../tools/film.js';
 
 /** the film stages in order (studio-3d/film/episode.mjs STAGES; test/film-app.test.mjs keeps the two equal) */
-export const FILM_STAGES = ['source', 'script', 'cozy', 'motion', 'cast', 'dress', 'camera', 'face', 'sound', 'render'];
+export const FILM_STAGES = ['source', 'script', 'cozy', 'motion', 'cast', 'dress', 'camera', 'face', 'vfx', 'sound', 'render'];
 
 type Ledger = { stages?: Record<string, { at?: string; stale?: boolean }> };
 

@@ -7,21 +7,17 @@
 // pictures every shot as the film now looks: out/dress-shots.png.
 //
 //   node film/dress.mjs <slug>      → dressed/<place>.json, dressed/<place>.preview.json, dress.json, out/dress-shots.png
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { episodeDir, readJson, writeJson, markStage, hashOf } from './episode.mjs';
-import { chromePath } from './cozy-editor.mjs';
-import { contactSheet } from './cozy.mjs';
+import { makeStills } from './stills.mjs';
+import { jev, jevOn } from './jev.mjs';
 import { startDress, autoPick } from '../dressing/dress.mjs';
 import { previewData } from '../dressing/preview-data.mjs';
 import { scenesOf } from '../dressing/read-scene.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PLAYER = path.join(here, '..', 'dressing', 'play.mjs');
-const MODAL_RENDER = path.join(here, '..', 'modal_t4_render.py');
 export const AUTO_LIMIT = 0.45;                            // the deformation an automatic pick may give a model
 
 /** the live catalogues the dressing searches when a piece has no good model in the local index */
@@ -65,67 +61,23 @@ function grouped(names) {
   return [...by].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k));
 }
 
-const freePort = () => new Promise((done, fail) => { const s = net.createServer(); s.unref(); s.on('error', fail); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
-
-/** the stills to make: every shot of every place at its middle frame, in the episode's order */
-function stillsOf(previews, outDir, order) {
-  const all = previews.flatMap((p) => p.shots.map((s) => ({ shot: s.name, place: p.place, preview: p.file, frame: Math.round((s.from + s.to) / 2), file: path.join(outDir, `${p.place}-${s.name}.jpg`) })));
-  return all.sort((a, b) => (order.indexOf(a.shot) + 1 || 1e9) - (order.indexOf(b.shot) + 1 || 1e9));
-}
-
-const browserArgs = ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-async function withBrowser(fn) {
-  const chrome = chromePath();
-  if (!chrome) throw new Error('no Chrome / Chromium here (set CHROME_PATH)');
-  const { default: puppeteer } = await import('puppeteer-core');
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: browserArgs });
-  try { return await fn(browser); } finally { await browser.close().catch(() => {}); }
-}
-
-/** the stills on this machine, in software (SwiftShader): the player serves every place, 640 px is enough for the sheet */
-async function shootLocal(previews, stills, vrmDir, log) {
-  const port = await freePort();
-  const srv = spawn(process.execPath, [PLAYER, ...previews.map((p) => p.file), '--port', String(port), '--characters', vrmDir], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let err = ''; srv.stderr.on('data', (d) => { err += d; });
-  try {
-    await withBrowser(async (browser) => {
-      const page = await browser.newPage();
-      const fails = []; page.on('console', (m) => { if (/PLAYERR|ERREUR/.test(m.text())) fails.push(m.text()); });
-      for (let tries = 0; ; tries++) { try { await fetch(`http://127.0.0.1:${port}/scenes.json`); break; } catch { if (tries > 50) throw new Error(`the player did not start: ${err.slice(0, 300)}`); await new Promise((r) => setTimeout(r, 100)); } }
-      for (const [i, p] of previews.entries()) {
-        log(`pictures: ${p.place}`);
-        await page.goto(`http://127.0.0.1:${port}/?s=${i}&long=640`);   // the sheet shows 360 px: 640 is plenty, and 4× faster in software
-        await page.waitForFunction('window.__READY__ || document.getElementById("info")?.textContent.startsWith("ERREUR")', { timeout: 300_000 });
-        if (fails.length) throw new Error(`the player failed on ${p.place}: ${fails[0].slice(0, 300)}`);
-        for (const s of stills.filter((x) => x.place === p.place)) {
-          const url = await page.evaluate((f) => window.__frame(f), s.frame);
-          fs.writeFileSync(s.file, Buffer.from(url.split(',')[1], 'base64'));
-        }
-      }
-    });
-  } finally { srv.kill(); }
-}
-
-/** the stills on Modal's T4 GPUs (modal_t4_render.py --mode dressing-stills): one machine per place, side by side */
-async function shootModal(previews, stills, vrmDir, outDir, log) {
-  const job = path.join(outDir, 'modal-job.json');
-  fs.writeFileSync(job, JSON.stringify({ charsDir: vrmDir, long: 1280, places: previews.map((p) => {
-    const mine = stills.filter((s) => s.place === p.place);
-    return { preview: p.file, frames: mine.map((s) => s.frame), files: mine.map((s) => s.file) };
-  }) }));
-  log(`pictures: on Modal T4 (${previews.length} place(s) side by side)`);
-  for (const s of stills) fs.rmSync(s.file, { force: true });
-  await new Promise((done, fail) => {
-    // an empty MODAL_TOKEN_* (docker-compose passes them through even when unset) hides ~/.modal.toml from Modal: drop them
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => !(k.startsWith('MODAL_TOKEN_') && !v)));
-    const p = spawn(process.env.MODAL_BIN || 'modal', ['run', MODAL_RENDER, '--mode', 'dressing-stills', '--job', job], { cwd: path.dirname(MODAL_RENDER), env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => p.kill(), 15 * 60_000);
-    p.on('error', (e) => { clearTimeout(timer); fail(e); });
-    p.on('close', (code) => { clearTimeout(timer); code === 0 ? done() : fail(new Error(`modal exited ${code}: ${out.slice(-400)}`)); });
-  });
-  const missing = stills.filter((s) => !fs.existsSync(s.file));
-  if (missing.length) throw new Error(`Modal returned no picture for ${missing.map((s) => s.shot).join(', ')}`);
+/** Jev as the dresser's sense of words: among the models that fit a block, which one is that object (titles only, cheap):
+ *  the index in `fit`, -1 when Jev is sure none is, null when it cannot tell (the numbers then decide) */
+export function wordJudge(place, ask = jev) {
+  return async (piece, fit) => {
+    if (!fit.length) return null;
+    const NONE = 'none_of_them', criteria = {};
+    fit.forEach((c, i) => { criteria[`m${i}`] = `a 3D model titled "${c.title || c.modelId}"`; });
+    criteria[NONE] = 'none of these models is this kind of object';
+    const name = String(piece).replace(/_\d+$/, '').replace(/_/g, ' ');
+    const a = await ask({ place, piece: name }, { pick: { type: 'choice', instructions: `A set dresser furnishes the place "${place}" of a 3D film. The block named "${name}" (French) needs a real 3D model. Which candidate model is that object? Answer ${NONE} only if none of them could stand for it.`, criteria } });
+    const p = a?.pick;
+    if (!p?.choice) return null;
+    const conf = Number(p.confidence ?? 0);
+    if (p.choice === NONE) return conf >= 0.7 ? -1 : null;
+    const i = Number(String(p.choice).slice(1));
+    return Number.isInteger(i) && conf >= 0.4 ? i : null;
+  };
 }
 
 export async function buildDress(slug, { log = () => {}, pictures = true } = {}) {
@@ -154,7 +106,7 @@ export async function buildDress(slug, { log = () => {}, pictures = true } = {})
   const dressedAll = await Promise.all(order.map(async ([place, sc]) => {
     const scene = scenes[sc.index], cfg = hab.places?.[place] || {};
     // the dressing depends on the set and the dresser's choices, not on the acting: an unchanged place is not dressed again
-    const key = hashOf(scene.objects, scene.stage?.floor ?? null, cfg, limit);
+    const key = hashOf(scene.objects, scene.stage?.floor ?? null, cfg, limit, jevOn() ? "judge-v1" : null, "room-v2");
     const dressedFile = path.join(dir, 'dressed', `${place}.json`);
     if (before.places?.[place]?.key === key && fs.existsSync(dressedFile)) {
       log(`${place}: unchanged`);
@@ -168,7 +120,7 @@ export async function buildDress(slug, { log = () => {}, pictures = true } = {})
       catch (e) { errors.push(`places.${place}.picks.${piece}: ${e.message}`); }
     }
     if (limit) {
-      const auto = await autoPick(s, { limit, skip: new Set(Object.keys(cfg.picks || {})), words: cfg.search || {} });
+      const auto = await autoPick(s, { limit, skip: new Set(Object.keys(cfg.picks || {})), words: cfg.search || {}, judge: jevOn() ? wordJudge(place) : null });
       if (auto.length) log(`${place}: auto-picked ${auto.length} piece(s)`);
     }
     const dressed = await s.write(dressedFile);
@@ -201,24 +153,12 @@ export async function buildDress(slug, { log = () => {}, pictures = true } = {})
   }
   if (errors.length) return { ok: false, errors, warnings };
 
+  writeJson(path.join(dir, 'dress.json'), { schema: 'whatif.dress.v1', places });
   let images = [];
   if (pictures) {
-    const outDir = path.join(dir, 'out', 'dress'); fs.mkdirSync(outDir, { recursive: true });
-    const vrmDir = path.join(dir, 'vrm');
-    const stills = stillsOf(previews, outDir, (cozy.shots || []).map((s) => s.shot));
-    // on Modal's GPUs unless FILM_PICTURES=local; when Modal fails, here in software
-    let made = false;
-    if ((process.env.FILM_PICTURES || 'modal') === 'modal') {
-      try { await shootModal(previews, stills, vrmDir, outDir, log); made = true; }
-      catch (e) { log(`Modal: ${e.message.slice(0, 200)} — pictures made here instead`); }
-    }
-    try {
-      if (!made) await shootLocal(previews, stills, vrmDir, log);
-      const sheet = await withBrowser(async (browser) => contactSheet({ page: await browser.newPage() }, stills, cozy.aspect, path.join(dir, 'out', 'dress-shots.png')));
-      images = [sheet].filter(Boolean).map((f) => path.relative(dir, f));
-    } catch (e) { warnings.push(`no pictures: ${e.message.slice(0, 300)}`); }
+    try { const st = await makeStills(slug, { log, layers: [], outName: 'dress' }); images = st.sheet ? [st.sheet] : []; }
+    catch (e) { warnings.push(`no pictures: ${e.message.slice(0, 300)}`); }
   }
-  writeJson(path.join(dir, 'dress.json'), { schema: 'whatif.dress.v1', places });
   markStage(slug, 'dress', {
     files: ['dress.json', ...Object.values(places).flatMap((p) => [p.dressed, p.preview]), ...images],
     inputs: hashOf(Object.values(places).map((p) => p.key), cast.characters),

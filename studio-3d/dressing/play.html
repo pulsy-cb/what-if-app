@@ -168,7 +168,7 @@ function poseStill(o, f) {
 }
 const VRM_BONES = ['hips', 'spine', 'chest', 'upperChest', 'neck', 'head', ...['left', 'right'].flatMap((s) => ['Shoulder', 'UpperArm', 'LowerArm', 'Hand', 'UpperLeg', 'LowerLeg', 'Foot'].map((b) => s + b))];
 const FPS = P.fps, N = P.frameCount; let frame = 0, playing = true, speed = 1, last = performance.now(), acc = 0;
-function pose(f) { posePeople(f, true); moveThings(f); }
+function pose(f) { posePeople(f, true); moveThings(f); applyFaces(f); }   // the faces last: eyes follow where people and pieces are by now
 // the springs (hair, chest, sleeves, skirt) step once per frame the film moves on, never while it stands still; after a jump
 // (a seek, a cut back, the first frame) they restart from rest and run the second before it, so they arrive already swinging
 const PREROLL = 24;
@@ -253,12 +253,431 @@ function tick(now) {
   const dt = (now - last) / 1000; last = now;
   if (playing) { acc += dt * speed * FPS; const adv = Math.floor(acc); acc -= adv; if (frame + adv >= N && SCENE + 1 < SCENES.length && !q.has('t')) { location.search = `?s=${SCENE + 1}`; playing = false; } frame = (frame + adv) % N; }
   frame = Math.max(0, Math.min(N - 1, frame)); seek.value = frame;
-  pose(frame); const s = shotAt(frame); frameCam(s); holdShadow(freeBox.checked ? free : cam);
+  const hf = holdFrame(frame); pose(hf); const s = shotAt(hf); frameCam(s, hf); holdShadow(freeBox.checked ? free : cam);
   clock.textContent = `${(frame / FPS).toFixed(2)} s / ${(N / FPS).toFixed(1)} s`;
   info.textContent = `${s.name} · image ${frame}`;
-  draw(freeBox.checked ? free : cam); requestAnimationFrame(tick);
+  drawFx(freeBox.checked ? free : cam, frame, hf); requestAnimationFrame(tick);
 }
-window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; pose(f); frameCam(shotAt(f), f); const fc = window.__freeCam; if (fc) { free.position.set(fc[0], fc[1], fc[2]); ctl.target.set(fc[3], fc[4], fc[5]); ctl.update(); } holdShadow(fc ? free : cam); draw(fc ? free : cam); };   // __freeCam [x,y,z, tx,ty,tz]: look from there instead (checks)
-window.__frame = (f) => { window.__seek(f); return r.domElement.toDataURL('image/jpeg', 0.94); };   // the Modal renderer's per-frame hook
+window.__chars = chars; window.__pose = pose; window.__armIK = armIK; window.__seek = (f) => { frame = f; playing = false; const hf = holdFrame(f); pose(hf); frameCam(shotAt(hf), hf); const fc = window.__freeCam; if (fc) { free.position.set(fc[0], fc[1], fc[2]); ctl.target.set(fc[3], fc[4], fc[5]); ctl.update(); } holdShadow(fc ? free : cam); drawFx(fc ? free : cam, f, hf); };   // __freeCam [x,y,z, tx,ty,tz]: look from there instead (checks)
+window.__frame = (f) => { window.__seek(f); return frameData(); };   // the Modal renderer's per-frame hook
+// ==== FACE (film/face.mjs): P.face → expressions, mouth, blinks and eyes, a pure function of the frame ====
+const FACE = P.face || null, BLINK_SHAPE = [0.55, 1, 0.8, 0.3];
+const FACE_NAMES = { happy: ['happy', 'joy'], angry: ['angry'], sad: ['sad', 'sorrow'], relaxed: ['relaxed', 'fun'], surprised: ['surprised'], aa: ['aa', 'a'], oh: ['oh', 'o'], blink: ['blink'] };
+const faceName = (o, key) => { o.faceNames ||= {}; if (!(key in o.faceNames)) o.faceNames[key] = FACE_NAMES[key].find((n) => o.vrm.expressionManager?.getExpression(n)) || null; return o.faceNames[key]; };
+const faceSmooth = (t) => t * t * (3 - 2 * t);
+function faceTracks(o) {
+  if (o.faceT !== undefined) return o.faceT;
+  const d = FACE?.chars?.[o.c.id]; if (!d) return (o.faceT = null);
+  const expr = {}; for (const [f, n, w] of d.expr || []) (expr[n] ||= []).push([f, w]);
+  return (o.faceT = { expr, mouth: new Map((d.mouth || []).map(([f, a, oh]) => [f, [a, oh || 0]])), blink: d.blink || [], look: d.look || [] });
+}
+const faceExprAt = (keys, f) => { if (f <= keys[0][0]) return keys[0][1]; for (let i = 1; i < keys.length; i++) if (f <= keys[i][0]) { const [a, wa] = keys[i - 1], [b, wb] = keys[i]; return b === a ? wb : wa + (wb - wa) * faceSmooth((f - a) / (b - a)); } return keys.at(-1)[1]; };
+const faceTarget = new THREE.Object3D();
+function faceLookPoint(name, out) {
+  const [cid, part] = name.split('#'), c = chars.find((x) => x.c.id === cid);
+  if (c && part) { const b = c.vrm.humanoid.getNormalizedBoneNode(part), m = c.vrm.humanoid.getNormalizedBoneNode(part.replace('Hand', 'MiddleProximal')); return b ? (m ? out.copy(wp(b)).lerp(wp(m), 0.5) : out.copy(wp(b))) : null; }   // <id>#rightHand: what the hand holds
+  if (c) { const h = c.vrm.humanoid.getNormalizedBoneNode('head'); return h ? out.copy(wp(h)).setY(out.y + 0.07 * (c.c.vrmScale || 1)) : null; }
+  const n = placed.root.children.find((x) => x.userData.group === name); if (!n) return null;
+  return new THREE.Box3().setFromObject(n).getCenter(out);
+}
+function faceApply(o, f) {
+  const em = o.vrm.expressionManager, t = faceTracks(o); if (!em || !t) return;
+  const set = (key, v) => { const n = faceName(o, key); if (n) em.setValue(n, Math.max(0, Math.min(1, v))); };
+  for (const key of ['happy', 'angry', 'sad', 'relaxed', 'surprised']) set(key, t.expr[key] ? faceExprAt(t.expr[key], f) : 0);
+  const m = t.mouth.get(f) || [0, 0]; set('aa', m[0] * (1 - 0.7 * m[1])); set('oh', m[0] * m[1] * 0.9);
+  const b = t.blink.find((s) => f >= s && f < s + BLINK_SHAPE.length); set('blink', b === undefined ? 0 : BLINK_SHAPE[f - b]);
+  const lk = t.look.filter((k) => k[0] <= f).at(-1)?.[1], la = o.vrm.lookAt;
+  if (la) {
+    o.vrm.scene.updateMatrixWorld(true);
+    if (lk && faceLookPoint(lk, faceTarget.position)) { la.target = faceTarget; la.update(0); la.target = null; }   // eyes only: the head stays as the take poses it
+    else la.reset();
+    o.vrm.humanoid.update();   // the eyes were turned on the normalized rig: copy them to the raw bones
+  }
+  em.update();
+}
+function applyFaces(f) { if (FACE) for (const o of chars) faceApply(o, f); }
+// ==== end FACE ====
+// ==== VFX (film/vfx.mjs): P.vfx → particles, post effects and screens; everything a pure function of the frame ====
+const VFX = P.vfx || null, POST = VFX?.post || [];
+const vh = (a, b = 0) => { let x = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x7f4a7c15, 0xc2b2ae35); x ^= x >>> 15; x = Math.imul(x, 0x2c1b3c6d); x ^= x >>> 12; return ((x >>> 0) % 100000) / 100000; };   // seeded hash 0…1
+const vmod = (a, n) => ((a % n) + n) % n, vlerp = (a, b, t) => a + (b - a) * t, vclamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const pieceByGroup = (g) => placed.root.children.find((c) => c.userData.group === g);
+// a freeze holds the shot's middle frame for the rest of the shot: the picture (people, camera, effects) is that frame's
+function holdFrame(f) { for (const p of POST) if (p.kind === 'freeze' && f > p.from && f <= p.to) return p.from; return f; }
+
+// ---- particles ----
+function spriteTex(kind) {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  if (kind === 'streak') { const l = g.createLinearGradient(0, 0, 0, 64); l.addColorStop(0, 'rgba(255,255,255,0)'); l.addColorStop(1, 'rgba(255,255,255,1)'); g.fillStyle = l; g.fillRect(29, 0, 6, 64); }
+  else { const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32); const hard = kind === 'dot'; rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(hard ? 0.55 : 0.4, `rgba(255,255,255,${hard ? 1 : 0.55})`); rg.addColorStop(hard ? 0.7 : 1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(0, 0, 64, 64); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const TEX = {};
+const PK = {   // n particles; life in frames; size in m (start → end); rise m/s; col rgb; a opacity
+  smoke: { n: 34, life: 72, size: [0.12, 0.42], rise: 0.32, spread: 0.035, sway: 0.07, col: [0.8, 0.8, 0.82], a: 0.42, tex: 'soft' },
+  exhale: { n: 18, life: 26, size: [0.04, 0.2], rise: 0.04, fwd: 0.5, spread: 0.015, col: [0.92, 0.94, 0.97], a: 0.45, tex: 'soft', period: 48 },
+  steam: { n: 24, life: 54, size: [0.04, 0.15], rise: 0.2, spread: 0.03, sway: 0.03, col: [0.96, 0.96, 0.98], a: 0.36, tex: 'soft' },
+  fire: { n: 46, life: 22, size: [0.17, 0.03], rise: 0.9, spread: 0.1, sway: 0.05, col: [1, 0.6, 0.15], a: 0.95, tex: 'soft', add: true, fire: true },
+  sparks: { n: 34, life: 17, size: [0.06, 0.02], burst: 2.4, grav: -7, col: [1, 0.85, 0.45], a: 1, tex: 'dot', add: true, period: 20 },
+  dust: { n: 70, life: 0, size: [0.03, 0.03], vol: [3, 2, 3], drift: 0.06, col: [0.9, 0.85, 0.75], a: 0.3, tex: 'dot' },
+  rain: { n: 700, life: 0, size: [0.22, 0.22], vol: [8, 6, 8], fall: 11, col: [0.8, 0.88, 1], a: 0.5, tex: 'streak' },
+  snow: { n: 420, life: 0, size: [0.09, 0.09], vol: [8, 5, 8], fall: 0.9, sway: 0.4, col: [1, 1, 1], a: 0.85, tex: 'dot' },
+  trail: { n: 16, life: 0, size: [0.055, 0.012], col: [0.75, 0.88, 1], a: 0.8, tex: 'soft', add: true },
+};
+const fxRoot = new THREE.Group(); fxRoot.name = 'vfx'; scene.add(fxRoot);
+const SYS = (VFX?.particles || []).map((p) => {
+  const k = PK[p.kind]; if (!k) return null;
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(k.n * 3), 3));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(k.n * 3), 3)); geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(k.n), 1)); geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(k.n), 1));
+  const mat = new THREE.ShaderMaterial({ uniforms: { uTex: { value: (TEX[k.tex] ||= spriteTex(k.tex)) }, uScale: { value: 600 } }, transparent: true, depthWrite: false, blending: k.add ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: 'attribute float aAlpha; attribute float aSize; attribute vec3 aColor; varying float vA; varying vec3 vC; uniform float uScale; void main() { vA = aAlpha; vC = aColor; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(aSize * uScale / max(0.05, -mv.z), 0.0, 256.0); }',
+    fragmentShader: 'uniform sampler2D uTex; varying float vA; varying vec3 vC; void main() { vec4 t = texture2D(uTex, gl_PointCoord); gl_FragColor = vec4(vC, t.a * vA); }' });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.visible = false; pts.renderOrder = 5; pts.userData.n = k.n;
+  // the ink renderer draws the scene once with a normals material (outlines): the particles skip that pass
+  pts.onBeforeRender = (rr, sc, ca, g) => { g.setDrawRange(0, sc.overrideMaterial ? 0 : k.n); };
+  fxRoot.add(pts); return { p, k, pts };
+}).filter(Boolean);
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion();
+/** the world point of an anchor at the current pose (out); fwd gets the direction the anchor faces; false when it is not there */
+function anchorAt(a, out, fwd) {
+  if (a.char) {
+    const o = chars.find((x) => x.c.id === a.char); if (!o) return false;
+    const hum = o.vrm.humanoid, s = o.c.vrmScale || 1;
+    if (a.bone === 'mouth') { const h = hum.getNormalizedBoneNode('head'); if (!h) return false; _q.copy(wq(h)); out.set(0, 0.045 * s, 0.1 * s).applyQuaternion(_q).add(wp(h)); fwd?.set(0, -0.1, 1).applyQuaternion(_q).normalize(); return true; }
+    const n = hum.getNormalizedBoneNode(a.bone === 'foot' ? 'rightFoot' : a.bone); if (!n) return false;
+    out.copy(wp(n)); if (a.bone === 'head') out.y += 0.1 * s; if (/Hand$/.test(a.bone)) { const m = hum.getNormalizedBoneNode(a.bone.replace('Hand', 'MiddleProximal')); if (m) out.lerp(wp(m), 0.5); out.y += 0.04 * s; }
+    fwd?.set(0, 0, 1); return true;
+  }
+  if (a.piece) {
+    const n = pieceByGroup(a.piece); if (!n) return false;
+    const b = new THREE.Box3().setFromObject(n); b.getCenter(out); out.y = a.at === 'top' ? b.max.y : a.at === 'base' ? b.min.y + (b.max.y - b.min.y) * 0.15 : out.y; fwd?.set(0, 1, 0); return true;
+  }
+  if (a.volume === 'subjects') { if (!chars.length) return false; out.set(0, 0, 0); for (const o of chars) out.add(wp(o.hips)); out.divideScalar(chars.length); fwd?.set(0, 1, 0); return true; }
+  return false;
+}
+function fillSystem(s, f, camera) {
+  const { p, k, pts } = s, on = f >= p.from && f <= p.to; pts.visible = on; if (!on) return;
+  const pos = pts.geometry.attributes.position.array, col = pts.geometry.attributes.aColor.array, al = pts.geometry.attributes.aAlpha.array, sz = pts.geometry.attributes.aSize.array;
+  pts.material.uniforms.uScale.value = H / (2 * Math.tan(camera.fov * DEG / 2));
+  const o = new THREE.Vector3(), fwd = new THREE.Vector3(0, 1, 0), t0 = f - p.from, seed = p.seed * 977;
+  const put = (i, x, y, z, size, alpha, c) => { pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; sz[i] = size; al[i] = alpha; col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2]; };
+  const hide = (i) => { al[i] = 0; sz[i] = 0; };
+  if (p.kind === 'rain' || p.kind === 'snow') {   // a volume round the camera, wrapped so each drop stays where it is in the world
+    const c = camera.position, [vx, vy, vz] = k.vol, tt = f / FPS;
+    for (let i = 0; i < k.n; i++) {
+      const ax = vh(i, seed), ay = vh(i, seed + 1), az = vh(i, seed + 2), sw = (k.sway || 0) * Math.sin(tt * 1.3 + ax * 40);
+      put(i, c.x + vmod(ax * vx + sw - c.x, vx) - vx / 2, c.y + vmod(ay * vy - k.fall * tt - c.y, vy) - vy / 2, c.z + vmod(az * vz - c.z, vz) - vz / 2, k.size[0] * (0.7 + 0.6 * vh(i, seed + 3)), k.a * (0.5 + 0.5 * vh(i, seed + 4)), k.col);
+    }
+    return;
+  }
+  if (p.kind === 'dust') {   // around the people: a slow drift in a small volume
+    if (!anchorAt(p.anchor, o, fwd)) o.copy(camera.position);
+    const [vx, vy, vz] = k.vol;
+    for (let i = 0; i < k.n; i++) { const tt = f / FPS; put(i, o.x + vmod(vh(i, seed) * vx + tt * k.drift * (vh(i, seed + 5) - 0.3) * 4 - o.x, vx) - vx / 2, o.y + vmod(vh(i, seed + 1) * vy + tt * k.drift - o.y, vy) - vy / 2 + 0.6, o.z + vmod(vh(i, seed + 2) * vz - o.z, vz) - vz / 2, k.size[0], k.a * (0.4 + 0.6 * vh(i, seed + 4)), k.col); }
+    return;
+  }
+  if (p.kind === 'trail') {   // the anchor's last frames, joined: sampled by posing the earlier frames (then back to this one)
+    const pts_ = [], steps = 8;
+    for (let g = 0; g < steps; g++) { const fr = Math.max(0, f - g); if (g) { posePeople(fr, false); moveThings(fr); } pts_.push(anchorAt(p.anchor, _w, null) ? _w.clone() : null); }
+    posePeople(f, false); moveThings(f); applyFaces(f);
+    for (let i = 0; i < k.n; i++) {
+      const u = (i / k.n) * (steps - 1), a = pts_[Math.floor(u)], b = pts_[Math.min(steps - 1, Math.floor(u) + 1)];
+      if (!a || !b) { hide(i); continue; }
+      const m = u - Math.floor(u), age = u / (steps - 1);
+      put(i, vlerp(a.x, b.x, m), vlerp(a.y, b.y, m), vlerp(a.z, b.z, m), vlerp(k.size[0], k.size[1], age), k.a * (1 - age), k.col);
+    }
+    return;
+  }
+  if (!anchorAt(p.anchor, o, fwd)) { pts.visible = false; return; }
+  const ev = k.period ? Math.floor(t0 / k.period) : 0, tEv = k.period ? t0 - ev * k.period : t0;
+  for (let i = 0; i < k.n; i++) {
+    const r1 = vh(i, seed + ev * 31), r2 = vh(i, seed + 1 + ev * 31), r3 = vh(i, seed + 2 + ev * 31), r4 = vh(i, seed + 3);
+    let age;   // frames since this particle was born; negative before
+    if (k.period) age = tEv - r4 * Math.min(6, k.life * 0.3); else age = vmod(t0 - (i / k.n) * k.life, k.life) + 0; 
+    if (!k.period && t0 < (i / k.n) * k.life) { hide(i); continue; }   // not born yet when the effect starts
+    if (age < 0 || age >= k.life) { hide(i); continue; }
+    const u = age / k.life, sec = age / FPS;
+    let x = o.x + (r1 - 0.5) * 2 * k.spread, y = o.y + (r2 - 0.5) * k.spread, z = o.z + (r3 - 0.5) * 2 * k.spread;
+    if (k.fwd) { x += fwd.x * k.fwd * sec * (0.6 + r4); y += fwd.y * k.fwd * sec * (0.6 + r4); z += fwd.z * k.fwd * sec * (0.6 + r4); }
+    if (k.burst) { const th = r1 * 6.283, ph = Math.acos(2 * r2 - 1), sp = k.burst * (0.4 + 0.8 * r3); x += Math.sin(ph) * Math.cos(th) * sp * sec; y += Math.abs(Math.cos(ph)) * sp * sec * 0.9 + 0.5 * k.grav * sec * sec; z += Math.sin(ph) * Math.sin(th) * sp * sec; }
+    if (k.rise) y += k.rise * sec * (0.7 + 0.6 * r4);
+    if (k.sway) { x += k.sway * Math.sin(sec * 3 + r1 * 20) * (0.3 + u); z += k.sway * Math.cos(sec * 2.4 + r2 * 20) * (0.3 + u); }
+    const fade = Math.min(1, u * 8) * Math.pow(1 - u, k.fire ? 1.4 : 1.1);
+    const c = k.fire ? [1, vlerp(0.95, 0.25, u), vlerp(0.55, 0.02, u)] : k.col;
+    put(i, x, y, z, vlerp(k.size[0], k.size[1], k.fire ? u : Math.sqrt(u)) * (0.8 + 0.4 * r4), k.a * fade, c);
+  }
+}
+function updateSystem(s, f, camera) { fillSystem(s, f, camera); if (s.pts.visible) for (const a of Object.values(s.pts.geometry.attributes)) a.needsUpdate = true; }
+
+// ---- screens: an interface drawn on a canvas, on a piece's face, in a held phone, or over the frame ----
+const FONT = (px, w = 500) => `${w} ${Math.round(px)}px "Helvetica Neue", "Segoe UI", Roboto, "DejaVu Sans", sans-serif`;
+const quoteOf = (s) => (/[«“]\s*([^»”]+?)\s*[»”]/.exec(s) || [])[1] || null, timeOf = (s) => { const m = /(\d{1,2}):(\d{2})/.exec(s); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const mmss = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+const numOf = (s) => { const m = /(\d+(?:[.,]\d+)?)\s*(k|m|md)?\b/i.exec(String(s).replace(/ /g, ' ')); if (!m) return null; const x = Number(m[1].replace(',', '.')); return x * ({ k: 1e3, m: 1e6, md: 1e9 }[(m[2] || '').toLowerCase()] || 1); };
+const fmtN = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M` : n >= 1e5 ? `${Math.round(n / 1e3)} k` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace('.', ',').replace(',0', '')} k` : String(Math.round(n)));
+const rrect = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); };
+const fit = (g, text, maxW, px, w = 600) => { let s = px; g.font = FONT(s, w); while (g.measureText(text).width > maxW && s > 6) { s *= 0.92; g.font = FONT(s, w); } return s; };
+const hue = (str) => { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 70% 62%)`; };
+function ctext(g, text, x, y, maxW, px, color, w = 600, align = 'center') { g.fillStyle = color; g.textAlign = align; g.textBaseline = 'middle'; fit(g, text, maxW, px, w); g.fillText(text, x, y); }
+const lighten = (hex, a) => { const n = parseInt(hex.slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
+function drawUI(g, W, H, sp, tn, f) {
+  const S = Math.min(W, H) / 100, acc = sp.accent || '#f5f5f7', lines = sp.lines || [], all = lines.join(' · '), quotes = lines.map(quoteOf).filter(Boolean), plain = lines.filter((l) => !quoteOf(l));
+  const head = plain[0] || quotes[0] || '', secs = timeOf(all), phone = sp.kind === 'phone', elapsed = (f - sp.from) / FPS;
+  g.save(); g.clearRect(0, 0, W, H);
+  const bg = (a, b) => { const l = g.createLinearGradient(0, 0, 0, H); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(0, 0, W, H); };
+  if (phone) { g.fillStyle = '#fff'; g.font = FONT(3.2 * S, 600); g.textAlign = 'left'; g.textBaseline = 'middle'; }   // status bar below, after the layout
+  switch (sp.layout) {
+    case 'call': {
+      bg('#26282f', '#0a0b0e'); const who = quotes[0] || head.replace(/appel(s)?|call/gi, '').trim() || 'Appel', cy = H * 0.3;
+      g.fillStyle = hue(who); g.beginPath(); g.arc(W / 2, cy, 15 * S, 0, 7); g.fill(); ctext(g, who[0].toUpperCase(), W / 2, cy, 20 * S, 16 * S, '#fff', 700);
+      ctext(g, who, W / 2, H * 0.5, W * 0.86, 8 * S, '#fff', 700); ctext(g, 'appel en cours', W / 2, H * 0.57, W * 0.8, 3.8 * S, '#9aa0aa', 500);
+      ctext(g, mmss((secs ?? 0) + (secs == null ? 0 : Math.floor(elapsed))), W / 2, H * 0.64, W * 0.6, 6 * S, '#e8e8ea', 500);
+      const by = H * 0.83, hang = /raccroch/i.test(all), r = 9 * S; g.fillStyle = hang ? '#e5383b' : '#2a2c33'; g.beginPath(); g.arc(W / 2, by, r, 0, 7); g.fill();
+      g.save(); g.translate(W / 2, by); g.rotate(2.36); g.fillStyle = '#fff'; rrect(g, -4.6 * S, -1.6 * S, 9.2 * S, 3.2 * S, 1.6 * S); g.fill(); rrect(g, -4.6 * S, -3.6 * S, 2.4 * S, 4 * S, 1 * S); g.fill(); rrect(g, 2.2 * S, -3.6 * S, 2.4 * S, 4 * S, 1 * S); g.fill(); g.restore();
+      ctext(g, hang ? 'Raccrocher' : 'Appel', W / 2, by + r + 4.2 * S, W * 0.8, 3.4 * S, '#c8ccd4', 500); break;
+    }
+    case 'chat': {
+      bg('#16161a', '#0c0c0e'); const hh = 11 * S; g.fillStyle = '#1f1f23'; g.fillRect(0, 0, W, hh);
+      g.fillStyle = acc; g.fillRect(0, hh - 0.6 * S, W, 0.6 * S); ctext(g, (head && !quoteOf(head) && !/^chat/i.test(head) ? head : 'CHAT DU LIVE').toUpperCase(), 4 * S, hh / 2, W * 0.6, 4 * S, '#e8e8ea', 700, 'left');
+      if (secs != null) { const t = mmss(secs + Math.floor(elapsed)); g.fillStyle = '#000a'; rrect(g, W - 17 * S, 2.6 * S, 14 * S, 5.8 * S, 3 * S); g.fill(); ctext(g, t, W - 10 * S, 5.5 * S, 12 * S, 3.6 * S, '#fff', 600); }
+      const badge = /modérateur|moderateur|badge/i.test(all) ? (/(mod[ée]rateur|abonn[ée]|vip|fondateur)/i.exec(all)?.[1] || 'MOD').toUpperCase() : null, rowH = 12 * S, nQ = Math.max(1, quotes.length);
+      const rows = Math.max(3, Math.floor((H - hh - 4 * S) / rowH));
+      for (let i = 0; i < rows; i++) {
+        const y = hh + 2 * S + i * rowH, last = i >= rows - nQ, q = last ? quotes[i - (rows - nQ)] : null, a = vclamp((tn * 3 - i * 0.15 + 0.4) * 2) * (last ? 1 : 0.45);
+        g.globalAlpha = a; const name = q ? q.split(/\s+/)[0] : `user${i}`, nc = q ? acc === '#2ecc71' ? '#2ecc71' : hue(name) : hue('s' + i);
+        g.fillStyle = nc; g.beginPath(); g.arc(7 * S, y + rowH / 2, 3.6 * S, 0, 7); g.fill();
+        let x = 13 * S; if (q && badge) { g.fillStyle = '#2ecc71'; rrect(g, x, y + rowH / 2 - 2.6 * S, 5.2 * S, 5.2 * S, S); g.fill(); g.strokeStyle = '#06210f'; g.lineWidth = 0.8 * S; g.beginPath(); g.moveTo(x + 1.1 * S, y + rowH / 2); g.lineTo(x + 2.3 * S, y + rowH / 2 + 1.3 * S); g.lineTo(x + 4.2 * S, y + rowH / 2 - 1.4 * S); g.stroke(); x += 7 * S; }
+        if (q) { const rest = q.split(/\s+/).slice(1).join(' ') || (badge ? badge : ''); ctext(g, name, x, y + rowH * 0.36, W - x - 4 * S, 4.6 * S, nc, 700, 'left'); if (rest) ctext(g, rest, x, y + rowH * 0.72, W - x - 4 * S, 4 * S, badge && !q.includes(' ') ? '#2ecc71' : '#e8e8ea', badge && !q.includes(' ') ? 700 : 500, 'left'); }
+        else { g.fillStyle = '#ffffff30'; rrect(g, x, y + rowH * 0.3, W * (0.25 + 0.4 * vh(i, 5)), 2.2 * S, S); g.fill(); rrect(g, x, y + rowH * 0.58, W * (0.15 + 0.5 * vh(i, 9)), 2.2 * S, S); g.fill(); }
+        g.globalAlpha = 1;
+      }
+      for (const l of plain.slice(1)) if (!timeOf(l)) { ctext(g, l, W / 2, H - 4 * S, W * 0.9, 3.4 * S, '#8a8a93', 500); break; } break;
+    }
+    case 'stream': {
+      bg('#0e0e10', '#18181b'); const land = W >= H * 1.15, vw = land ? W * 0.72 : W, vh_ = land ? H : H * 0.5;
+      const l = g.createLinearGradient(0, 0, vw, vh_); l.addColorStop(0, '#2b1f3d'); l.addColorStop(1, '#101018'); g.fillStyle = l; g.fillRect(0, 0, vw, vh_);
+      g.fillStyle = '#ffffff12'; g.beginPath(); g.arc(vw / 2, vh_ * 0.48, 11 * S, 0, 7); g.fill(); rrect(g, vw / 2 - 18 * S, vh_ * 0.48 + 9 * S, 36 * S, 16 * S, 8 * S); g.fill();
+      const pulse = 0.6 + 0.4 * Math.abs(Math.sin(elapsed * 2.2)); g.fillStyle = '#eb0400'; rrect(g, 3 * S, 3 * S, 19 * S, 6.6 * S, 1.2 * S); g.fill(); g.globalAlpha = pulse; g.fillStyle = '#fff'; g.beginPath(); g.arc(7 * S, 6.3 * S, 1.2 * S, 0, 7); g.fill(); g.globalAlpha = 1; ctext(g, 'EN DIRECT', 9.6 * S, 6.3 * S, 12 * S, 3.2 * S, '#fff', 700, 'left');
+      const q = quotes[0] || '', n = numOf(q), label = q.replace(/^[\d.,\s]+(k|m)?\s*/i, '') || 'spectateurs';
+      g.fillStyle = '#000b'; rrect(g, vw - 35 * S, 3 * S, 32 * S, 6.6 * S, 1.2 * S); g.fill(); g.fillStyle = '#eb0400'; g.beginPath(); g.arc(vw - 31.5 * S, 6.3 * S, 1.2 * S, 0, 7); g.fill();
+      ctext(g, n != null ? `${fmtN(n)} ${label}` : q || head, vw - 29 * S, 6.3 * S, 24 * S, 3.2 * S, '#fff', 700, 'left');
+      if (n != null) { ctext(g, fmtN(n), vw / 2, vh_ * 0.84, vw * 0.5, 13 * S, '#fff', 800); ctext(g, label, vw / 2, vh_ * 0.84 + 8 * S, vw * 0.6, 4 * S, '#b8b8c4', 500); }
+      const cx = land ? vw : 0, cy0 = land ? 0 : vh_; g.fillStyle = '#18181b'; g.fillRect(cx, cy0, W - cx, H - cy0); g.fillStyle = '#ffffff1a'; g.fillRect(cx, cy0, land ? 0.5 * S : W, land ? H : 0.5 * S);
+      for (let i = 0; i < 5; i++) { const y = cy0 + 6 * S + i * 10 * S; if (y > H - 5 * S) break; g.globalAlpha = 0.35; g.fillStyle = hue('c' + i); g.beginPath(); g.arc(cx + 5 * S, y, 2 * S, 0, 7); g.fill(); g.fillStyle = '#ffffff30'; rrect(g, cx + 9 * S, y - 1.8 * S, (W - cx) * (0.3 + 0.4 * vh(i, 3)), 1.8 * S, S); g.fill(); rrect(g, cx + 9 * S, y + 0.8 * S, (W - cx) * (0.2 + 0.5 * vh(i, 8)), 1.8 * S, S); g.fill(); g.globalAlpha = 1; } break;
+    }
+    case 'social_video': {
+      const l = g.createLinearGradient(0, 0, W, H); l.addColorStop(0, '#2a0f3a'); l.addColorStop(0.55, '#7a1f5c'); l.addColorStop(1, '#14080f'); g.fillStyle = l; g.fillRect(0, 0, W, H);
+      const bx = W - 7 * S, icons = [['♥', '12 k'], ['💬', ''], ['➤', '']]; g.fillStyle = '#fff';
+      for (let i = 0; i < 3; i++) { const y = H * 0.5 + i * 13 * S; g.fillStyle = '#ffffff22'; g.beginPath(); g.arc(bx, y, 4.6 * S, 0, 7); g.fill(); g.fillStyle = i === 0 ? '#fe2c55' : '#fff'; if (i === 0) { g.beginPath(); g.moveTo(bx, y + 2.4 * S); g.bezierCurveTo(bx - 5 * S, y - 1 * S, bx - 2.5 * S, y - 4.4 * S, bx, y - 1.6 * S); g.bezierCurveTo(bx + 2.5 * S, y - 4.4 * S, bx + 5 * S, y - 1 * S, bx, y + 2.4 * S); g.fill(); } else if (i === 1) { rrect(g, bx - 2.8 * S, y - 2.4 * S, 5.6 * S, 4 * S, 1.2 * S); g.fill(); } else { g.beginPath(); g.moveTo(bx - 2.6 * S, y - 2.4 * S); g.lineTo(bx + 3 * S, y); g.lineTo(bx - 2.6 * S, y + 2.4 * S); g.closePath(); g.fill(); } }
+      const m = /(\d+(?:[.,]\d+)?\s*(?:k|m|md)?)\s*(?:→|->|—|>|à|vers)\s*(\d+(?:[.,]\d+)?\s*(?:k|m|md)?)/i.exec(all), word = /\b(vues?|views|likes?|abonn\w+)\b/i.exec(all)?.[1] || 'vues';
+      if (m) { const a = numOf(m[1]), b = numOf(m[2]), e = 1 - Math.pow(1 - vclamp(tn * 1.25), 3), n = a + (b - a) * e; ctext(g, fmtN(n), W * 0.43, H * 0.4, W * 0.7, 17 * S, '#fff', 800); ctext(g, word, W * 0.43, H * 0.4 + 11 * S, W * 0.6, 5 * S, '#ffffffcc', 600); const bw = W * 0.6; g.fillStyle = '#ffffff30'; rrect(g, W * 0.13, H * 0.4 + 18 * S, bw, 1.6 * S, S); g.fill(); g.fillStyle = '#fe2c55'; rrect(g, W * 0.13, H * 0.4 + 18 * S, bw * e, 1.6 * S, S); g.fill(); }
+      else if (quotes[0]) ctext(g, quotes[0], W * 0.43, H * 0.4, W * 0.7, 9 * S, '#fff', 800);
+      ctext(g, (head || 'TikTok').split(/\s+/)[0], 4 * S, 6 * S, W * 0.5, 4.6 * S, '#fff', 700, 'left');
+      const cap = plain.slice(1).find((x) => !/\d.*[→>]/.test(x)); if (cap) ctext(g, cap, 4 * S, H - 9 * S, W * 0.7, 3.8 * S, '#fffd', 500, 'left'); g.fillStyle = '#ffffff25'; g.fillRect(0, H - 1.4 * S, W, 1.4 * S); g.fillStyle = '#fff'; g.fillRect(0, H - 1.4 * S, W * (0.15 + 0.8 * tn), 1.4 * S); break;
+    }
+    case 'payment': {
+      const bad = /^#e5/.test(acc), ok = acc === '#2ecc71'; bg(bad ? '#b3121a' : ok ? '#0f7a3c' : '#0f2a4d', bad ? '#6e0a10' : ok ? '#08502a' : '#08182e');
+      const cy = H * 0.34; g.strokeStyle = '#fff'; g.lineWidth = 2 * S; g.beginPath(); g.arc(W / 2, cy, 12 * S, 0, 7); g.stroke(); g.lineWidth = 2.6 * S; g.lineCap = 'round'; g.beginPath();
+      if (bad) { g.moveTo(W / 2 - 5 * S, cy - 5 * S); g.lineTo(W / 2 + 5 * S, cy + 5 * S); g.moveTo(W / 2 + 5 * S, cy - 5 * S); g.lineTo(W / 2 - 5 * S, cy + 5 * S); } else { g.moveTo(W / 2 - 5.6 * S, cy); g.lineTo(W / 2 - 1.4 * S, cy + 4.4 * S); g.lineTo(W / 2 + 6 * S, cy - 4.6 * S); } g.stroke();
+      const main = quotes[0] || head; ctext(g, main.toUpperCase(), W / 2, H * 0.64, W * 0.88, 9 * S, '#fff', 800);
+      const sub = plain.filter((x) => x !== head).concat(quotes.slice(1))[0] || (bad ? 'Veuillez réessayer' : ''); if (sub) ctext(g, sub, W / 2, H * 0.78, W * 0.8, 4 * S, '#ffffffcc', 500);
+      g.fillStyle = '#ffffff22'; rrect(g, W * 0.3, H * 0.9, W * 0.4, 1.2 * S, S); g.fill(); break;
+    }
+    case 'message': {
+      bg('#0b0b0d', '#151518'); g.fillStyle = '#1c1c20'; g.fillRect(0, 0, W, 12 * S); g.fillStyle = hue(head); g.beginPath(); g.arc(8 * S, 6 * S, 3.6 * S, 0, 7); g.fill(); ctext(g, head || 'Messages', 14 * S, 6 * S, W * 0.7, 4.6 * S, '#fff', 700, 'left');
+      const items = quotes.length ? quotes : plain.slice(1); let y = 18 * S;
+      items.slice(0, 5).forEach((t, i) => { const mine = i % 2 === 1, a = vclamp(tn * 4 - i * 0.5 + 0.5); g.globalAlpha = a; g.font = FONT(4.2 * S, 500); const w = Math.min(W * 0.78, g.measureText(t).width + 8 * S), x = mine ? W - w - 4 * S : 4 * S; g.fillStyle = mine ? acc : '#2c2c31'; rrect(g, x, y, w, 9 * S, 4.5 * S); g.fill(); ctext(g, t, x + w / 2, y + 4.5 * S, w - 6 * S, 4.2 * S, '#fff', 500); y += 12 * S; g.globalAlpha = 1; }); break;
+    }
+    case 'notification': {
+      bg('#1d2230', '#0a0c12'); const a = Math.min(1, tn * 5), y = vlerp(-14 * S, 8 * S, 1 - Math.pow(1 - a, 3)), w = W * 0.9, x = (W - w) / 2;
+      g.fillStyle = '#e9e9edf2'; rrect(g, x, y, w, 18 * S, 4 * S); g.fill(); g.fillStyle = acc; rrect(g, x + 2.4 * S, y + 3 * S, 11 * S, 11 * S, 2.6 * S); g.fill();
+      ctext(g, head || 'Notification', x + 16 * S, y + 6.4 * S, w - 20 * S, 4.4 * S, '#111', 700, 'left'); ctext(g, quotes[0] || plain[1] || '', x + 16 * S, y + 12.2 * S, w - 20 * S, 4 * S, '#333', 500, 'left'); break;
+    }
+    default: {
+      bg('#16181d', '#0b0c0f'); const items = quotes.length ? [...plain.slice(0, 1), ...quotes] : plain; let y = H * 0.5 - (items.length - 1) * 7 * S;
+      items.forEach((t, i) => { ctext(g, t, W / 2, y + i * 14 * S, W * 0.88, i === 0 && quotes.length ? 4.4 * S : 8 * S, i === 0 && quotes.length ? '#9aa0aa' : '#fff', i === 0 && quotes.length ? 500 : 700); });
+    }
+  }
+  if (phone) { g.fillStyle = '#fff'; g.font = FONT(3 * S, 600); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('9:41', 5 * S, 3.2 * S); g.fillStyle = '#ffffffcc'; rrect(g, W - 11 * S, 2.2 * S, 6 * S, 2.2 * S, 0.8 * S); g.fill(); }
+  g.restore();
+}
+const shotOf = (name) => P.shots.find((x) => x.name === name);
+const SCR = (VFX?.screens || []).map((spec) => ({ spec, cv: null, tex: null, mesh: null, holder: null, lastF: -1 }));
+function scrCanvas(s, w, h) { const aspect = w / h, long = 768; s.cv = document.createElement('canvas'); s.cv.width = aspect >= 1 ? long : Math.max(64, Math.round(long * aspect)); s.cv.height = aspect >= 1 ? Math.max(64, Math.round(long / aspect)) : long; s.g = s.cv.getContext('2d'); s.tex = new THREE.CanvasTexture(s.cv); s.tex.colorSpace = THREE.SRGBColorSpace; s.tex.anisotropy = 8; return s.tex; }
+const screenMat = (tex) => new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+/** the piece's own box (in its local frame, from its vertices) */
+function localBox(node) {
+  node.updateWorldMatrix(true, true); const inv = node.matrixWorld.clone().invert(), box = new THREE.Box3(), v = new THREE.Vector3();
+  node.traverse((m) => { if (!m.isMesh || m.userData.fxScreen) return; const pos = m.geometry.attributes.position, mat = inv.clone().multiply(m.matrixWorld), step = Math.max(1, Math.floor(pos.count / 20000)); for (let i = 0; i < pos.count; i += step) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mat)); });
+  return box;
+}
+/** a plane on the piece's largest face that looks toward the camera (the shot's camera, at this frame), a hair off it */
+function plateOn(s, node, camPos) {
+  const box = localBox(node), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3()), sc = node.matrixWorld.getMaxScaleOnAxis() || 1;
+  const faces = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map((n) => {
+    const nv = new THREE.Vector3(...n), a = n[0] ? size.y * size.z : n[2] ? size.x * size.y : size.x * size.z;
+    const c = ctr.clone().addScaledVector(nv, (Math.abs(n[0]) * size.x + Math.abs(n[1]) * size.y + Math.abs(n[2]) * size.z) / 2), wc = c.clone().applyMatrix4(node.matrixWorld);
+    return { nv, a, c, dot: nv.clone().transformDirection(node.matrixWorld).dot(camPos.clone().sub(wc).normalize()) };
+  });
+  const facing = faces.filter((x) => x.dot > 0.25); const best = (facing.length ? facing.sort((x, y) => y.a - x.a) : faces.sort((x, y) => y.dot - x.dot))[0];
+  const upW = new THREE.Vector3(0, 1, 0).transformDirection(node.matrixWorld.clone().invert()).normalize();   // world up, in the piece's frame
+  const horizontal = Math.abs(best.nv.dot(upW)) < 0.7;
+  let up = horizontal ? upW.clone().sub(best.nv.clone().multiplyScalar(upW.dot(best.nv))).normalize() : camPos.clone().applyMatrix4(node.matrixWorld.clone().invert()).sub(best.c).negate().sub(best.nv.clone().multiplyScalar(0)).normalize();
+  if (!horizontal) { const toCam = camPos.clone().applyMatrix4(node.matrixWorld.clone().invert()).sub(best.c); up = toCam.sub(best.nv.clone().multiplyScalar(toCam.dot(best.nv))).normalize().negate(); }
+  const right = up.clone().cross(best.nv).normalize(), up2 = best.nv.clone().cross(right);
+  const ext = (d) => Math.abs(d.x) * size.x + Math.abs(d.y) * size.y + Math.abs(d.z) * size.z;
+  let w = ext(right) * 0.94, h = ext(up2) * (s.spec.kind === 'screen' && horizontal ? 0.74 : 0.92), shift = s.spec.kind === 'screen' && horizontal ? ext(up2) * 0.13 : 0;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), screenMat(scrCanvas(s, w, h)));
+  mesh.matrix.makeBasis(right, up2, best.nv).setPosition(best.c.clone().addScaledVector(best.nv, 0.004 / sc).addScaledVector(up2, shift)); mesh.matrixAutoUpdate = false; mesh.userData.fxScreen = true; mesh.castShadow = mesh.receiveShadow = false;
+  node.add(mesh); return mesh;
+}
+function heldPhone(s) {
+  const g = new THREE.Group(), body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.15, 0.009), new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.4 })), scr = new THREE.Mesh(new THREE.PlaneGeometry(0.066, 0.142), screenMat(scrCanvas(s, 0.066, 0.142)));
+  scr.position.z = 0.0047; g.add(body, scr); g.userData.fxScreen = true; scr.userData.fxScreen = body.userData.fxScreen = true; scene.add(g); return g;
+}
+const overlay = { cv: null }; window.__screens = SCR;   // (checks) the screens and their planes
+function screensUpdate(f, camera) {
+  for (const s of SCR) {
+    const sp = s.spec, on = f >= sp.from && f <= sp.to; if (s.mesh) s.mesh.visible = on; if (!on) continue;
+    if (!s.mesh && !s.fail) {
+      const node = sp.piece && pieceByGroup(sp.piece), sh = shotOf(sp.shot), k = sh?.cams?.[Math.max(0, Math.min(f - sh.from, sh.cams.length - 1))], camPos = k ? new THREE.Vector3(k[0], k[1], k[2]) : camera.position;
+      if (node) { scene.updateMatrixWorld(true); s.mesh = plateOn(s, node, camPos); }
+      else if (sp.kind === 'phone' && sp.holder && chars.some((o) => o.c.id === sp.holder.char)) s.mesh = heldPhone(s);
+      else s.fail = true;   // nothing to draw on: the interface fills the frame (post)
+    }
+    if (s.mesh) {
+      if (sp.holder && !sp.piece) {   // the phone sits in the palm and shows its screen to the camera
+        const o = chars.find((x) => x.c.id === sp.holder.char), hum = o.vrm.humanoid, side = sp.holder.hand === 'left' ? 'left' : 'right', hand = hum.getNormalizedBoneNode(`${side}Hand`), mid = hum.getNormalizedBoneNode(`${side}MiddleProximal`);
+        const pp = mid ? wp(hand).lerp(wp(mid), 0.5) : wp(hand), sc = o.c.vrmScale || 1; s.mesh.position.copy(pp).add(new THREE.Vector3(0, 0.05 * sc, 0)); s.mesh.scale.setScalar(sc); s.mesh.lookAt(camera.position); s.mesh.updateMatrixWorld(true);
+      }
+      if (s.lastF !== f) { drawUI(s.g, s.cv.width, s.cv.height, sp, (f - sp.from) / Math.max(1, sp.to - sp.from), f); s.tex.needsUpdate = true; s.lastF = f; }
+    }
+  }
+}
+/** a screen with nothing to draw on fills the frame: the interface in a bezel (a phone upright, a screen at the picture's own shape) */
+function overlayAt(f) { return SCR.find((s) => s.fail && f >= s.spec.from && f <= s.spec.to); }
+function overlayDraw(g, s, f) {
+  const sp = s.spec, phone = sp.kind === 'phone', ah = phone ? H * 0.9 : H * 0.86, aw = phone ? ah * 0.47 : sp.kind === 'object' ? ah * 1.3 : W * 0.92;
+  const cv = overlay.cv ||= document.createElement('canvas'); cv.width = Math.round(aw); cv.height = Math.round(ah); const o = cv.getContext('2d');
+  drawUI(o, cv.width, cv.height, sp, (f - sp.from) / Math.max(1, sp.to - sp.from), f);
+  g.fillStyle = 'rgba(0,0,0,0.62)'; g.fillRect(0, 0, W, H); const x = (W - aw) / 2, y = (H - ah) / 2, pad = phone ? ah * 0.018 : ah * 0.01;
+  g.fillStyle = '#0a0a0c'; rrect(g, x - pad, y - pad, aw + 2 * pad, ah + 2 * pad, phone ? aw * 0.12 : 10); g.fill(); g.save(); rrect(g, x, y, aw, ah, phone ? aw * 0.1 : 6); g.clip(); g.drawImage(cv, x, y); g.restore();
+}
+
+// ---- post: a 2D pass over the picture (shake, punch, flash, glitch, chromatic, vignette, blackout) ----
+const postCv = document.createElement('canvas'); postCv.width = W; postCv.height = H; postCv.style.display = 'none'; r.domElement.after(postCv);
+const pg = postCv.getContext('2d', { willReadFrequently: true });
+let postOn = false;
+function splitChannels(d) {   // red from the right, blue from the left: a lens that does not focus the colours together
+  const im = pg.getImageData(0, 0, W, H), src = new Uint8ClampedArray(im.data), px = im.data, off = Math.max(1, Math.round(d));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; px[i] = src[(y * W + Math.min(W - 1, x + off)) * 4]; px[i + 2] = src[(y * W + Math.max(0, x - off)) * 4 + 2]; }
+  pg.putImageData(im, 0, 0);
+}
+/** composite the effects of frame f over the drawn picture; true when the picture is now in postCv */
+function postFx(f, hf) {
+  const act = POST.filter((p) => f >= p.from && f <= p.to && p.kind !== 'freeze'), ov = overlayAt(hf);
+  postOn = !!(act.length || ov);
+  postCv.style.display = postOn ? '' : 'none'; r.domElement.style.display = postOn ? 'none' : '';
+  if (!postOn) return false;
+  const T = (p) => (f - p.from) / Math.max(1, p.to - p.from), has = (k) => act.find((p) => p.kind === k);
+  let sc = 1, dx = 0, dy = 0, rot = 0;
+  for (const p of act) {
+    const t = T(p);
+    if (p.kind === 'punch') sc *= 1 + 0.1 * Math.pow(1 - t, 2);
+    if (p.kind === 'zoom_punch') sc *= 1 + 0.22 * Math.pow(1 - t, 3);
+    if (p.kind === 'shake') { const a = 0.016 * W * (1 - t); sc *= 1.035; dx += (vh(f, 1) - 0.5) * 2 * a; dy += (vh(f, 2) - 0.5) * 2 * a; rot += (vh(f, 3) - 0.5) * 0.02 * (1 - t); }
+  }
+  pg.save(); pg.clearRect(0, 0, W, H); pg.translate(W / 2 + dx, H / 2 + dy); pg.rotate(rot); pg.scale(sc, sc); pg.translate(-W / 2, -H / 2); pg.drawImage(r.domElement, 0, 0); pg.restore();
+  if (ov) overlayDraw(pg, ov, hf);
+  const gl = has('glitch'); if (gl) {
+    const t = T(gl); for (let i = 0; i < 6; i++) { const sy = vh(f, 10 + i) * H, shh = H * (0.03 + 0.1 * vh(f, 20 + i)), sh = (vh(f, 30 + i) - 0.5) * 0.18 * W * (1 - t * 0.5); pg.drawImage(postCv, 0, sy, W, shh, sh, sy, W, shh); }
+    splitChannels(W * 0.012);
+  }
+  const ch = has('chromatic'); if (ch) splitChannels(W * 0.011 * (1 - 0.5 * T(ch)));
+  const vg = has('vignette_pulse'); if (vg) {
+    const span = vg.to - vg.from + 1, ph = ((f - vg.from) / span) * (vg.pulses || 3), k = Math.pow(Math.sin(Math.PI * (ph - Math.floor(ph))), 2), d = Math.hypot(W, H) / 2;
+    const rg = pg.createRadialGradient(W / 2, H / 2, d * 0.28, W / 2, H / 2, d * 0.95); rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, `rgba(0,0,0,${(0.78 * k).toFixed(3)})`); pg.fillStyle = rg; pg.fillRect(0, 0, W, H);
+  }
+  const fl = has('flash'); if (fl) { pg.fillStyle = `rgba(255,255,255,${(0.95 * Math.pow(1 - T(fl), 2)).toFixed(3)})`; pg.fillRect(0, 0, W, H); }
+  const bk = has('blackout'); if (bk) { pg.fillStyle = `rgba(0,0,0,${Math.min(1, T(bk) * 1.35).toFixed(3)})`; pg.fillRect(0, 0, W, H); }
+  return true;
+}
+/** one frame of everything the vfx layer adds, after the scene is posed at hf (f is the film's frame; hf the held one) */
+function drawFx(camera, f, hf) {
+  if (VFX) { for (const s of SYS) updateSystem(s, hf, camera); screensUpdate(hf, camera); }
+  draw(camera);
+  if (VFX) postFx(f, hf);
+}
+const frameData = () => (postOn ? postCv : r.domElement).toDataURL('image/jpeg', 0.94);
+// ==== end VFX ====
+// ---- camera probes (film/camera.mjs): where the subjects are at f, and what a camera sees of them — no drawing, rays only ----
+const JOINTS = [['head', 3], ['neck', 2], ['chest', 2], ['hips', 1], ['leftHand', 1], ['rightHand', 1], ['leftLowerArm', 0.5], ['rightLowerArm', 0.5], ['leftLowerLeg', 0.5], ['rightLowerLeg', 0.5], ['leftFoot', 0.5], ['rightFoot', 0.5]];
+const normName = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+const pointsOf = (o) => JOINTS.map(([n, w]) => { const b = o.vrm.humanoid.getNormalizedBoneNode(n); if (!b) return null; const p = wp(b); if (n === 'head') p.y += 0.07 * (o.c.vrmScale || 1); return { p, w, n }; }).filter(Boolean);
+function propNode(name) { const k = normName(name); return placed.root.children.find((c) => normName(c.userData.group) === k) || placed.root.children.find((c) => normName(c.userData.group).includes(k) || k.includes(normName(c.userData.group))); }
+function poseOnly(f) { playing = false; posePeople(f, false); moveThings(f); scene.updateMatrixWorld(true); }   // measuring stops the playback (it would run on into the next place)
+/** ids: character ids or prop names → per id { kind, head, chest, hips, feet, yawDeg (facing), box: [min, max] } at frame f */
+window.__subjectTrack = (frames, ids) => frames.map((f) => window.__subjectAt(f, ids));   // several frames in one call
+window.__subjectAt = (f, ids) => {
+  poseOnly(f);
+  return Object.fromEntries(ids.map((id) => {
+    const [cid, part] = id.split('#'), o = chars.find((x) => x.c.id === cid);
+    if (o && part === 'hands') {   // an insert on what someone holds: their hands
+      const hs = ['leftHand', 'rightHand'].map((n) => o.vrm.humanoid.getNormalizedBoneNode(n)).filter(Boolean).map((b) => wp(b));
+      const c = hs.reduce((t, p) => t.add(p), new THREE.Vector3()).divideScalar(hs.length || 1), box = new THREE.Box3().setFromPoints(hs).expandByScalar(0.08);
+      return [id, { kind: 'prop', center: c.toArray(), box: [box.min.toArray(), box.max.toArray()] }];
+    }
+    if (o) {
+      const g = (n) => { const b = o.vrm.humanoid.getNormalizedBoneNode(n); return b ? wp(b).toArray() : null; };
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(wq(o.vrm.humanoid.getNormalizedBoneNode('hips'))); fwd.y = 0;
+      const box = new THREE.Box3(); for (const { p } of pointsOf(o)) box.expandByPoint(p);
+      const feet = ['leftFoot', 'rightFoot'].map(g).filter(Boolean);
+      return [id, { kind: 'character', head: g('head'), chest: g('chest') || g('spine'), hips: g('hips'), feet: feet.length ? [(feet[0][0] + feet.at(-1)[0]) / 2, Math.min(...feet.map((q) => q[1])), (feet[0][2] + feet.at(-1)[2]) / 2] : g('hips'), yawDeg: Math.atan2(fwd.x, fwd.z) / DEG, box: [box.min.toArray(), box.max.toArray()] }];
+    }
+    const n = propNode(id);
+    if (!n) return [id, null];
+    const box = new THREE.Box3().setFromObject(n), c = box.getCenter(new THREE.Vector3());
+    return [id, { kind: 'prop', center: c.toArray(), box: [box.min.toArray(), box.max.toArray()] }];
+  }));
+};
+const ray = new THREE.Raycaster(), probeCam = new THREE.PerspectiveCamera(45, W / H, 0.05, 250);
+/** cams [[x,y,z,yaw,pitch,fov,roll]…] at frame f, judged for subjects ids: { inside (in a piece or a body), visible (weighted share
+ *  of the subjects' joints in frame and not hidden), inFrame, nearest (closest thing in front of them, m) } per cam */
+window.__probeCams = (f, ids, cams) => {
+  poseOnly(f);
+  const base = ids.map((id) => id.split('#')[0]), hands = ids.filter((id) => id.endsWith('#hands')).map((id) => id.split('#')[0]);
+  const subj = chars.filter((o) => base.includes(o.c.id)), others = chars.filter((o) => !base.includes(o.c.id));
+  const pts = subj.flatMap((o) => pointsOf(o).filter(({ n }) => !hands.includes(o.c.id) || /Hand|LowerArm/.test(n)).map((q) => (hands.includes(o.c.id) ? { ...q, w: 3 } : q)));
+  const own = new Set();   // the subject props themselves never hide their own centre
+  for (const id of ids) { const n = !id.includes('#') && !chars.some((o) => o.c.id === id) && propNode(id); if (n) { own.add(n); const b = new THREE.Box3().setFromObject(n); pts.push({ p: b.getCenter(new THREE.Vector3()), w: 3, n: 'prop' }); } }
+  const ownerOf = (obj) => { for (let x = obj; x; x = x.parent) { if (own.has(x)) return 'own'; if (x.parent === placed.root || x.parent === room.root) return x.userData.group || x.name || 'room'; } return null; };
+  const occluders = [room.root, placed.root];
+  // the other people as spheres on their joints: a ray against a skinned VRM costs its whole mesh, a sphere nothing
+  const spheres = others.flatMap((o) => pointsOf(o).map(({ p, n }) => new THREE.Sphere(p, (n === 'head' ? 0.13 : n === 'chest' || n === 'hips' ? 0.17 : 0.08) * (o.c.vrmScale || 1))));
+  const sphereOwner = others.flatMap((o) => pointsOf(o).map(() => o.c.role || o.c.id));
+  // filming someone's hands: their own head and torso can hide them
+  for (const o of subj.filter((x) => hands.includes(x.c.id))) for (const { p, n } of pointsOf(o)) if (/head|chest|hips|neck/.test(n)) { spheres.push(new THREE.Sphere(p, (n === 'head' ? 0.12 : 0.16) * (o.c.vrmScale || 1))); sphereOwner.push(`${o.c.role || o.c.id} (own body)`); }
+  const boxes = placed.root.children.map((c) => new THREE.Box3().setFromObject(c)).filter((b) => b.getSize(new THREE.Vector3()).length() < 30);
+  const bodies = others.map(pointsOf);
+  return cams.map((k) => {
+    const c = new THREE.Vector3(k[0], k[1], k[2]);
+    const inside = boxes.some((b) => b.containsPoint(c)) || bodies.some((ps) => ps.some(({ p }) => p.distanceTo(c) < 0.28));
+    probeCam.position.copy(c); probeCam.rotation.set(k[4], k[3], -(k[6] || 0) * DEG, 'YXZ'); probeCam.fov = k[5]; probeCam.updateProjectionMatrix(); probeCam.updateMatrixWorld(true);
+    let tot = 0, vis = 0, inF = 0, near = Infinity; const by = {};
+    for (const { p, w } of pts) {
+      tot += w;
+      const ndc = p.clone().project(probeCam), framed = Math.abs(ndc.x) <= 0.97 && Math.abs(ndc.y) <= 0.97 && ndc.z > -1 && ndc.z < 1;
+      if (framed) inF += w;
+      const dir = p.clone().sub(c), d = dir.length();
+      ray.set(c, dir.normalize()); ray.near = 0.02; ray.far = Math.max(0.03, d - 0.12);
+      const h0 = ray.intersectObjects(occluders, true).find((h) => h.object.visible !== false && !h.object.isSprite && ownerOf(h.object) !== 'own');
+      let hit = h0?.distance ?? null, who = h0 ? ownerOf(h0.object) : null;
+      for (const [i, sp] of spheres.entries()) { const q = ray.ray.intersectSphere(sp, new THREE.Vector3()); if (q) { const t = q.distanceTo(c); if (t < ray.far && (hit === null || t < hit)) { hit = t; who = sphereOwner[i]; } } }
+      if (hit !== null) { near = Math.min(near, hit); by[who] = (by[who] || 0) + w; } else if (framed) vis += w;
+    }
+    const hiddenBy = Object.entries(by).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;   // what hides the most of them
+    return { inside, visible: tot ? vis / tot : 0, inFrame: tot ? inF / tot : 0, nearest: near === Infinity ? null : Math.round(near * 100) / 100, hiddenBy };
+  });
+};
 shadowsOn(scene); window.__ready = true; window.__READY__ = true; requestAnimationFrame(tick);
 </script>

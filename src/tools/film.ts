@@ -20,7 +20,7 @@ async function film<T = any>(ctx: Pick<ToolContext, 'projectRoot'>, file: string
 }
 
 /** the stages the studio can run today; the others are shown but not owed yet */
-export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion', 'cast', 'dress'];
+export const FILM_STAGES_READY = ['source', 'script', 'cozy', 'motion', 'cast', 'dress', 'camera', 'face', 'vfx', 'sound', 'render'];
 
 export type FilmStatus = { slug: string; done: string[]; stale: string[]; next: string | null; stages: string[]; ready: string[] };
 
@@ -260,10 +260,69 @@ const filmDress: Tool = {
   },
 };
 
-export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion, filmCast, filmDress];
+/** a later stage: run its builder, return its report and its pictures (or its film / its mix) */
+function laterStage(o: { name: string; file: string; build: string; description: string; note: string; media?: (r: any) => { kind: 'image' | 'video' | 'audio'; path: string; mime: string; note: string }[]; schema?: Tool['schema'] }): Tool {
+  return {
+    name: o.name,
+    description: o.description,
+    policy: 'auto',
+    mutating: true,
+    schema: o.schema || { type: 'object', properties: {}, additionalProperties: false },
+    async run(input, ctx) {
+      const { mod, slug } = await film<any>(ctx, o.file);
+      const r = await mod[o.build](slug, input || {});
+      const pics = (r.images || []).map((p: string) => ({ kind: 'image' as const, path: p, mime: 'image/png', note: o.note }));
+      return { ok: r.ok, summary: mod.report(r), artifacts: [...pics, ...(r.ok && o.media ? o.media(r) : [])] };
+    },
+  };
+}
+
+const filmCamera = laterStage({
+  name: 'film_camera', file: 'camera.mjs', build: 'buildCamera', note: 'every shot framed, at its middle',
+  description:
+    'Stage 6: frame every shot again on the dressed set — from the script\'s size, view, angle, move and subject (and ' +
+    'cadrage.json, written with write_file: per shot size, view, angle, move, subject, distanceK, focalMm, keep, why) — trying ' +
+    'other sides and nearer/wider lenses until the subject is seen, never from inside a piece; CozyClay\'s camera is kept when ' +
+    'it reads better. Then pictures every shot (out/camera-shots.png — look at it) and Jev screens each picture. Says per ' +
+    'shot what share of the subject is seen and what hides it.',
+});
+const filmFace = laterStage({
+  name: 'film_face', file: 'face.mjs', build: 'buildFace', note: 'every shot with its faces',
+  description:
+    'Stage 7: the faces — each character\'s expression from the script (face.is, amount), mouths that move when the ' +
+    'character speaks, blinks, eyes on what they look at (visage.json, written with write_file, corrects a shot: is, amount, ' +
+    'speaks, look). Pictures every shot (out/face-shots.png — look at it).',
+});
+const filmVfx = laterStage({
+  name: 'film_vfx', file: 'vfx.mjs', build: 'buildVfx', note: 'every shot with its effects',
+  description:
+    'Stage 8: the visual effects — particles from the script\'s vfx (smoke, steam, fire, sparks, dust, rain, snow…), the ' +
+    'editing effects from its fx (punch, shake, flash, glitch, vignette_pulse, freeze, blackout, zoom_punch, chromatic), and ' +
+    'what the screens and phones of the inserts show (insert.show). effets.json (write_file) corrects a shot. Pictures every ' +
+    'shot (out/vfx-shots.png — look at it).',
+});
+const filmSound = laterStage({
+  name: 'film_sound', file: 'sound.mjs', build: 'buildSound', note: '',
+  media: () => [{ kind: 'audio', path: 'out/mix.mp3', mime: 'audio/mpeg', note: 'the mix: voice, sounds, ambiences, music' }],
+  description:
+    'Stage 9: the sound — every sound the script asks for (sfx at its word), a hit for each editing effect, an ambience per ' +
+    'place and a music bed, found in the sound library (Jev chooses; a keyword match without it) or made with ElevenLabs ' +
+    'when nothing fits (capped, catalogued for the next episodes), then mixed under the voice at -14 LUFS: out/mix.wav. ' +
+    'son.json (write_file) forces a sound, a gain, an offset, an ambience or no music. { force: true } chooses everything again.',
+  schema: { type: 'object', properties: { force: { type: 'boolean', description: 'choose every sound again (son.json still wins)' } }, additionalProperties: false },
+});
+const filmRender = laterStage({
+  name: 'film_render', file: 'render.mjs', build: 'buildRender', note: '',
+  media: (r) => [{ kind: 'video', path: r.file, mime: 'video/mp4', note: 'the film' }],
+  description:
+    'Stage 10: the film — every shot drawn frame by frame with everything the stages made (set, actors, cameras, faces, ' +
+    'effects) on Modal\'s GPUs, put end to end in the script\'s order with its transitions, the mix under it: out/<episode>.mp4.',
+});
+
+export const filmTools: Tool[] = [filmStatusTool, filmSource, filmWords, filmCheckScript, filmCozy, filmMotion, filmCast, filmDress, filmCamera, filmFace, filmVfx, filmSound, filmRender];
 
 /** the guide of the stage at hand (studio-3d/film/agents/*.md): the director's until the script passes, then the set designer's */
-const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md', cast: 'casting.md', dress: 'habilleur.md' };
+const GUIDES: Record<string, string> = { source: 'realisateur.md', script: 'realisateur.md', cozy: 'decorateur.md', motion: 'acteur.md', cast: 'casting.md', dress: 'habilleur.md', camera: 'cadreur.md', face: 'visage.md', vfx: 'effets.md', sound: 'bruiteur.md' };
 function guideFor(next: string | null | undefined): string {
   const file = GUIDES[next ?? ''];
   if (!file) return '';
@@ -293,8 +352,14 @@ l'utilisateur de lancer des commandes. Réponds en français.
    et corrige jusqu'à ce que chacun ressemble à son rôle (âge, allure, tenue) et ait sa taille.
 6. dress : film_dress habille chaque lieu (vrais modèles, VRM qui jouent) ; regarde out/dress-shots.png, puis écris
    habillage.json (write_file) selon le guide de l'habilleur pour les pièces restées en blocs ou mal choisies, et relance.
-   Les étapes suivantes (caméra, visage, son, rendu) arrivent : quand l'habillage est fait, résume-le à l'utilisateur et
-   arrête-toi.
+7. camera : film_camera recadre chaque plan sur le décor habillé ; regarde out/camera-shots.png, corrige avec cadrage.json
+   (write_file) selon le guide du cadreur les plans bouchés ou mal cadrés (ou déplace la pièce qui gêne), et relance.
+8. face : film_face donne les visages (émotion, bouche, regard) ; regarde out/face-shots.png, corrige avec visage.json.
+9. vfx : film_vfx ajoute les effets (particules, effets de montage, contenu des écrans et téléphones) ; regarde
+   out/vfx-shots.png, corrige avec effets.json.
+10. sound : film_sound fait le mix (bruitages, ambiances, musique sous la voix) ; lis le rapport, corrige avec son.json les
+   sons mal choisis ou manquants.
+11. render : film_render rend le film (sur Modal) : out/<épisode>.mp4. Résume l'épisode à l'utilisateur et arrête-toi.
 
 Ne réécris jamais le texte de la voix. Quand une étape est « stale », refais-la avant la suivante.
 

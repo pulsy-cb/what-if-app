@@ -346,6 +346,57 @@ def render_stills_remote(bundle_zip: bytes, frames: list[int], long: int = 1280)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@app.function(image=image, gpu="T4", timeout=1800, scaledown_window=60)
+def render_clips_remote(bundle_zip: bytes, segments: list[list[int]], long: int = 1920, fps: int = 24) -> dict[str, Any]:
+    """Frame ranges of a film place (dressing/play.html, the assembled cut), each encoded as its own silent H.264 clip."""
+    from playwright.sync_api import sync_playwright
+
+    t0 = time.time()
+    tmp = tempfile.mkdtemp(prefix="studio3d_clips_")
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle_zip), "r") as zf:
+            zf.extractall(tmp)
+        httpd, port = _start_static_server(tmp)
+        try:
+            with sync_playwright() as p:
+                browser, webgl_info, _ = _launch_gpu_browser(p)
+                try:
+                    page = browser.new_page(viewport={"width": 2000, "height": 2000})
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{port}/play.html?long={int(long)}&t=0", wait_until="networkidle", timeout=120000)
+                    page.wait_for_function("() => window.__READY__ === true", timeout=300000)
+                    clips: list[bytes] = []
+                    t_render = time.time()
+                    n_done = 0
+                    for a, b in segments:
+                        out_mp4 = os.path.join(tmp, f"clip_{a}_{b}.mp4")
+                        ff = subprocess.Popen([
+                            "ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "-",
+                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                            "-preset", "fast", "-r", str(fps), out_mp4,
+                        ], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                        assert ff.stdin is not None
+                        for f in range(int(a), int(b) + 1):
+                            data_url = page.evaluate("(f) => window.__frame(f)", f)
+                            ff.stdin.write(base64.b64decode(data_url.split(",", 1)[1]))
+                            n_done += 1
+                        ff.stdin.close()
+                        ff.wait(timeout=300)
+                        if ff.returncode != 0:
+                            raise RuntimeError(f"ffmpeg failed: {(ff.stderr.read() if ff.stderr else b'').decode('utf-8', 'ignore')[-600:]}")
+                        clips.append(pathlib.Path(out_mp4).read_bytes())
+                    el = time.time() - t_render
+                    return {"clips": clips, "webgl_renderer": webgl_info, "frames": n_done, "render_s": round(el, 2),
+                            "fps_achieved": round(n_done / max(el, 0.01), 2), "total_s": round(time.time() - t0, 2), "errors": errors}
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _zip_dressing_preview(studio_dir: pathlib.Path, chars_dir: pathlib.Path, preview_path: pathlib.Path) -> bytes:
     """The dressing preview (dressing/play.html) with exactly what it loads, at the URLs it asks for."""
     preview = json.loads(preview_path.read_text("utf-8"))
@@ -423,8 +474,26 @@ def main(mode: str = "probe", frames: int = 0, audio: str = "", preview: str = "
             print("STILLS", pathlib.Path(pl["preview"]).name, len(res["jpgs"]), "| WebGL:", res["webgl_renderer"], "| total", res["total_s"], "s | errors:", res["errors"][:3], flush=True)
         return
 
+    if mode == "film-clips":
+        # the film's shots as clips, several T4s side by side (a few shots each).
+        # job.json: { "charsDir", "long", "fps", "jobs": [{ "preview": <cut/place.json>, "segments": [[from, to]..], "files": [<clip.mp4>..] }] }
+        spec = json.loads(pathlib.Path(job).read_text("utf-8"))
+        cdir = pathlib.Path(spec.get("charsDir") or chars_dir).resolve()
+        jobs = spec["jobs"]
+        cache: dict[str, bytes] = {}
+        for jb in jobs:
+            if jb["preview"] not in cache:
+                cache[jb["preview"]] = _zip_dressing_preview(studio_dir, cdir, pathlib.Path(jb["preview"]).resolve())
+        print(f"Uploading {len(cache)} place bundle(s) ({sum(len(b) for b in cache.values())/1e6:.1f} MB), {len(jobs)} T4 job(s), {sum(b - a + 1 for jb in jobs for a, b in jb['segments'])} frames...", flush=True)
+        args = [(cache[jb["preview"]], [[int(a), int(b)] for a, b in jb["segments"]], int(spec.get("long") or 1920), int(spec.get("fps") or 24)) for jb in jobs]
+        for jb, res in zip(jobs, render_clips_remote.starmap(args)):
+            for f, clip in zip(jb["files"], res["clips"]):
+                pathlib.Path(f).write_bytes(clip)
+            print("CLIPS", pathlib.Path(jb["preview"]).name, len(res["clips"]), "|", res["frames"], "frames,", res["fps_achieved"], "fps | WebGL:", res["webgl_renderer"], "| total", res["total_s"], "s | errors:", res["errors"][:3], flush=True)
+        return
+
     if mode == "probe":
         res = probe_gpu.remote()
         print("GPU PROBE RESULT:", json.dumps(res, indent=2))
         return
-    raise SystemExit(f"unknown mode {mode!r}: dressing-preview | dressing-stills | probe")
+    raise SystemExit(f"unknown mode {mode!r}: dressing-preview | dressing-stills | film-clips | probe")

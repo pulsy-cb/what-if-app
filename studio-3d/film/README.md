@@ -19,10 +19,17 @@ quand elle a tourné, ce qu'elle a écrit et l'empreinte de ce qu'elle a lu. Rel
 | 3 | le jeu : mouvements par le moteur de CozyClay (agent `agents/acteur.md`) | `node film/motion.mjs <slug>` | `jeu.json` → mouvement dans le projet, `motion.json`, `out/motion-shots.png` |
 | 4 | distribution VRM : bibliothèque, service VRoid ou recette, à la taille du script (agent `agents/casting.md`) | `node film/casting.mjs <slug>` | `casting.json` → `vrm/*.vrm`, `cast.json`, `out/casting.png` |
 | 5 | habillage : vrais modèles à la place des blocs, VRM qui jouent le jeu, lumière de la scène (agent `agents/habilleur.md`) | `node film/dress.mjs <slug>` | `habillage.json` → `dressed/<lieu>.json`, `dressed/<lieu>.preview.json`, `dress.json`, `out/dress-shots.png` |
-| 6 | caméra et mouvements adaptés | `dressing/` | |
-| 7 | visage, émotions, bouche | à venir | |
-| 8 | effets et bruitages | à venir | |
-| 9 | rendu, montage, mixage | `modal_t4_render.py` | |
+| 6 | caméra : chaque plan recadré sur le décor habillé (taille, côté, angle, mouvement du script), jamais dans un objet, Jev relit chaque image (agent `agents/cadreur.md`) | `node film/camera.mjs <slug>` | `cadrage.json` → `camera.json`, `out/camera-shots.png` |
+| 7 | visages : émotions, bouche quand le personnage parle, clignements, regards (agent `agents/visage.md`) | `node film/face.mjs <slug>` | `visage.json` → `face.json`, `out/face-shots.png` |
+| 8 | effets visuels : particules, effets de montage, contenu des écrans et téléphones (agent `agents/effets.md`) | `node film/vfx.mjs <slug>` | `effets.json` → `vfx.json`, `out/vfx-shots.png` |
+| 9 | son : bruitages, ambiances, musique (bibliothèque partagée, Jev choisit, ElevenLabs quand rien ne va, plafonné) mixés sous la voix à -14 LUFS (agent `agents/bruiteur.md`) | `node film/sound.mjs <slug>` | `son.json` → `sound.json`, `out/mix.wav`, `out/mix.mp3` |
+| 10 | rendu : chaque plan image par image sur des T4 Modal en parallèle, montage dans l'ordre du script (fondus), le mix dessous | `node film/render.mjs <slug>` | `render.json`, `out/<slug>.mp4` |
+
+Les étapes 6 à 10 jouent le film assemblé (`film/assemble.mjs` : `cut/<lieu>.json` = l'habillage + les couches caméra,
+visages, effets) dans `dressing/play.html`. Tout rendu de plus de ~45 s part sur Modal (`modal_t4_render.py`, modes
+`dressing-stills` et `film-clips`), en logiciel ici seulement en repli (`FILM_PICTURES=local`, `FILM_RENDER=local`).
+Jev (TypeSafe, `TYPE_SAFE_API_KEY`) donne des jugements typés rapides et peu chers là où une règle ne suffit pas : choix
+d'un son, d'un modèle de décor par son titre, relecture des images ; `FILM_JEV=off` l'éteint (repli par règles).
 
 `source.json` : le texte (avec ses indications de voix), les mots minutés `{ i, w, start, end, para, cue }`, les temps
 forts (un par paragraphe) et la personne du narrateur.

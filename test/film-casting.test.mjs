@@ -87,3 +87,13 @@ test('cast: a library VRM copied, a recipe made by the service and remade at the
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Jev\'s look at a cast member warns when the age is two bands off or the outfit is not the written one', async () => {
+  const { castWarnings, bandOf } = await import('../studio-3d/film/casting.mjs');
+  assert.equal(bandOf(52), 'middle_aged'); assert.equal(bandOf(20), 'young_adult'); assert.equal(bandOf(8), 'child');
+  const pere = { id: 'pere', age: 52, look: { outfit: 'chemise à carreaux, pantalon de toile' } };
+  assert.deepEqual(castWarnings(pere, { age: 'adult', ageP: 0.8, outfit: 0.7 }), []);                      // one band off: fine
+  const w = castWarnings(pere, { age: 'young_adult', ageP: 0.8, outfit: 0.1 });
+  assert.equal(w.length, 2); assert.match(w[0], /looks young adult for 52/); assert.match(w[1], /chemise à carreaux/);
+  assert.deepEqual(castWarnings(pere, { age: 'young_adult', ageP: 0.2 }), []);                               // Jev unsure: no warning
+});
